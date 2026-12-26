@@ -71,6 +71,12 @@ def _compatible(helper: Path) -> bool:
 
 @functools.lru_cache(maxsize=1)
 def command(root: Path) -> tuple[str, ...]:
+    env_bin = os.environ.get("FABER_CONFORMANCE_BIN")
+    if env_bin:
+        helper = Path(env_bin)
+        if helper.is_file() and _compatible(helper):
+            return (str(helper),)
+        raise RuntimeError(f"FABER_CONFORMANCE_BIN '{env_bin}' is missing or incompatible with protocol {_PROTOCOL}")
     manifest = root / "core/conformance/Cargo.toml"
     if manifest.is_file():
         # rsync can leave shared artifacts newer than a changed library. An incompatible

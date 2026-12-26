@@ -303,9 +303,7 @@ struct UniversalReviewerV2Tests {
             print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True,"v":1}}), flush=True)
         """
         try initialScript.write(to: scriptURL, atomically: true, encoding: .utf8)
-        let digest = SHA256.hash(data: Data(initialScript.utf8)).map { String(format: "%02x", $0) }.joined()
         let trustURL = dir.appendingPathComponent("trusted.json")
-        try JSONEncoder().encode(["acme.pinned": digest]).write(to: trustURL)
         try """
         schemaVersion: "1.0"
         blades:
@@ -315,6 +313,8 @@ struct UniversalReviewerV2Tests {
         try """
         {"schemaVersion":"1.0","id":"acme.pinned","version":"0.1.0","displayName":"Pinned","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".pin"],"priority":50},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"none","network":false,"exec":false}}
         """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+        let digest = try BladeMerkleDigest.computeDirectoryDigest(directory: bladeDir)
+        try JSONEncoder().encode(["acme.pinned": digest]).write(to: trustURL)
 
         let pinnedRegistry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
         let pinnedBlade = try #require(pinnedRegistry.discover(projectRoot: proj).first { $0.manifest.id == "acme.pinned" })

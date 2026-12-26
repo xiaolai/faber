@@ -195,9 +195,9 @@
     "sha256": "579678d1518c4c9dbf20e79f0a514ac60f0b617b356cbcd7df48f615cbca2d65"
   },
   "Sources/FaberCLI/PluginCommands.swift": {
-    "reason": "CLI adapter forwarding `faber plugin` and backward-compatible `faber blade` alias to conformance/blades/sdk.py.",
+    "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning + daemon eviction via BladeTrustStore) and SDK conformance forwarding (`faber blade` alias).",
     "role": "adapter",
-    "sha256": "6ea52ac30f0d132e4858f4e53ecc36c7ad3c4c9638ae9dd06db9ffc2c61928e4"
+    "sha256": "a57f11b7208af88c889d4de85590d6f72e559af008b7e61c3834a51ded08392d"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
@@ -435,9 +435,19 @@
     "sha256": "a3ecf794d5cf2e57112d1d0a35dc08affa42346183da15fe1b07a4b3812add2b"
   },
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
-    "reason": "Discovers built-in, user, and SHA-256 trust-pinned project blades and executes them out-of-process via sanitized stdio JSON-RPC.",
+    "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
     "role": "adapter",
-    "sha256": "c9566868d46d57fa4c420e267aa443870ef0a5457d1c622394ddadbb6f71678f"
+    "sha256": "da1c5df81e85fd4ffee8178ee9e9bef6801b9887ce5b8f1718ddabcd46efd7b9"
+  },
+  "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
+    "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, and explicit built-in exec/read allowlists.",
+    "role": "adapter",
+    "sha256": "012505565ad26cb45df6a8003d1e0b6cbb22bc5432d7543e4c860cc518a5ee07"
+  },
+  "Sources/FaberDaemonCore/BladeTrustStore.swift": {
+    "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
+    "role": "adapter",
+    "sha256": "2aec825564ba3330391927179ac88b11342348378437f33489d1d8e5b11fcfbd"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Routes capability checks via Rust matrix; bare_metal_ssh bypasses LinuxPreview (#3182).",
@@ -485,9 +495,9 @@
     "sha256": "5484db1f2d032a4824d7ab3366352f965d2f6bcb2377905f060e38608b894f16"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, skipping emulator posture probe for physical mobile sessions (#3182), Bug G foreground/launchError wire fields + throttled background refresh (#3219), and populating web session host in withInspectionPolicy for session.list (#3169/#3218). Classify unsupported intents/states and invalid inputs as non-retryable UNSUPPORTED/INVALID_PARAMS and accept manifestPath on target.set (#3232).",
+    "reason": "RPC dispatch including `review.v2.run`, `blade.evict`, and `blade.worker.pid`, physicalDetached outcome, bare_metal_ssh target.set bypass, and non-retryable UNSUPPORTED/INVALID_PARAMS classification.",
     "role": "adapter",
-    "sha256": "5224c0a0208b500048ecc1e615965de5bfbb748d785a18952e328cabceeafae4"
+    "sha256": "cb9aea2459bc582e0c309b65b1b637e2486bffa3d72decf4ba886873bb8f3b35"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -640,9 +650,9 @@
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
-    "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run/CAS-verified patches (requiring fullText matching computed SHA-256), and scar promotion; enforces faber_blade_magic_gate_v2 on both auto and explicit open dispatch.",
+    "reason": "Coordinates review.v2 packets, anchors, decisions, CAS-verified patches, and scar promotion; routes admission through `faber_t2_admission_eval_v1` and CAS/seal authority through `faber_t2_authority_eval_v1` (op 6, 7, 8).",
     "role": "adapter",
-    "sha256": "99fc210aa49f8a4912c7750f506e09ebeac6317e877be6f33a82c14a94054d58"
+    "sha256": "43f6ea792b3704a003c29713741776d30093509812853e9870a7854a62998ac9"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -650,9 +660,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218). Resolve manifestPath via explicit -> session -> workbench -> cwd fallback (target-scoped) and deduplicate web fixture query params (#3232). Allow bare_metal_ssh remote Linux target.set viewport as unverified (#3253).",
+    "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4).",
     "role": "adapter",
-    "sha256": "2a0a6dc7c9b5c61021eb9631b971296f090763e6f89db0017fd054db0c29be70"
+    "sha256": "8078d351b943a7f60d5fe4e07304d853b0c5f07ef810f4c5c024c556cfb67043"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1600,9 +1610,9 @@
     "sha256": "0bf36cbc758cf73d0e23ce089620489f37383910465c2ee36e25050e95832ff7"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "iOS adapter; exposes throwing queryPhysicalDevices for fail-closed CoreDevice-to-hardware UDID admission discovery (#3182).",
+    "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
     "role": "adapter",
-    "sha256": "ced604b60420bba1e24e793417ec6cdd7915b268965978347ef7663b185623af"
+    "sha256": "f497c67cb2fc0bc5b553bde3f892a54eb2172d4d85226fc1db1078bf8e2c5805"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1620,9 +1630,9 @@
     "sha256": "53c0501fc20175b953c620e10a3eaeab4a7b23d8f88521f795603706fb4fc899"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
-    "reason": "Native VM, SSH and opted-in window effects plus foregroundMetadata helper avoiding false attribution when another app is frontmost (#3219). Rust admits the isolated or explicit host execution lane.",
+    "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects.",
     "role": "adapter",
-    "sha256": "d248a74d0418959313b8a76077f4aa2e628ddb76b01a1f5426b44362d7045d5f"
+    "sha256": "dd8ebe64bcdd5f1724853b390536ecf07231ba604880aa0ea5a4d55807ad2e34"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
@@ -1755,9 +1765,9 @@
     "sha256": "b25f33aa91939efc8710dbad0e024c93fc9734281a66fda6164cb1d74753747d"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
-    "reason": "Locks and serializes session records using Rust decisions and clears sticky allowHostWindow whenever a request passes allowHostWindow: false.",
+    "reason": "Locks and serializes session records using Rust decisions and enforces T2-3 non-sticky `allowHostWindow` reset (op 0, 1) and wall projection commit state (op 5).",
     "role": "adapter",
-    "sha256": "60fef8ec51a6fa0f764a6ebb469bb79bab4b3a05b53d51ac5a9cb8fc7787daa3"
+    "sha256": "11bcd07b198524bd770db6beccd307090de8084590db0f821c5515f64a4b567f"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",
@@ -1893,6 +1903,11 @@
     "reason": "Pure POSIX 127.0.0.1 static file HTTP server and managed argv subprocess lifecycle helper with realpath containment and deterministic teardown.",
     "role": "adapter",
     "sha256": "ad095c422394d271e666fba9ae265a35094358a5c492b3c599e7fec2b9746367"
+  },
+  "Sources/FaberRuntime/SessionAuthorityKernel.swift": {
+    "reason": "Thin Swift C-ABI wrapper over proved Rattle T2-3 kernel `faber_t2_authority_eval_v1` (op 0..=8).",
+    "role": "adapter",
+    "sha256": "2bdfa20fe0ad94297dae7605977292abc1612816fb361b4504d1f551fdaaa59e"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Lima backend; NUL/UTF-8 inventory check and Dev-profile faber-linux guard (#3182).",
@@ -2340,9 +2355,9 @@
     "sha256": "42faf2437e365653ff6fbd444cde790fd30dbc5829594f6f0ba1967b10fc0e55"
   },
   "conformance/core_adapter.py": {
-    "reason": "Locates and invokes the versioned conformance helper and serializes requests.",
-    "role": "transport",
-    "sha256": "e4c1a2528c4798d69638b4ab19e86681c4a38a624150a7799306b4c7979db2b4"
+    "reason": "Locates and invokes the versioned conformance helper (honoring fail-closed `FABER_CONFORMANCE_BIN` protocol check inside Blade sandbox) and serializes requests.",
+    "role": "adapter",
+    "sha256": "f90e06ad870e49aa0733855c4cfcd66e474513513ec18bc4567e6aa3d5c97db3"
   },
   "conformance/dhash.py": {
     "reason": "Pillow pixel I/O and finding formatting. Rust computes perceptual hashes, distance and grading bands.",

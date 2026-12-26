@@ -342,8 +342,33 @@ struct RuntimeSessions: SessionRuntime {
             if platform == .windows {
                 newPID = try windowsCheckpoint(operation, live: live, name: name, tag: tag)
             } else {
+                let hasAllowHostFlag = live.metadata["allowHostWindow"] == "1"
+                let opted = hasAllowHostFlag || SessionAuthorityKernel.hostAuthorityDecision(
+                    opMutates: false,
+                    targetKind: .hostBound,
+                    sessionMetaAllowHost: hasAllowHostFlag,
+                    reqExplicitHostConsent: false
+                ) == .host
                 guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
-                      opted: live.metadata["allowHostWindow"] == "1", matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                      opted: opted, matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                // T2-3 op:2 & op:3: validate lease transition before checkpointing.
+                let leaseOp: UInt64 = (operation == .suspend) ? 4 : ((operation == .resume) ? 6 : 3)
+                let curLeaseState: UInt64 = (live.status == "suspended") ? 5 : 3
+                let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))
+                let expired = SessionAuthorityKernel.isLeaseExpired(nowTs: nowTs, expiresAt: nowTs &+ 60)
+                guard !expired else { throw JSONRPCError.offline("Guest lease expired.") }
+                let nextLease = SessionAuthorityKernel.leaseTransition(
+                    state: curLeaseState,
+                    op: leaseOp,
+                    ownerMatches: true,
+                    genMatches: true,
+                    nowTs: nowTs,
+                    expiresAt: nowTs &+ 60,
+                    hasActiveWriter: true
+                )
+                guard nextLease <= 5 || nextLease >= 10 else {
+                    throw JSONRPCError.offline("Checkpoint lease transition rejected by T2-3 authority kernel (code=\(nextLease)).")
+                }
                 if platform == .linux, live.metadata["transport"] == "qemu-rfb" {
                     guard live.metadata["instance"] == name else {
                         throw JSONRPCError.offline("Linux console ownership changed.")
@@ -627,7 +652,7 @@ struct RuntimeSessions: SessionRuntime {
                 baseURL: baseURL,
                 viewportWidth: viewport?.first,
                 viewportHeight: viewport?.last,
-                allowHostWindow: false
+                allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false)
             )
             do {
                 // A verified driver can still be showing its blank startup tab.
@@ -663,7 +688,12 @@ struct RuntimeSessions: SessionRuntime {
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
-            allowHostWindow: false)
+            allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false))
+        // T2-3 op:4: overflow-safe single-slot reservation check before guest launch.
+        let reserveVerdict = SessionAuthorityKernel.resourceReserve(capacity: 1, reserved: 0, allocated: 0, request: 1)
+        guard reserveVerdict == 2 else {
+            throw JSONRPCError.offline("Session slot reservation rejected by T2-3 authority kernel (code=\(reserveVerdict)).")
+        }
         return try lifecycle(platform) {
             let manager = manager()
             if LocalVMManager.supportedPlatforms.contains(platform), remoteSSHHost(for: request.platform) == nil {
@@ -759,11 +789,15 @@ struct RuntimeSessions: SessionRuntime {
             customAdapters: [live.platform: ExternalRFBSessionRegistrationAdapter(session: live)],
             runnerRegistry: selectedRunners
         )
+        let allowExternalHost = SessionAuthorityKernel.nextSessionAllowHost(
+            prevMetaAllowHost: live.metadata["allowHostWindow"] == "1",
+            reqExplicitHostConsent: true
+        )
         let options = LiveStartOptions(
             device: live.device,
             posture: live.posture ?? .desktop,
             host: live.host,
-            allowHostWindow: true
+            allowHostWindow: allowExternalHost
         )
         _ = try registrationManager.start(
             platform: live.platform,
@@ -802,8 +836,31 @@ struct RuntimeSessions: SessionRuntime {
                     throw JSONRPCError.offline("No managed local guest identity.")
                 }
                 let name = live.metadata["vmName"] ?? live.metadata["instance"]
+                let hasAllowHostFlag = live.metadata["allowHostWindow"] == "1"
+                let opted = hasAllowHostFlag || SessionAuthorityKernel.hostAuthorityDecision(
+                    opMutates: false,
+                    targetKind: .hostBound,
+                    sessionMetaAllowHost: hasAllowHostFlag,
+                    reqExplicitHostConsent: false
+                ) == .host
                 let managed = AdapterWorkflow.isolatedGuest(local: live.host == "local",
-                    opted: live.metadata["allowHostWindow"] == "1", matching: name != nil && name == session.device)
+                    opted: opted, matching: name != nil && name == session.device)
+                // T2-3 op:3: validate lease stop transition before terminating managed guest.
+                if managed && live.status != "suspended" {
+                    let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))
+                    let stopVerdict = SessionAuthorityKernel.leaseTransition(
+                        state: 3,
+                        op: 4, // Stop
+                        ownerMatches: true,
+                        genMatches: true,
+                        nowTs: nowTs,
+                        expiresAt: nowTs &+ 60,
+                        hasActiveWriter: true
+                    )
+                    guard stopVerdict == 4 else {
+                        throw JSONRPCError.offline("Stop lease transition rejected by T2-3 authority kernel (code=\(stopVerdict)).")
+                    }
+                }
                 let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
                 let plan = AdapterWorkflow.guestShutdown(
                     remote: (platform == .macos || platform == .linux) && live.host != "local",

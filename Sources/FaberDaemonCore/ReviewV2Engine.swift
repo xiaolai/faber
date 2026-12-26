@@ -1,5 +1,6 @@
 import CryptoKit
 import FaberProtocol
+import FaberRuntime
 import FaberRust
 import Foundation
 
@@ -7,7 +8,8 @@ import Foundation
 /// - Runs strictly additive `review_v2_*` SQLite tables via Rust `faber_review_v2_sql`.
 /// - Enforces `INV_ZERO_SILENT_MUTATION` via Rust `faber_review_v2_patch_route`.
 /// - Enforces `INV_ANCHOR_NO_PHANTOM_SIGNOFF` & 8-scheme rational Anchor validation via Rust `faber_anchor_validate_v2`.
-/// - Dispatches all 7 built-in + trusted custom blades out-of-process via `BladeRegistry`.
+/// - Enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1`) and T2-3 CAS/seal authority (`faber_t2_authority_eval_v1`).
+/// - Dispatches all 8 built-in + trusted custom blades out-of-process via `BladeRegistry`.
 /// - Routes `promoteScar` to `conformance/hig_flywheel.py` (`project_rule` vs `spec_rule`).
 public struct ReviewV2Engine: Sendable {
     public let ledger: SQLiteLedger
@@ -91,13 +93,14 @@ public struct ReviewV2Engine: Sendable {
             return .failure("gap", "Artifact does not exist at \(url.path).", retry: true)
         }
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
-        guard let (blade, mediaType) = resolveBlade(requestedId: request.bladeId, artifactURL: url, projectRoot: projectRoot) else {
+        guard let (blade, mediaType, entryMode, singleBinding) = resolveBlade(requestedId: request.bladeId, artifactURL: url, projectRoot: projectRoot) else {
             return .failure("gap", "No trusted blade matched \(url.lastPathComponent).", recovery: "List blades with 'faber review blades --json'.")
         }
 
         // Enforce Rust magic-byte & capability lattice gate on BOTH auto-match and explicit bladeId dispatch.
         var isDirOpen: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirOpen)
+        var magicOK = true
         if !isDirOpen.boolValue {
             let head: Data
             if let fh = try? FileHandle(forReadingFrom: url) {
@@ -107,8 +110,20 @@ public struct ReviewV2Engine: Sendable {
                 head = Data()
             }
             if let deniedReason = Self.checkMagicGate(header: head, mediaType: mediaType, trusted: blade.trusted) {
+                magicOK = false
+                _ = registry.evaluateAdmission(blade: blade, entryMode: entryMode, singleBinding: singleBinding, magicOK: false)
                 return .failure("denied", deniedReason)
             }
+        }
+
+        // Unified Rattle T2-4 admission gate (`op: 0`) for BOTH auto-match (`entry_mode = 0`) and explicit `bladeId` (`entry_mode = 1`).
+        if case .failure(let admErr) = registry.evaluateAdmission(
+            blade: blade,
+            entryMode: entryMode,
+            singleBinding: singleBinding,
+            magicOK: magicOK
+        ) {
+            return .failure("denied", admErr.localizedDescription)
         }
 
         // Canonical source bytes hashed and stored in CAS ArtifactStore (or directory manifest digest for .icon bundles).
@@ -120,7 +135,14 @@ public struct ReviewV2Engine: Sendable {
 
         // Stage 1: inspect (fail-honest SKIPPED on missing tool / error).
         let checkReceipt: ReviewCheckReceiptV2
-        if let inspRaw = try? registry.invoke(blade: blade, method: "inspect", params: ["sourcePath": .string(url.path)]) {
+        if let inspRaw = try? registry.admitAndInvoke(
+            blade: blade,
+            entryMode: entryMode,
+            method: "inspect",
+            params: ["sourcePath": .string(url.path)],
+            singleBinding: singleBinding,
+            magicOK: magicOK
+        ) {
             let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
             let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
             checkReceipt = ReviewCheckReceiptV2(
@@ -165,7 +187,7 @@ public struct ReviewV2Engine: Sendable {
             checkReceipts: [checkReceipt]
         )
 
-        let viewIR = try renderView(blade: blade, packet: packet, sourceURL: url, viewMode: request.viewMode)
+        let viewIR = try renderView(blade: blade, packet: packet, sourceURL: url, viewMode: request.viewMode, entryMode: entryMode, singleBinding: singleBinding, magicOK: magicOK)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let payloadJSON = try encodeJSON(packet)
 
@@ -308,6 +330,37 @@ public struct ReviewV2Engine: Sendable {
                 return .failure("conflict", "Approval rejected: revision does not match current packet SHA.")
             }
         }
+        // Rattle T2-3 absorbing SEALED review transition (`faber_t2_authority_eval_v1`, op: 8).
+        let priorDecisions = (try? loadDecisions(outputId: pkt.outputId)) ?? []
+        let revDecisions = priorDecisions.filter { $0.revisionId == revId }
+        let curState: UInt64 = revDecisions.contains(where: { $0.action == ReviewV2Op.approve.rawValue }) ? 2 : 1
+        let event: UInt64 = {
+            switch request.op {
+            case .approve: return 2       // PassSeal
+            case .requestChanges: return 3 // Block
+            default: return 1             // AddFinding / prefer
+            }
+        }()
+        let blockingUnresolved = pkt.checkReceipts.reduce(UInt64(0)) { $0 + UInt64(max(0, $1.blocking)) }
+        let lastIdx = UInt64(revDecisions.count)
+        let sealVerdict = SessionAuthorityKernel.reviewSealTransition(
+            curState: curState,
+            event: event,
+            blockingUnresolved: request.op == .approve ? blockingUnresolved : 0,
+            blockingWaivedUnauth: 0,
+            nextFindingId: lastIdx + 1,
+            lastFindingId: lastIdx
+        )
+        if sealVerdict == 3 {
+            return .failure("conflict", "Revision '\(revId)' is already sealed (approved) and cannot be altered.")
+        }
+        if sealVerdict == 4 {
+            return .failure("conflict", "Approval rejected: \(blockingUnresolved) unresolved blocking finding(s) on '\(revId)'.")
+        }
+        let expectedState: UInt64 = (request.op == .approve) ? 2 : 1
+        guard sealVerdict == expectedState else {
+            return .failure("conflict", "Review transition rejected by T2-3 authority kernel (verdict=\(sealVerdict)).")
+        }
         let nextRound = request.op == .requestChanges ? pkt.round + 1 : pkt.round
         let decision = ReviewDecisionRecord(
             decisionId: "dec_\(UUID().uuidString.prefix(10).lowercased())",
@@ -342,21 +395,38 @@ public struct ReviewV2Engine: Sendable {
         let bladeId = request.bladeId ?? pkt?.bladeId
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
         let blade: RegisteredBlade?
+        let entryMode: UInt64
         if let id = bladeId {
             blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == id && $0.trusted })
+            entryMode = 1
         } else {
             blade = registry.match(artifactURL: url, projectRoot: projectRoot)?.0
+            entryMode = 0
         }
         guard let blade else {
             return .failure("gap", "No matching trusted blade for patch.")
         }
 
-        // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate BEFORE spawning blade.
+        // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate + T2-3 CAS idempotency gate (op: 6) BEFORE spawning blade.
         let isDryRun = (request.op == .patchPreview) ? true : (request.dryRun ?? true)
         let explicitConfirm = (request.confirm ?? false) && !isDryRun
         let liveBytes = try Data(contentsOf: url)
         let liveDigest = ArtifactStore.sha256(liveBytes)
         let baseDigest = request.baseDigest ?? liveDigest
+        let casGate = SessionAuthorityKernel.casIdempotencyGate(
+            keySeen: false,
+            prevState: 0,
+            inputDigestMatches: true,
+            dryRun: isDryRun,
+            baseRev: baseDigest.isEmpty ? 0 : 1,
+            currentRev: baseDigest == liveDigest ? 1 : 2
+        )
+        if !isDryRun && casGate == 4 {
+            return .failure("conflict", "Stale baseDigest rejected by T2-3 CAS idempotency gate; reload artifact before patching.")
+        }
+        guard casGate == 0 || casGate == 3 else {
+            return .failure("conflict", "Patch rejected by T2-3 CAS idempotency gate (verdict=\(casGate)).")
+        }
         let route = faber_review_v2_patch_route(
             4, // ProposePatch
             blade.manifest.capabilities.edit ? 1 : 0,
@@ -386,7 +456,7 @@ public struct ReviewV2Engine: Sendable {
         if let opName = request.patchOp { params["op"] = .string(opName) }
         if let anchor = request.anchor { params["anchor"] = .string(anchor) }
 
-        let result = try registry.invoke(blade: blade, method: "edit", params: params)
+        let result = try registry.admitAndInvoke(blade: blade, entryMode: entryMode, method: "edit", params: params)
         let candidateDigest = Self.str(result["candidateDigest"])
         let committed = (route == 5)
         let verifiedCandidateDigest: String?
@@ -411,8 +481,19 @@ public struct ReviewV2Engine: Sendable {
                 return .failure("conflict", "Patch produced no distinct candidate digest.")
             }
             let storedDigest = try artifacts.put(candidateData)
-            guard storedDigest == computedDigest else {
-                return .failure("conflict", "Patch commit rejected: CAS returned mismatched digest.")
+            let receiptDigest = (candidateDigest?.isEmpty == false) ? candidateDigest! : computedDigest
+            let storedTag: UInt64 = storedDigest.isEmpty ? 0 : 1
+            let computedTag: UInt64 = computedDigest.isEmpty ? 0 : (computedDigest == storedDigest ? 1 : 2)
+            let receiptTag: UInt64 = receiptDigest.isEmpty ? 0 : (receiptDigest == storedDigest ? 1 : 3)
+            let verifyCode = SessionAuthorityKernel.casCommitVerify(
+                candidateExists: true,
+                storedDigestTag: storedTag,
+                computedDigestTag: computedTag,
+                receiptDigestTag: receiptTag,
+                externalAtomic: true
+            )
+            guard verifyCode == 2, storedDigest == computedDigest else {
+                return .failure("conflict", "Patch commit rejected by T2-3 CAS commit verification (verdict=\(verifyCode)).")
             }
             verifiedCandidateDigest = storedDigest
         } else {
@@ -534,15 +615,20 @@ public struct ReviewV2Engine: Sendable {
 
     // MARK: - Helpers
 
-    private func resolveBlade(requestedId: String?, artifactURL: URL, projectRoot: URL?) -> (RegisteredBlade, String)? {
+    private func resolveBlade(requestedId: String?, artifactURL: URL, projectRoot: URL?) -> (RegisteredBlade, String, UInt64, Bool)? {
         if let id = requestedId {
-            guard let blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == id && $0.trusted }) else {
+            let matching = registry.discover(projectRoot: projectRoot).filter { $0.manifest.id == id }
+            guard let blade = matching.first else {
                 return nil
             }
+            let singleBinding = (matching.count == 1)
             let mediaType = blade.manifest.match.mediaTypes?.first ?? "application/octet-stream"
-            return (blade, mediaType)
+            return (blade, mediaType, 1, singleBinding)
         }
-        return registry.match(artifactURL: artifactURL, projectRoot: projectRoot)
+        guard let (blade, mediaType) = registry.match(artifactURL: artifactURL, projectRoot: projectRoot) else {
+            return nil
+        }
+        return (blade, mediaType, 0, true)
     }
 
     private func storeSource(url: URL, mediaType: String, quota: BladeManifestV1.QuotaPolicy) throws -> (String, Int) {
@@ -565,13 +651,28 @@ public struct ReviewV2Engine: Sendable {
         return (digest, data.count)
     }
 
-    private func renderView(blade: RegisteredBlade, packet: ReviewPacketV2, sourceURL: URL, viewMode: String?) throws -> ReviewViewIR {
+    private func renderView(
+        blade: RegisteredBlade,
+        packet: ReviewPacketV2,
+        sourceURL: URL,
+        viewMode: String?,
+        entryMode: UInt64 = 1,
+        singleBinding: Bool = true,
+        magicOK: Bool = true
+    ) throws -> ReviewViewIR {
         var params: [String: JSONValue] = [
             "sourcePath": .string(sourceURL.path),
             "packet": try JSONValue(encoding: packet),
         ]
         if let vm = viewMode { params["viewMode"] = .string(vm) }
-        let raw = try registry.invoke(blade: blade, method: "render", params: params)
+        let raw = try registry.admitAndInvoke(
+            blade: blade,
+            entryMode: entryMode,
+            method: "render",
+            params: params,
+            singleBinding: singleBinding,
+            magicOK: magicOK
+        )
         let data = try JSONEncoder().encode(JSONValue.object(raw))
         return try JSONDecoder().decode(ReviewViewIR.self, from: data)
     }

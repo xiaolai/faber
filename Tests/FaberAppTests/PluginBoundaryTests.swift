@@ -336,7 +336,7 @@ struct PluginBoundaryTests {
         let data = try Data(contentsOf: url)
         let decoded = try JSONDecoder().decode(BladeManifestV1.self, from: data)
         #expect(decoded.id == UICraftPlugin.pluginID)
-        #expect(decoded.uiTier == .tier2Native)
+        #expect(decoded.uiTier == .tier0IR)
         #expect(decoded.inspectorSchema == UICraftPlugin.canonicalManifest.inspectorSchema)
         #expect(decoded.actions == UICraftPlugin.canonicalManifest.actions)
     }

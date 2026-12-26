@@ -63,6 +63,57 @@ struct TrustP0RegressionTests {
         #expect(withConsent.session.metadata["allowHostWindow"] == "1")
     }
 
+    @Test("Wave A: IOSLiveAdapter refuses sticky metadata allowHostWindow fallback when request consent is false")
+    func iosAdapterRejectsStickyAllowHostWindow() throws {
+        let sticky = LiveSession(
+            sessionId: "ios-sticky-1",
+            platform: .ios,
+            device: "iPhone-16",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-26T00:00:00Z",
+            metadata: ["allowHostWindow": "1"]
+        )
+        let mock = MockCommandExecutor { spec in
+            if spec.arguments.contains("list") {
+                let json = #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{"udid":"SIM-UDID-1","name":"iPhone-16","state":"Booted","isAvailable":true}]}}"#
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: json, stderrString: "")
+            }
+            if spec.arguments.contains("boot") || spec.arguments.contains("bootstatus") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "", stderrString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "missing idb")
+        }
+        let adapter = IOSLiveAdapter(executor: mock)
+        do {
+            _ = try adapter.axTree(maxDepth: 4, allowHostWindow: false, session: sticky)
+            Issue.record("Expected IOSLiveAdapter.axTree to refuse sticky metadata allowHostWindow fallback")
+        } catch LiveRuntimeError.missingTool {
+            // Expected fail-closed behavior: refused sticky host fallback without touching host Simulator!
+        }
+
+        // Direct T2-3 kernel invariants (op: 0..=5).
+        #expect(SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: true,
+            targetKind: .hostBound,
+            sessionMetaAllowHost: true,
+            reqExplicitHostConsent: false
+        ) == .deny)
+        #expect(SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: false,
+            targetKind: .hostBound,
+            sessionMetaAllowHost: false,
+            reqExplicitHostConsent: true
+        ) == .host)
+        #expect(SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: true, reqExplicitHostConsent: false) == false)
+        #expect(SessionAuthorityKernel.isLeaseExpired(nowTs: 100, expiresAt: 100) == true)
+        #expect(SessionAuthorityKernel.isLeaseExpired(nowTs: 99, expiresAt: 100) == false)
+        #expect(SessionAuthorityKernel.resourceReserve(capacity: UInt64.max, reserved: UInt64.max - 1, allocated: 2, request: 1) == 0)
+        #expect(SessionAuthorityKernel.resourceReserve(capacity: 4, reserved: 1, allocated: 1, request: 2) == 2)
+        #expect(SessionAuthorityKernel.wallProjCommitState(dbCommitted: true, dbNextState: 3, wallProjOk: false) == 2)
+    }
+
     @Test("P0-3: layout == two-pane requires real UI observation, never requested posture")
     func foldableLayoutAssertionNeverDerivesFromPosture() throws {
         let dir = try makeTempDir("faber-p0-3")

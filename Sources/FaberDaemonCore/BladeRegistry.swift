@@ -10,22 +10,53 @@ public struct RegisteredBlade: Sendable {
     public let executableDigest: String?
     public let trusted: Bool
     public let origin: String // "builtin" | "user" | "project"
+    public let pinStatus: BladePinStatus
+
+    public init(
+        manifest: BladeManifestV1,
+        directory: URL,
+        executableDigest: String?,
+        trusted: Bool,
+        origin: String,
+        pinStatus: BladePinStatus = .unpinned
+    ) {
+        self.manifest = manifest
+        self.directory = directory
+        self.executableDigest = executableDigest
+        self.trusted = trusted
+        self.origin = origin
+        self.pinStatus = pinStatus
+    }
 }
 
 public enum BladeRegistryError: Error, LocalizedError {
     case notFound(String)
     case untrusted(String)
+    case legacyPin(String)
+    case admissionDenied(String)
+    case sandboxDenied(String)
     case timeout(String)
     case processFailed(String)
     case invalidResponse(String)
 
     public var errorDescription: String? {
         switch self {
-        case .notFound(let id): "Blade '\(id)' not found."
-        case .untrusted(let id): "Project blade '\(id)' is not pinned in ~/.faber/trusted-blades.json."
-        case .timeout(let id): "Blade '\(id)' timed out."
-        case .processFailed(let msg): "Blade execution failed: \(msg)"
-        case .invalidResponse(let msg): "Invalid blade response: \(msg)"
+        case .notFound(let id):
+            "Blade '\(id)' not found."
+        case .untrusted(let id):
+            "Blade '\(id)' is not pinned with a matching Merkle directory digest in trusted-blades.json. Re-pin with faber plugin trust \(id)."
+        case .legacyPin(let id):
+            "Blade '\(id)' uses a legacy single-file SHA-256 pin. Re-pin with faber plugin trust \(id)."
+        case .admissionDenied(let msg):
+            "Blade admission denied: \(msg)"
+        case .sandboxDenied(let msg):
+            "Blade sandbox denied: \(msg)"
+        case .timeout(let id):
+            "Blade '\(id)' timed out."
+        case .processFailed(let msg):
+            "Blade execution failed: \(msg)"
+        case .invalidResponse(let msg):
+            "Invalid blade response: \(msg)"
         }
     }
 }
@@ -41,17 +72,24 @@ public struct BladeWorkerSnapshot: Sendable, Equatable {
 }
 
 /// Persistent stdio JSON-RPC 2.0 worker pool for out-of-process blades.
-/// Maintains one long-lived worker per trusted blade, pins executable SHA-256 digests
-/// (evicting immediately on drift), reaps idle workers, and restarts crashed workers
+/// Maintains one long-lived sandboxed worker per trusted blade, pins Merkle directory digests
+/// (evicting immediately on drift/revocation via Rattle T2-4 `faber_t2_admission_eval_v1`),
+/// enforces absorbing request terminal transitions + 16 MiB response cap,
+/// stages per-request read-only packet mailboxes, reaps idle workers, and restarts crashed workers
 /// with exponential backoff while guarding against SIGPIPE.
 public final class BladeWorkerPool: @unchecked Sendable {
     public static let shared = BladeWorkerPool()
+    public static let defaultMaxResponseBytes = 16 * 1024 * 1024
 
     private struct WorkerKey: Equatable {
         let bladeId: String
         let workRootPath: String
+        let bladeDirPath: String
         let command: [String]
         let digest: String
+        let permissions: BladeManifestV1.Permissions
+        let origin: String
+        let trustStorePath: String
     }
 
     private struct BackoffState {
@@ -69,6 +107,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
         var inHandle: FileHandle?
         var outHandle: FileHandle?
         var errHandle: FileHandle?
+        var mailboxDir: URL?
         var readBuffer = Data()
         var stderrBuffer = Data()
         let stderrLock = NSLock()
@@ -110,6 +149,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
         case timedOut
         case processExited(String)
         case invalidPayload(String)
+        case payloadTooLarge(Int)
 
         var errorDescription: String? {
             switch self {
@@ -121,6 +161,8 @@ public final class BladeWorkerPool: @unchecked Sendable {
                 return detail.isEmpty ? "Blade worker exited unexpectedly." : "Blade worker exited: \(detail)"
             case .invalidPayload(let detail):
                 return detail.isEmpty ? "Blade worker returned an invalid JSON-RPC payload." : "Invalid blade payload: \(detail)"
+            case .payloadTooLarge(let limit):
+                return "Blade response exceeded \(limit) byte cap."
             }
         }
     }
@@ -128,21 +170,31 @@ public final class BladeWorkerPool: @unchecked Sendable {
     public let idleTimeoutSeconds: TimeInterval
     public let baseBackoffSeconds: TimeInterval
     public let maxBackoffSeconds: TimeInterval
+    public let maxResponseBytes: Int
+    public let maxInFlightPerBlade: Int
+    public let sandboxRunner: any BladeSandboxRunner
 
     private let poolLock = NSLock()
     private var entries: [String: WorkerEntry] = [:]
     private var backoffs: [String: BackoffState] = [:]
+    private var inFlightByBlade: [String: Int] = [:]
     private let reaperQueue = DispatchQueue(label: "com.faber.blade-worker-pool.reaper", qos: .utility)
     private var reaperTimer: DispatchSourceTimer?
 
     public init(
         idleTimeoutSeconds: TimeInterval = 120.0,
         baseBackoffSeconds: TimeInterval = 0.05,
-        maxBackoffSeconds: TimeInterval = 2.0
+        maxBackoffSeconds: TimeInterval = 2.0,
+        maxResponseBytes: Int = defaultMaxResponseBytes,
+        maxInFlightPerBlade: Int = 4,
+        sandboxRunner: any BladeSandboxRunner = SeatbeltSandboxRunner()
     ) {
         self.idleTimeoutSeconds = max(0.05, idleTimeoutSeconds)
         self.baseBackoffSeconds = max(0.005, baseBackoffSeconds)
         self.maxBackoffSeconds = max(self.baseBackoffSeconds, maxBackoffSeconds)
+        self.maxResponseBytes = max(1024, maxResponseBytes)
+        self.maxInFlightPerBlade = max(1, maxInFlightPerBlade)
+        self.sandboxRunner = sandboxRunner
     }
 
     deinit {
@@ -154,6 +206,22 @@ public final class BladeWorkerPool: @unchecked Sendable {
         poolLock.lock()
         defer { poolLock.unlock() }
         return entries.values.filter { $0.process?.isRunning == true }.count
+    }
+
+    public func inFlightCount(for bladeId: String) -> Int {
+        poolLock.lock()
+        defer { poolLock.unlock() }
+        return inFlightByBlade[bladeId] ?? 0
+    }
+
+    public func hasWarmWorker(for bladeId: String) -> Bool {
+        poolLock.lock()
+        let entry = entries[bladeId]
+        poolLock.unlock()
+        guard let entry else { return false }
+        entry.callLock.lock()
+        defer { entry.callLock.unlock() }
+        return entry.process?.isRunning == true
     }
 
     public func workerSnapshot(for bladeId: String) -> BladeWorkerSnapshot? {
@@ -252,17 +320,39 @@ public final class BladeWorkerPool: @unchecked Sendable {
         blade: RegisteredBlade,
         command: [String],
         workRoot: URL,
+        repoRoot: URL?,
+        trustStoreURL: URL,
         method: String,
         params: [String: JSONValue]
     ) throws -> [String: JSONValue] {
         let key = WorkerKey(
             bladeId: blade.manifest.id,
             workRootPath: workRoot.standardizedFileURL.path,
+            bladeDirPath: blade.directory.standardizedFileURL.path,
             command: command,
-            digest: blade.executableDigest ?? ""
+            digest: blade.executableDigest ?? "",
+            permissions: blade.manifest.permissions,
+            origin: blade.origin,
+            trustStorePath: trustStoreURL.standardizedFileURL.path
         )
-        let timeoutSec = Double(blade.manifest.transport.timeoutMs ?? 10_000) / 1000.0
+        let timeoutMs = blade.manifest.transport.timeoutMs ?? 10_000
+        let timeoutSec = Double(timeoutMs) / 1000.0
         let overallDeadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0.1, timeoutSec) * 1_000_000_000)
+
+        // Track active in-flight calls so T2-4 op:2 guards concurrency cleanly.
+        poolLock.lock()
+        inFlightByBlade[key.bladeId, default: 0] += 1
+        poolLock.unlock()
+        defer {
+            poolLock.lock()
+            let next = (inFlightByBlade[key.bladeId] ?? 1) - 1
+            if next <= 0 {
+                inFlightByBlade.removeValue(forKey: key.bladeId)
+            } else {
+                inFlightByBlade[key.bladeId] = next
+            }
+            poolLock.unlock()
+        }
 
         for _ in 0..<2 {
             let entry = acquireEntry(for: key)
@@ -270,8 +360,6 @@ public final class BladeWorkerPool: @unchecked Sendable {
             defer { entry.callLock.unlock() }
             if entry.retired { continue }
 
-            // Track whether we had a live warm worker before this RPC; only transparently
-            // restart and retry once when a previously warm worker died/EOF'd.
             let hadWarmWorker = (entry.process != nil)
             var attempt = 0
             while true {
@@ -284,10 +372,45 @@ public final class BladeWorkerPool: @unchecked Sendable {
 
                 let wasRestart: Bool
                 do {
-                    wasRestart = try ensureStartedLocked(entry: entry, workRoot: workRoot, maxWaitSeconds: remaining)
+                    wasRestart = try ensureStartedLocked(
+                        entry: entry,
+                        workRoot: workRoot,
+                        repoRoot: repoRoot,
+                        maxWaitSeconds: remaining
+                    )
+                } catch let err as BladeSandboxError {
+                    recordFailure(for: key.bladeId)
+                    throw BladeRegistryError.sandboxDenied(err.localizedDescription)
                 } catch {
                     recordFailure(for: key.bladeId)
                     throw BladeRegistryError.processFailed(error.localizedDescription)
+                }
+
+                // Stage read-only packet mailbox copy for fs == "read-packet-only"; omit completely for fs == "none".
+                let effectiveParams: [String: JSONValue]
+                let cleanupDir: URL?
+                if key.permissions.fs == "read-packet-only", let mailboxDir = entry.mailboxDir {
+                    do {
+                        let staged = try BladePacketMailbox.stageRequestParams(
+                            params,
+                            mailboxDir: mailboxDir,
+                            requestId: entry.nextRequestId,
+                            maxBytes: min(blade.manifest.quotaPolicy.maxFolderBytes, BladeMerkleDigest.defaultMaxBytes)
+                        )
+                        effectiveParams = staged.params
+                        cleanupDir = staged.cleanupDir
+                    } catch {
+                        recordFailure(for: key.bladeId)
+                        throw BladeRegistryError.sandboxDenied(error.localizedDescription)
+                    }
+                } else {
+                    effectiveParams = params
+                    cleanupDir = nil
+                }
+                defer {
+                    if let cleanupDir {
+                        BladePacketMailbox.removeDirectory(cleanupDir)
+                    }
                 }
 
                 do {
@@ -295,7 +418,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
                         entry: entry,
                         bladeId: blade.manifest.id,
                         method: method,
-                        params: params,
+                        params: effectiveParams,
                         deadlineNs: overallDeadline
                     )
                     entry.lastUsed = Date()
@@ -317,9 +440,9 @@ public final class BladeWorkerPool: @unchecked Sendable {
                         }
                         let detail = stderrTail.isEmpty ? msg : stderrTail
                         throw BladeRegistryError.processFailed(detail)
-                    case .invalidPayload(let msg):
+                    case .invalidPayload, .payloadTooLarge:
                         recordFailure(for: key.bladeId, countRestart: true)
-                        throw BladeRegistryError.invalidResponse(msg)
+                        throw BladeRegistryError.invalidResponse(failure.localizedDescription)
                     }
                 } catch let err as BladeRegistryError {
                     entry.lastUsed = Date()
@@ -412,12 +535,16 @@ public final class BladeWorkerPool: @unchecked Sendable {
 
     // MARK: - Process Lifecycle & Safe POSIX Framing
 
-    private func ensureStartedLocked(entry: WorkerEntry, workRoot: URL, maxWaitSeconds: TimeInterval) throws -> Bool {
+    private func ensureStartedLocked(
+        entry: WorkerEntry,
+        workRoot: URL,
+        repoRoot: URL?,
+        maxWaitSeconds: TimeInterval
+    ) throws -> Bool {
         if let proc = entry.process {
             if proc.isRunning {
                 return false
             }
-            // Worker died between RPCs — reap and record restart with backoff before spawning replacement.
             terminateWorkerLocked(entry, sendShutdown: false)
             recordFailure(for: entry.key.bladeId, countRestart: true)
             let wait = nextSpawnWaitSeconds(for: entry.key.bladeId)
@@ -425,7 +552,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
                 throw BladeRegistryError.processFailed("Worker restart backoff exceeded RPC timeout.")
             }
             if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-            try spawnWorkerLocked(entry: entry, workRoot: workRoot)
+            try spawnWorkerLocked(entry: entry, workRoot: workRoot, repoRoot: repoRoot)
             return true
         }
         let wait = nextSpawnWaitSeconds(for: entry.key.bladeId)
@@ -433,27 +560,80 @@ public final class BladeWorkerPool: @unchecked Sendable {
             throw BladeRegistryError.processFailed("Worker restart backoff exceeded RPC timeout.")
         }
         if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-        try spawnWorkerLocked(entry: entry, workRoot: workRoot)
+        try spawnWorkerLocked(entry: entry, workRoot: workRoot, repoRoot: repoRoot)
         return false
     }
 
-    private func spawnWorkerLocked(entry: WorkerEntry, workRoot: URL) throws {
-        let cmd = entry.key.command
-        let proc = Process()
-        let exe = cmd[0]
-        if exe.hasPrefix("/") {
-            proc.executableURL = URL(fileURLWithPath: exe)
-            proc.arguments = Array(cmd.dropFirst())
+    private func spawnWorkerLocked(entry: WorkerEntry, workRoot: URL, repoRoot: URL?) throws {
+        // Create per-worker read-only packet mailbox ONLY when permissions.fs == "read-packet-only".
+        let mailboxDir: URL?
+        if entry.key.permissions.fs == "read-packet-only" {
+            mailboxDir = try BladePacketMailbox.createWorkerMailbox(bladeId: entry.key.bladeId)
         } else {
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            proc.arguments = cmd
+            mailboxDir = nil
         }
+
+        let allowedExecPaths: [String]?
+        let additionalReadPaths: [String]
+        let additionalReadDataLiterals: [String]
+        if entry.key.origin == "builtin" {
+            allowedExecPaths = entry.key.permissions.exec
+                ? SeatbeltSandboxRunner.resolvedBuiltinAllowedExecPaths(bladeId: entry.key.bladeId, repoRoot: repoRoot)
+                : []
+            additionalReadPaths = SeatbeltSandboxRunner.resolvedBuiltinAdditionalReadPaths(
+                bladeId: entry.key.bladeId,
+                repoRoot: repoRoot
+            )
+            var dirLiterals: [String] = [workRoot.path]
+            if let root = repoRoot {
+                dirLiterals.append(root.appendingPathComponent("conformance").path)
+                dirLiterals.append(root.appendingPathComponent("conformance/blades").path)
+                if entry.key.bladeId == "faber.icon-asset" {
+                    dirLiterals.append(root.appendingPathComponent("conformance/analyzers").path)
+                }
+            }
+            additionalReadDataLiterals = dirLiterals
+        } else {
+            allowedExecPaths = entry.key.permissions.exec ? nil : []
+            additionalReadPaths = []
+            additionalReadDataLiterals = [workRoot.path]
+        }
+
+        let sandboxConfig = BladeSandboxConfig(
+            bladeId: entry.key.bladeId,
+            bladeDirectory: URL(fileURLWithPath: entry.key.bladeDirPath, isDirectory: true),
+            command: entry.key.command,
+            permissions: entry.key.permissions,
+            mailboxDirectory: mailboxDir,
+            trustedBladesURL: URL(fileURLWithPath: entry.key.trustStorePath),
+            allowedExecPaths: allowedExecPaths,
+            additionalReadPaths: additionalReadPaths,
+            additionalReadDataLiterals: additionalReadDataLiterals
+        )
+
+        let wrapped: BladeSandboxedCommand
+        do {
+            wrapped = try sandboxRunner.wrap(config: sandboxConfig)
+        } catch {
+            if let mailboxDir { BladePacketMailbox.removeDirectory(mailboxDir) }
+            throw error
+        }
+
+        let proc = Process()
+        proc.executableURL = wrapped.executableURL
+        proc.arguments = wrapped.arguments
         proc.currentDirectoryURL = workRoot
         // Minimal sanitized environment (zero secrets leaked to third-party or plugin blades).
-        proc.environment = [
+        var env: [String: String] = [
             "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
             "PYTHONDONTWRITEBYTECODE": "1",
         ]
+        if entry.key.origin == "builtin",
+           (entry.key.bladeId == "faber.icon-asset" || entry.key.bladeId == "faber.ui-visual"),
+           let confBin = SeatbeltSandboxRunner.findConformanceExecutable(repoRoot: repoRoot) {
+            env["FABER_CONFORMANCE_BIN"] = confBin
+        }
+        proc.environment = env
 
         let inPipe = Pipe()
         let outPipe = Pipe()
@@ -472,6 +652,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
                 try? inPipe.fileHandleForWriting.close()
                 try? outPipe.fileHandleForReading.close()
                 try? errPipe.fileHandleForReading.close()
+                if let mailboxDir { BladePacketMailbox.removeDirectory(mailboxDir) }
             }
         }
 
@@ -496,6 +677,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
         entry.inHandle = inPipe.fileHandleForWriting
         entry.outHandle = outPipe.fileHandleForReading
         entry.errHandle = errPipe.fileHandleForReading
+        entry.mailboxDir = mailboxDir
         entry.lastUsed = Date()
     }
 
@@ -504,11 +686,13 @@ public final class BladeWorkerPool: @unchecked Sendable {
         let inHandle = entry.inHandle
         let outHandle = entry.outHandle
         let errHandle = entry.errHandle
+        let mailboxDir = entry.mailboxDir
 
         entry.process = nil
         entry.inHandle = nil
         entry.outHandle = nil
         entry.errHandle = nil
+        entry.mailboxDir = nil
         entry.readBuffer.removeAll(keepingCapacity: false)
 
         errHandle?.readabilityHandler = nil
@@ -521,14 +705,44 @@ public final class BladeWorkerPool: @unchecked Sendable {
         try? outHandle?.close()
         try? errHandle?.close()
 
-        guard let proc else { return }
-        if proc.isRunning && sendShutdown {
-            let waitDeadline = Date().addingTimeInterval(0.25)
-            while proc.isRunning && Date() < waitDeadline {
-                Thread.sleep(forTimeInterval: 0.01)
+        if let proc {
+            if proc.isRunning && sendShutdown {
+                let waitDeadline = Date().addingTimeInterval(0.25)
+                while proc.isRunning && Date() < waitDeadline {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
             }
+            _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.25)
         }
-        _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.25)
+        if let mailboxDir {
+            BladePacketMailbox.removeDirectory(mailboxDir)
+        }
+    }
+
+    private func transitionRequest(
+        curState: UInt64,
+        event: UInt64,
+        reqIdMatches: Bool,
+        schemaValid: Bool,
+        sizeOK: Bool
+    ) -> UInt64 {
+        faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 4,
+            a0: curState,
+            a1: event,
+            a2: reqIdMatches ? 1 : 0,
+            a3: schemaValid ? 1 : 0,
+            a4: sizeOK ? 1 : 0,
+            a5: 0, a6: 0, a7: 0
+        ))
+    }
+
+    private func hostResponseCommit(_ reqState: UInt64) -> Bool {
+        faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 5,
+            a0: reqState,
+            a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+        )) == 1
     }
 
     private func roundTripLocked(
@@ -539,9 +753,11 @@ public final class BladeWorkerPool: @unchecked Sendable {
         deadlineNs: UInt64
     ) throws -> [String: JSONValue] {
         guard let inHandle = entry.inHandle, let outHandle = entry.outHandle else {
+            _ = transitionRequest(curState: 0, event: 3, reqIdMatches: false, schemaValid: false, sizeOK: false)
             throw TransportFailure.brokenPipe("Worker pipes are not open.")
         }
 
+        var reqState: UInt64 = 0 // InFlight
         let reqId = entry.nextRequestId
         entry.nextRequestId += 1
         let reqObj: JSONValue = .object([
@@ -552,20 +768,63 @@ public final class BladeWorkerPool: @unchecked Sendable {
         ])
         let payload = try JSONEncoder().encode(reqObj) + Data([0x0A])
 
-        try writeAll(fd: inHandle.fileDescriptor, data: payload)
-        let lineData = try readLine(entry: entry, fd: outHandle.fileDescriptor, deadlineNs: deadlineNs)
+        do {
+            try writeAll(fd: inHandle.fileDescriptor, data: payload)
+        } catch let failure as TransportFailure {
+            reqState = transitionRequest(curState: reqState, event: 3, reqIdMatches: false, schemaValid: false, sizeOK: false)
+            throw failure
+        }
 
+        let lineData: Data
+        do {
+            lineData = try readLine(entry: entry, fd: outHandle.fileDescriptor, deadlineNs: deadlineNs)
+        } catch TransportFailure.timedOut {
+            reqState = transitionRequest(curState: reqState, event: 2, reqIdMatches: false, schemaValid: false, sizeOK: false)
+            throw TransportFailure.timedOut
+        } catch TransportFailure.payloadTooLarge(let limit) {
+            reqState = transitionRequest(curState: reqState, event: 0, reqIdMatches: false, schemaValid: false, sizeOK: false)
+            throw TransportFailure.payloadTooLarge(limit)
+        } catch let failure as TransportFailure {
+            reqState = transitionRequest(curState: reqState, event: 3, reqIdMatches: false, schemaValid: false, sizeOK: false)
+            throw failure
+        }
+
+        let sizeOK = lineData.count <= maxResponseBytes
         guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: lineData),
               case .object(let envelope) = decoded else {
+            reqState = transitionRequest(curState: reqState, event: 0, reqIdMatches: false, schemaValid: false, sizeOK: sizeOK)
             throw TransportFailure.invalidPayload("Empty or non-JSON response from '\(bladeId)'.")
         }
+        let reqIdMatches: Bool = {
+            switch envelope["id"] {
+            case .integer(let n): return n == reqId
+            case .unsigned(let u): return u == UInt64(reqId)
+            default: return false
+            }
+        }()
+        let jsonrpcOK = (envelope["jsonrpc"] == .string("2.0")) || (envelope["jsonrpc"] == nil)
+
         if case .object(let errObj) = envelope["error"] {
+            reqState = transitionRequest(curState: reqState, event: 1, reqIdMatches: reqIdMatches, schemaValid: jsonrpcOK, sizeOK: sizeOK)
             let msg: String
             if case .string(let s) = errObj["message"] { msg = s } else { msg = "RPC error" }
             throw BladeRegistryError.processFailed(msg)
         }
+
         guard case .object(let result) = envelope["result"] else {
+            reqState = transitionRequest(curState: reqState, event: 0, reqIdMatches: reqIdMatches, schemaValid: false, sizeOK: sizeOK)
             throw TransportFailure.invalidPayload("Missing 'result' object from '\(bladeId)'.")
+        }
+
+        reqState = transitionRequest(
+            curState: reqState,
+            event: 0,
+            reqIdMatches: reqIdMatches,
+            schemaValid: jsonrpcOK,
+            sizeOK: sizeOK
+        )
+        guard hostResponseCommit(reqState) else {
+            throw TransportFailure.invalidPayload("Response rejected by T2-4 admission kernel (state=\(reqState), idMatch=\(reqIdMatches), sizeOK=\(sizeOK)).")
         }
         return result
     }
@@ -593,10 +852,16 @@ public final class BladeWorkerPool: @unchecked Sendable {
             if let newlineIdx = entry.readBuffer.firstIndex(of: 0x0A) {
                 let line = entry.readBuffer.subdata(in: entry.readBuffer.startIndex..<newlineIdx)
                 entry.readBuffer.removeSubrange(entry.readBuffer.startIndex...newlineIdx)
+                if line.count > maxResponseBytes {
+                    throw TransportFailure.payloadTooLarge(maxResponseBytes)
+                }
                 if line.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) {
                     continue
                 }
                 return line
+            }
+            if entry.readBuffer.count > maxResponseBytes {
+                throw TransportFailure.payloadTooLarge(maxResponseBytes)
             }
             let remainingMs = remainingMilliseconds(until: deadlineNs)
             if remainingMs <= 0 {
@@ -616,6 +881,14 @@ public final class BladeWorkerPool: @unchecked Sendable {
             }
             if bytesRead > 0 {
                 entry.readBuffer.append(contentsOf: chunk[0..<bytesRead])
+                if entry.readBuffer.count > maxResponseBytes + 1,
+                   let firstNewline = entry.readBuffer.firstIndex(of: 0x0A) {
+                    if entry.readBuffer.distance(from: entry.readBuffer.startIndex, to: firstNewline) > maxResponseBytes {
+                        throw TransportFailure.payloadTooLarge(maxResponseBytes)
+                    }
+                } else if entry.readBuffer.count > maxResponseBytes {
+                    throw TransportFailure.payloadTooLarge(maxResponseBytes)
+                }
             } else if bytesRead == 0 {
                 throw TransportFailure.processExited("Worker closed stdout unexpectedly.")
             } else if errno == EINTR || errno == EAGAIN {
@@ -640,8 +913,11 @@ public final class BladeWorkerPool: @unchecked Sendable {
 }
 
 /// Discovers built-in, user (`~/.config/faber/blades/`), and opt-in trusted project blades
-/// (`faber-review.yaml`), and dispatches them over a persistent sanitized stdio JSON-RPC worker pool.
+/// (`faber-review.yaml`), enforces Merkle directory SHA-256 trust pinning, macOS Seatbelt
+/// sandboxing, and Rattle T2-4 admission gating (`faber_t2_admission_eval_v1`).
 public struct BladeRegistry: Sendable {
+    public static let supportedABIVersion: UInt64 = 1
+
     public let repoRoot: URL?
     public let trustStoreURL: URL
     public let pool: BladeWorkerPool
@@ -657,29 +933,24 @@ public struct BladeRegistry: Sendable {
     }
 
     public static func detectBuiltInRepoRoot() -> URL? {
-        // 1. Explicit env override
         if let env = ProcessInfo.processInfo.environment["FABER_REPO_ROOT"], !env.isEmpty {
             let url = URL(fileURLWithPath: env, isDirectory: true)
             if FileManager.default.fileExists(atPath: url.appendingPathComponent("conformance/blades").path) {
                 return url
             }
         }
-        // 2. Installed share directory next to executable or ~/.local/share/faber
         let share = FaberEnvironment.userLocalShareDirectory(shareDirName: "faber")
         if FileManager.default.fileExists(atPath: share.appendingPathComponent("conformance/blades").path) {
             return share
         }
-        // 3. App bundle Resources
         if let res = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: res.appendingPathComponent("conformance/blades").path) {
             return res
         }
-        // 4. Current working directory (dev / swift test)
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         if FileManager.default.fileExists(atPath: cwd.appendingPathComponent("conformance/blades").path) {
             return cwd
         }
-        // 5. Walk up from #filePath (swift test fallback)
         var cursor = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         for _ in 0..<5 {
             if FileManager.default.fileExists(atPath: cursor.appendingPathComponent("conformance/blades").path) {
@@ -693,7 +964,7 @@ public struct BladeRegistry: Sendable {
     public func discover(projectRoot: URL? = nil) -> [RegisteredBlade] {
         var blades: [RegisteredBlade] = []
         let fm = FileManager.default
-        let trustPins = loadTrustPins()
+        let trustPins = BladeTrustStore(fileURL: trustStoreURL).loadPins()
 
         // 1. Built-in blades under conformance/blades/<dir>/blade.json
         if let root = repoRoot {
@@ -701,7 +972,7 @@ public struct BladeRegistry: Sendable {
             if let children = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                 for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                     let manifestURL = child.appendingPathComponent("blade.json")
-                    if let blade = loadBlade(manifestURL: manifestURL, origin: "builtin", trustPins: trustPins, baseRoot: root) {
+                    if let blade = loadBlade(manifestURL: manifestURL, origin: "builtin", trustPins: trustPins) {
                         blades.append(blade)
                     }
                 }
@@ -713,20 +984,20 @@ public struct BladeRegistry: Sendable {
         if let children = try? fm.contentsOfDirectory(at: userDir, includingPropertiesForKeys: nil) {
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let manifestURL = child.appendingPathComponent("blade.json")
-                if let blade = loadBlade(manifestURL: manifestURL, origin: "user", trustPins: trustPins, baseRoot: child) {
+                if let blade = loadBlade(manifestURL: manifestURL, origin: "user", trustPins: trustPins) {
                     blades.append(blade)
                 }
             }
         }
 
-        // 3. Project blades referenced from faber-review.yaml (require explicit SHA-256 trust pin!)
+        // 3. Project blades referenced from faber-review.yaml (require explicit Merkle directory trust pin!)
         if let proj = projectRoot {
             let sidecar = proj.appendingPathComponent("faber-review.yaml")
             if let text = try? String(contentsOf: sidecar, encoding: .utf8) {
                 for relPath in Self.extractManifestPaths(from: text) {
                     let manifestURL = proj.appendingPathComponent(relPath).standardizedFileURL
                     guard manifestURL.path.hasPrefix(proj.standardizedFileURL.path) else { continue }
-                    if let blade = loadBlade(manifestURL: manifestURL, origin: "project", trustPins: trustPins, baseRoot: proj) {
+                    if let blade = loadBlade(manifestURL: manifestURL, origin: "project", trustPins: trustPins) {
                         blades.append(blade)
                     }
                 }
@@ -744,41 +1015,43 @@ public struct BladeRegistry: Sendable {
     private func loadBlade(
         manifestURL: URL,
         origin: String,
-        trustPins: [String: String],
-        baseRoot: URL
+        trustPins: [String: String]
     ) -> RegisteredBlade? {
         guard let data = try? Data(contentsOf: manifestURL),
-              let manifest = try? JSONDecoder().decode(BladeManifestV1.self, from: data) else {
+              let manifest = try? JSONDecoder().decode(BladeManifestV1.self, from: data),
+              BladeMerkleDigest.isValidBladeID(manifest.id) else {
             return nil
         }
         let dir = manifestURL.deletingLastPathComponent()
-        let digest = Self.computeScriptDigest(manifest: manifest, dir: dir, baseRoot: baseRoot)
+        let digest = try? BladeMerkleDigest.computeDirectoryDigest(directory: dir)
+        let pinStatus = BladeMerkleDigest.evaluatePinStatus(
+            origin: origin,
+            digest: digest,
+            pinned: trustPins[manifest.id]
+        )
         let trusted: Bool
         if origin == "builtin" {
-            trusted = true
-        } else if let digest, let pinned = trustPins[manifest.id] {
-            trusted = (pinned == digest)
+            trusted = (digest != nil)
         } else {
-            trusted = false
+            trusted = (pinStatus == .pinned)
         }
-        return RegisteredBlade(manifest: manifest, directory: dir, executableDigest: digest, trusted: trusted, origin: origin)
+        return RegisteredBlade(
+            manifest: manifest,
+            directory: dir,
+            executableDigest: digest,
+            trusted: trusted,
+            origin: origin,
+            pinStatus: pinStatus
+        )
     }
 
-    private static func computeScriptDigest(manifest: BladeManifestV1, dir: URL, baseRoot: URL) -> String? {
-        guard let cmd = manifest.transport.command, let script = cmd.last else { return nil }
-        let candidate = script.hasPrefix("/") ? URL(fileURLWithPath: script) : baseRoot.appendingPathComponent(script)
-        let fallback = dir.appendingPathComponent(URL(fileURLWithPath: script).lastPathComponent)
-        let target = FileManager.default.fileExists(atPath: candidate.path) ? candidate : fallback
-        guard let bytes = try? Data(contentsOf: target) else { return nil }
-        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private func loadTrustPins() -> [String: String] {
-        guard let data = try? Data(contentsOf: trustStoreURL),
-              let obj = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return obj
+    /// Computes canonical `merkle-v1:<hex64>` digest for a blade directory.
+    public static func computeMerkleDirectoryDigest(
+        directory: URL,
+        maxFiles: Int = BladeMerkleDigest.defaultMaxFiles,
+        maxBytes: UInt64 = BladeMerkleDigest.defaultMaxBytes
+    ) throws -> String {
+        try BladeMerkleDigest.computeDirectoryDigest(directory: directory, maxFiles: maxFiles, maxBytes: maxBytes)
     }
 
     private static func extractManifestPaths(from yaml: String) -> [String] {
@@ -792,12 +1065,109 @@ public struct BladeRegistry: Sendable {
         }
     }
 
-    /// Selects the highest-priority trusted blade matching `artifactURL`.
+    /// Evaluates T2-4 `extension_bundle_trust` (`op: 0`) identically for auto-match (`entryMode = 0`)
+    /// and explicit `bladeId` (`entryMode = 1`) dispatch.
+    public func evaluateAdmission(
+        blade: RegisteredBlade,
+        entryMode: UInt64,
+        singleBinding: Bool = true,
+        magicOK: Bool = true,
+        abiVersion: UInt64 = supportedABIVersion
+    ) -> Result<UInt64, BladeRegistryError> {
+        let liveDigest = try? BladeMerkleDigest.computeDirectoryDigest(directory: blade.directory)
+        let pins = BladeTrustStore(fileURL: trustStoreURL).loadPins()
+        let livePinStatus = BladeMerkleDigest.evaluatePinStatus(
+            origin: blade.origin,
+            digest: liveDigest,
+            pinned: pins[blade.manifest.id]
+        )
+
+        let merkleMatch: Bool
+        let revoked: Bool
+        if blade.origin == "builtin" {
+            merkleMatch = (liveDigest != nil && liveDigest == blade.executableDigest)
+            revoked = false
+        } else {
+            switch livePinStatus {
+            case .pinned:
+                merkleMatch = (liveDigest != nil && liveDigest == blade.executableDigest)
+                revoked = !blade.trusted
+            case .legacy:
+                merkleMatch = false
+                revoked = false
+            case .drifted:
+                merkleMatch = false
+                revoked = false
+            case .unpinned:
+                merkleMatch = false
+                revoked = true
+            }
+        }
+
+        let abiOK = (abiVersion == Self.supportedABIVersion)
+        let warmPresent = pool.hasWarmWorker(for: blade.manifest.id)
+        if warmPresent {
+            let evictCode = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+                op: 3, // worker_pool_evict
+                a0: 1,
+                a1: merkleMatch ? 1 : 0,
+                a2: revoked ? 1 : 0,
+                a3: abiOK ? 1 : 0,
+                a4: 0, a5: 0, a6: 0, a7: 0
+            ))
+            if evictCode == 1 {
+                pool.evict(bladeId: blade.manifest.id)
+            }
+        }
+
+        let trustState = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 0, // extension_bundle_trust
+            a0: entryMode,
+            a1: singleBinding ? 1 : 0,
+            a2: merkleMatch ? 1 : 0,
+            a3: revoked ? 1 : 0,
+            a4: magicOK ? 1 : 0,
+            a5: abiVersion,
+            a6: Self.supportedABIVersion,
+            a7: Self.supportedABIVersion
+        ))
+        switch trustState {
+        case 6:
+            return .success(trustState)
+        case 0:
+            return .failure(.admissionDenied("Invalid admission entry mode (\(entryMode)) for '\(blade.manifest.id)'."))
+        case 1:
+            return .failure(.admissionDenied("Ambiguous binding for blade '\(blade.manifest.id)'."))
+        case 2:
+            pool.evict(bladeId: blade.manifest.id)
+            if livePinStatus == .legacy {
+                return .failure(.legacyPin(blade.manifest.id))
+            }
+            return .failure(.untrusted(blade.manifest.id))
+        case 3:
+            pool.evict(bladeId: blade.manifest.id)
+            return .failure(.untrusted(blade.manifest.id))
+        case 4:
+            return .failure(.admissionDenied("Magic-byte gate rejected artifact for '\(blade.manifest.id)'."))
+        case 5:
+            pool.evict(bladeId: blade.manifest.id)
+            return .failure(.admissionDenied("Incompatible blade ABI version \(abiVersion) for '\(blade.manifest.id)'."))
+        default:
+            return .failure(.admissionDenied("Unknown admission verdict (\(trustState)) for '\(blade.manifest.id)'."))
+        }
+    }
+
+    /// Selects the highest-priority trusted blade matching `artifactURL` through unified admission.
     public func match(artifactURL: URL, projectRoot: URL? = nil) -> (RegisteredBlade, String)? {
         let candidates = discover(projectRoot: projectRoot)
         var best: (RegisteredBlade, Int, String)?
         for blade in candidates where blade.trusted {
-            guard let res = try? invoke(blade: blade, method: "match", params: ["path": .string(artifactURL.path)]),
+            guard let res = try? admitAndInvoke(
+                blade: blade,
+                entryMode: 0,
+                method: "match",
+                params: ["path": .string(artifactURL.path)]
+            ),
                   case .bool(true) = res["matches"] else {
                 continue
             }
@@ -821,32 +1191,101 @@ public struct BladeRegistry: Sendable {
         return best.map { ($0.0, $0.2) }
     }
 
-    /// Invokes a JSON-RPC 2.0 method on a persistent pooled worker with SHA-256 trust pinning,
-    /// sanitized environment, idle reaping, and automatic crash restart with backoff.
+    /// Unified Rattle T2-4 admission + sandbox + invocation gate (`op: 0, 1, 2, 3, 6`).
+    public func admitAndInvoke(
+        blade: RegisteredBlade,
+        entryMode: UInt64,
+        method: String,
+        params: [String: JSONValue],
+        singleBinding: Bool = true,
+        magicOK: Bool = true,
+        abiVersion: UInt64 = supportedABIVersion
+    ) throws -> [String: JSONValue] {
+        let trustState: UInt64
+        switch evaluateAdmission(
+            blade: blade,
+            entryMode: entryMode,
+            singleBinding: singleBinding,
+            magicOK: magicOK,
+            abiVersion: abiVersion
+        ) {
+        case .success(let state):
+            trustState = state
+        case .failure(let error):
+            throw error
+        }
+
+        // Sandbox monotonicity check (op: 6): host is T2 (2); blade child tier cannot exceed host.
+        let childTier: UInt64 = blade.manifest.permissions.exec ? 1 : 0
+        guard faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 6,
+            a0: 2,
+            a1: childTier,
+            a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+        )) == 1 else {
+            throw BladeRegistryError.sandboxDenied("Sandbox tier escalation denied for '\(blade.manifest.id)'.")
+        }
+
+        // Validate permissions.fs strictly before op: 1.
+        let fs = blade.manifest.permissions.fs
+        let fsValid = (fs == "read-packet-only" || fs == "none")
+        let reqRead: UInt64 = fsValid ? (fs == "read-packet-only" ? 1 : 0) : 2
+        let reqNet: UInt64 = blade.manifest.permissions.network ? 1 : 0
+        let isolationOK: UInt64 = (fsValid && pool.sandboxRunner.isAvailable) ? 1 : 0
+        let sandboxState = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 1, // extension_sandbox_allow
+            a0: trustState,
+            a1: reqRead,
+            a2: 0, // req_write = 0 (zero in-place blade mutation)
+            a3: reqNet,
+            a4: reqRead,
+            a5: 0, // grant_write = 0
+            a6: reqNet,
+            a7: isolationOK
+        ))
+        guard sandboxState == 4 else {
+            throw BladeRegistryError.sandboxDenied("Sandbox gate rejected '\(blade.manifest.id)' (state=\(sandboxState), fs=\(fs), sandboxAvailable=\(pool.sandboxRunner.isAvailable)).")
+        }
+
+        // Enforce op: 2 invocation budget and bounded in-flight count.
+        let timeoutMs = blade.manifest.transport.timeoutMs ?? 10_000
+        let budgetOK: UInt64 = (timeoutMs > 0 && timeoutMs <= 120_000) ? 1 : 0
+        let inFlight = UInt64(pool.inFlightCount(for: blade.manifest.id))
+        let invokeVerdict = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 2, // extension_invoke_allow
+            a0: sandboxState,
+            a1: 0, // op_is_mutating = 0 (all edits write CAS candidates)
+            a2: 0, // grant_write = 0
+            a3: inFlight,
+            a4: UInt64(pool.maxInFlightPerBlade),
+            a5: budgetOK,
+            a6: 0, a7: 0
+        ))
+        guard invokeVerdict == 4 else {
+            throw BladeRegistryError.admissionDenied("Invocation gate denied '\(blade.manifest.id)' (verdict=\(invokeVerdict), inFlight=\(inFlight)).")
+        }
+
+        guard let cmd = blade.manifest.transport.command, !cmd.isEmpty else {
+            throw BladeRegistryError.invalidResponse("Blade '\(blade.manifest.id)' has no transport command.")
+        }
+        let workRoot = blade.origin == "builtin" ? (repoRoot ?? blade.directory) : blade.directory
+        return try pool.invoke(
+            blade: blade,
+            command: cmd,
+            workRoot: workRoot,
+            repoRoot: repoRoot,
+            trustStoreURL: trustStoreURL,
+            method: method,
+            params: params
+        )
+    }
+
+    /// Invokes a JSON-RPC 2.0 method on a persistent sandboxed pooled worker via `admitAndInvoke`.
     public func invoke(
         blade: RegisteredBlade,
         method: String,
         params: [String: JSONValue]
     ) throws -> [String: JSONValue] {
-        guard blade.trusted else {
-            pool.evict(bladeId: blade.manifest.id)
-            throw BladeRegistryError.untrusted(blade.manifest.id)
-        }
-        guard let cmd = blade.manifest.transport.command, !cmd.isEmpty else {
-            throw BladeRegistryError.invalidResponse("Blade '\(blade.manifest.id)' has no transport command.")
-        }
-        let workRoot = blade.origin == "builtin" ? (repoRoot ?? blade.directory) : blade.directory
-
-        // Re-verify SHA-256 trust pin on non-builtin blades before reusing any warm worker.
-        if blade.origin != "builtin" {
-            let liveDigest = Self.computeScriptDigest(manifest: blade.manifest, dir: blade.directory, baseRoot: workRoot)
-            let pinned = loadTrustPins()[blade.manifest.id]
-            guard let liveDigest, let pinned, liveDigest == pinned, liveDigest == blade.executableDigest else {
-                pool.evict(bladeId: blade.manifest.id)
-                throw BladeRegistryError.untrusted(blade.manifest.id)
-            }
-        }
-
-        return try pool.invoke(blade: blade, command: cmd, workRoot: workRoot, method: method, params: params)
+        try admitAndInvoke(blade: blade, entryMode: 1, method: method, params: params)
     }
 }

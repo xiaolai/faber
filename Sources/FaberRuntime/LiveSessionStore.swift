@@ -237,10 +237,21 @@ public final class LiveSessionStore: Sendable {
                                              proxyJump: proxyJump)
         }
         var meta = existing?.metadata ?? [:]
-        if allowHostWindow {
+        let prevAllowHost = existing?.metadata["allowHostWindow"] == "1"
+        let nextAllowHost = SessionAuthorityKernel.nextSessionAllowHost(
+            prevMetaAllowHost: prevAllowHost,
+            reqExplicitHostConsent: allowHostWindow
+        )
+        let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: false,
+            targetKind: nextAllowHost ? .hostBound : (resolvedHost == "local" ? .guest : .remote),
+            sessionMetaAllowHost: prevAllowHost,
+            reqExplicitHostConsent: allowHostWindow
+        )
+        if nextAllowHost && hostDecision == .host {
             meta["allowHostWindow"] = "1"
         } else {
-            // Host-window consent is strictly per-request; never persist or inherit sticky privilege.
+            // Host-window consent is strictly per-request (T2-3 op:0/op:1); never persist or inherit sticky privilege.
             meta.removeValue(forKey: "allowHostWindow")
         }
         if let port {
@@ -314,7 +325,11 @@ public final class LiveSessionStore: Sendable {
             var finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
             var finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
             if writePlan != 0 {
-                _ = try liveWallStateStore.update { state in
+                let nextWallAllowHost = SessionAuthorityKernel.nextSessionAllowHost(
+                    prevMetaAllowHost: existing?.allowHostWindow == true,
+                    reqExplicitHostConsent: allowHostWindow
+                )
+                let wallUpdated = (try? liveWallStateStore.update { state in
                     let same = state.matchesManifest(root: resolvedRepoURL, source: manifestURL)
                     finalBaseURL = resolvedBaseURL ?? (same ? state.webBaseURL : nil)
                     finalBundleId = resolvedBundleId ?? (same ? state.targetBundleId : nil)
@@ -328,11 +343,20 @@ public final class LiveSessionStore: Sendable {
                     state.webBaseURL = finalBaseURL
                     state.targetBundleId = finalBundleId
                     if !same { state.remoteHost = nil }
-                    state.allowHostWindow = allowHostWindow
+                    state.allowHostWindow = nextWallAllowHost
                     if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
                     state.activePlatforms = finalPlatforms
                     state.clearBannerErrorIfMatching(platform: nil)
                     state.lastActionMessage = "Opened workspace '\(manifest.app)' (\(manifest.routes.count) routes)"
+                }) != nil
+                // T2-3 op:5: wall JSON projection failure never rolls back an already-resolved workspace state.
+                let projState = SessionAuthorityKernel.wallProjCommitState(
+                    dbCommitted: true,
+                    dbNextState: 3,
+                    wallProjOk: wallUpdated
+                )
+                if projState == 0 {
+                    throw LiveRuntimeError.ioFailed("Workspace projection state rejected by T2-3 authority kernel.")
                 }
             }
 

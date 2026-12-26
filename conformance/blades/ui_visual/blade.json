@@ -3,7 +3,7 @@
   "id": "faber.ui-visual",
   "version": "1.0.0",
   "displayName": "UI & Visual",
-  "uiTier": "tier2_native",
+  "uiTier": "tier0_ir",
   "transport": {
     "kind": "stdio-jsonrpc",
     "command": ["python3", "conformance/blades/ui_visual/blade.py"],
@@ -31,7 +31,7 @@
   "permissions": {
     "fs": "read-packet-only",
     "network": false,
-    "exec": false
+    "exec": true
   },
   "conformanceProfiles": ["hig-visual", "ssim-diff", "contrast-check"],
   "inspectorSchema": {

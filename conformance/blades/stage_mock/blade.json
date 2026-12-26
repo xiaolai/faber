@@ -31,7 +31,7 @@
   "permissions": {
     "fs": "read-packet-only",
     "network": false,
-    "exec": false
+    "exec": true
   },
   "conformanceProfiles": ["stage-mock-v1", "native-swiftui", "strict-tokens"],
   "inspectorSchema": {

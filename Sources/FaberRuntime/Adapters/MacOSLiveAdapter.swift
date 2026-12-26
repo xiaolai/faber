@@ -335,8 +335,15 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             .flatMap { $0.isEmpty ? nil : $0 }
             .map(RuntimeInputSanitizer.validateBundleIdentifier)
 
+        let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: false,
+            targetKind: host != nil ? .remote : (options.allowHostWindow ? .hostBound : .guest),
+            sessionMetaAllowHost: false,
+            reqExplicitHostConsent: InteractionPolicy.allowsHost(optedIn: options.allowHostWindow)
+        )
         let target = AdapterWorkflow.macTarget(
-            remote: host != nil, permitted: InteractionPolicy.allowsHost(optedIn: options.allowHostWindow)
+            remote: hostDecision == .remote,
+            permitted: hostDecision == .host
         )
         if target == .remote, let host {
             // Remote macOS build mini offload: verify reachability via `sw_vers -productVersion`.
@@ -1374,9 +1381,16 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     /// Returns the SSH target host (`remoteHost` or isolated Tart guest IP) or `nil` ONLY when explicit `allowHostWindow` opt-in is set.
     private func resolveIsolatedTargetHost(session: LiveSession?) throws -> String? {
         let remoteHost = sessionHost(session)
+        let hasSessionAllowHost = session?.metadata["allowHostWindow"] == "1"
+        let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: false,
+            targetKind: remoteHost != nil ? .remote : (hasSessionAllowHost ? .hostBound : .guest),
+            sessionMetaAllowHost: hasSessionAllowHost,
+            reqExplicitHostConsent: InteractionPolicy.allowsHost(optedIn: hasSessionAllowHost)
+        )
         switch AdapterWorkflow.macTarget(
-            remote: remoteHost != nil,
-            permitted: InteractionPolicy.allowsHost(optedIn: session?.metadata["allowHostWindow"] == "1")
+            remote: hostDecision == .remote,
+            permitted: hostDecision == .host
         ) {
         case .remote: return remoteHost
         case .host: return nil

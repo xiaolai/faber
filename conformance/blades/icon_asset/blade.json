@@ -113,7 +113,7 @@
   "permissions": {
     "fs": "read-packet-only",
     "network": false,
-    "exec": false
+    "exec": true
   },
   "conformanceProfiles": ["apple-dock-ink", "android-safe-circle", "windows-unplated", "linux-hicolor-svg"]
 }

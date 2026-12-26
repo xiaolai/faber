@@ -339,7 +339,14 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
         }
 
-        if host == nil && (allowHostWindow || session?.metadata["allowHostWindow"] == "1"),
+        // T2-3 op:0: host-window access requires explicit per-request consent; NEVER fall back to sticky session metadata.
+        let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
+            opMutates: false,
+            targetKind: host != nil ? .remote : (allowHostWindow ? .hostBound : .guest),
+            sessionMetaAllowHost: session?.metadata["allowHostWindow"] == "1",
+            reqExplicitHostConsent: allowHostWindow
+        )
+        if host == nil && hostDecision == .host,
            let nativeTree = Self.nativeSimulatorWindowAXTree(maxDepth: depth) {
             commands.append("AXUIElementCopyAttributeValue(com.apple.iphonesimulator)")
             return LiveAXTreeReceipt(

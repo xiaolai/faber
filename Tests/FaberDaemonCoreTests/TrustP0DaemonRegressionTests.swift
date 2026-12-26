@@ -120,9 +120,7 @@ struct TrustP0DaemonRegressionTests {
         """
         let scriptURL = bladeDir.appendingPathComponent("blade.py")
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        let digest = SHA256.hash(data: Data(script.utf8)).map { String(format: "%02x", $0) }.joined()
         let trustURL = dir.appendingPathComponent("trusted.json")
-        try JSONEncoder().encode(["acme.fake": digest]).write(to: trustURL)
         try """
         schemaVersion: "1.0"
         blades:
@@ -132,6 +130,8 @@ struct TrustP0DaemonRegressionTests {
         try """
         {"schemaVersion":"1.0","id":"acme.fake","version":"0.1.0","displayName":"Fake","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".fake"],"priority":100},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":true,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
         """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+        let digest = try BladeMerkleDigest.computeDirectoryDigest(directory: bladeDir)
+        try JSONEncoder().encode(["acme.fake": digest]).write(to: trustURL)
 
         let srcFile = dir.appendingPathComponent("sample.fake")
         let original = "hello\n"

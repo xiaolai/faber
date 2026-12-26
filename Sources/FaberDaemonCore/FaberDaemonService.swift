@@ -677,6 +677,21 @@ final class DaemonRouter: Sendable {
                 let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(req)
                 onReviewMutated.withLock { $0 }?()
                 return try JSONValue(encoding: receipt)
+            case "blade.evict":
+                guard case .string(let bladeId) = fields["bladeId"], BladeMerkleDigest.isValidBladeID(bladeId) else {
+                    throw JSONRPCError.invalid("Missing or invalid bladeId.")
+                }
+                let hadWorker = BladeWorkerPool.shared.hasWarmWorker(for: bladeId)
+                BladeWorkerPool.shared.evict(bladeId: bladeId)
+                return .object(["ok": .bool(true), "bladeId": .string(bladeId), "evicted": .bool(hadWorker)])
+            case "blade.worker.pid":
+                guard case .string(let bladeId) = fields["bladeId"], BladeMerkleDigest.isValidBladeID(bladeId) else {
+                    throw JSONRPCError.invalid("Missing or invalid bladeId.")
+                }
+                if let pid = BladeWorkerPool.shared.workerPID(for: bladeId) {
+                    return .object(["ok": .bool(true), "bladeId": .string(bladeId), "pid": .integer(Int64(pid))])
+                }
+                return .object(["ok": .bool(true), "bladeId": .string(bladeId), "pid": .null])
             case "workbench.open": return try workbenchOpen(value)
             case "workbench.state": return try workbenchState()
             case "parity.run":

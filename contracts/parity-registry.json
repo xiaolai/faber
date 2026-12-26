@@ -36,7 +36,7 @@
     "contact-sheet": "Local PNG montage helper for human/artifact review.",
     "skill": "Local host agent skill installer and status helper.",
     "logs": "Direct-from-disk structured error log inspector that must work when faberd is down.",
-    "plugin": "Local plugin SDK scaffolder and 5-hook conformance harness (keeps MCP tool surface compact).",
+    "plugin": "Local plugin lifecycle & SDK harness (install|list|trust|untrust|remove|new|test|check|validate|init; keeps MCP tool surface compact).",
     "blade": "Backward-compatible alias for faber plugin.",
     "stage": "CLI-first native UX/UI mocking studio (keeps MCP tool surface compact)."
   },
