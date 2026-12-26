@@ -532,6 +532,8 @@ public struct ReviewV2Engine: Sendable {
         let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
         let inputDigest = try Self.patchInputDigest(
             outputId: outputId,
+            packetId: request.packetId ?? pkt?.packetId,
+            revisionId: request.revisionId ?? pkt?.revisionId,
             bladeId: blade.manifest.id,
             baseDigest: baseDigest,
             patchOp: request.patchOp,
@@ -1356,6 +1358,8 @@ public struct ReviewV2Engine: Sendable {
 
     private static func patchInputDigest(
         outputId: String,
+        packetId: String?,
+        revisionId: String?,
         bladeId: String,
         baseDigest: String,
         patchOp: String?,
@@ -1367,6 +1371,8 @@ public struct ReviewV2Engine: Sendable {
             "bladeId": .string(bladeId),
             "baseDigest": .string(baseDigest),
         ]
+        if let packetId { payload["packetId"] = .string(packetId) }
+        if let revisionId { payload["revisionId"] = .string(revisionId) }
         if let patchOp { payload["patchOp"] = .string(patchOp) }
         if let anchor { payload["anchor"] = .string(anchor) }
         if let patchParams { payload["patchParams"] = .object(patchParams) }

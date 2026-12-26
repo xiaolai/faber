@@ -69,13 +69,17 @@ def _run_native_diff(baseline: Path, after: Path) -> Optional[Dict[str, Any]]:
             text=True,
             timeout=10,
         )
-        if proc.stdout.strip():
-            parsed = json.loads(proc.stdout)
-            if isinstance(parsed, dict):
-                return parsed
-    except Exception:
-        return None
-    return None
+        if not proc.stdout.strip():
+            return {"_error": True, "detail": (proc.stderr or f"faber diff exited {proc.returncode}").strip()}
+        parsed = json.loads(proc.stdout)
+        if not isinstance(parsed, dict):
+            return {"_error": True, "detail": "faber diff returned non-object JSON."}
+        if parsed.get("ok") is False or "passed" not in parsed or (proc.returncode != 0 and parsed.get("passed") is not False):
+            msg = str(parsed.get("message") or parsed.get("error") or proc.stderr or f"faber diff exited {proc.returncode}").strip()
+            return {"_error": True, "detail": msg}
+        return parsed
+    except Exception as exc:
+        return {"_error": True, "detail": str(exc)}
 
 
 def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -111,13 +115,33 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
         })
     base = params.get("baselinePath")
     engine = "python-structural-fallback"
+    missing_baseline = not base
     if base:
         bp = is_safe_input_file(str(base))
         if bp and bp.is_file():
             native = _run_native_diff(bp, p)
-            if native is not None:
+            if native is not None and native.get("_error"):
                 engine = "faber-diff"
-                if native.get("passed") is False or (native.get("changedPixels") or 0) > 0:
+                findings.append({
+                    "id": "UI-DIFF-ERROR",
+                    "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
+                    "severity": "blocking",
+                    "detail": f"Canonical faber diff failed: {native['detail']}",
+                })
+            elif native is not None:
+                engine = "faber-diff"
+                if native.get("passed") is False:
+                    ssim = native.get("ssim")
+                    detail = (
+                        f"Native visual diff failed (changedPixels={native.get('changedPixels')}, ssim={ssim})."
+                    )
+                    findings.append({
+                        "id": "UI-VISUAL-DRIFT",
+                        "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
+                        "severity": "blocking",
+                        "detail": detail,
+                    })
+                elif (native.get("changedPixels") or 0) > 0:
                     ssim = native.get("ssim")
                     detail = (
                         f"Native visual diff reported drift (changedPixels={native.get('changedPixels')}, ssim={ssim})."
@@ -164,7 +188,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
         status = "PASS"
     note = f"PNG {w}x{h} ({engine})"
     if engine == "python-structural-fallback":
-        note += "; canonical faber CLI unavailable"
+        note += "; baselinePath required for canonical faber diff" if missing_baseline else "; canonical faber diff unavailable"
     return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=note, engine=engine)
 
 

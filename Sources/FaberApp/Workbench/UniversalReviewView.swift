@@ -41,6 +41,18 @@ enum UniversalReviewImageState: Equatable, Sendable {
     case unavailable(digest: String, reason: String)
 }
 
+struct FrozenPatchPreview: Equatable, Sendable {
+    let packetId: String
+    let outputId: String
+    let revisionId: String
+    let bladeId: String
+    let sourcePath: String
+    let patch: ReviewPatchRecord
+    let opName: String
+    let params: [String: JSONValue]?
+    let operationId: String
+}
+
 /// View model backing `UniversalReviewView` (`⌘5` Artifacts lens).
 /// Queries real `review.v2` RPCs through `faberd` (sole SQLite writer) and falls back
 /// strictly through `FaberReviewFallbackProviding` without importing `FaberDaemonCore` or `FaberRuntime`.
@@ -77,8 +89,7 @@ final class UniversalReviewModel {
     var scarRationale: String = ""
     var scarStatusText: String?
     var pendingPatch: ReviewPatchRecord?
-    var pendingPatchParams: [String: JSONValue]?
-    var pendingCommitOperationId: String?
+    var pendingFrozenPreview: FrozenPatchPreview?
     var pendingActionOp: String?
     var pendingDestructiveAction: BladeActionDescriptor?
     var showDestructiveConfirmAlert: Bool = false
@@ -372,18 +383,23 @@ final class UniversalReviewModel {
             scarStatusText = nil
             showScarSheet = true
         case "inspect", "render", "match":
-            await loadPacketDetails(for: packet)
-            setBanner("Ran '\(action.label)' (\(action.hook)) on \(packet.sourceTitle ?? packet.packetId).", isError: false)
+            let ok = await loadPacketDetails(for: packet, requestedViewMode: action.hook == "render" ? activeView?.compareMode : nil)
+            if ok {
+                let detail = action.hook == "render"
+                    ? "Re-rendered '\(packet.sourceTitle ?? packet.packetId)' via \(action.label)."
+                    : "Refreshed packet state for '\(action.label)' (hook '\(action.hook)' is read-only inside packet view)."
+                setBanner(detail, isError: false)
+            } else {
+                setBanner(lastError ?? "Action '\(action.label)' failed to refresh packet.", isError: true)
+            }
         default:
             setBanner("Unsupported action hook '\(action.hook)' on '\(action.label)'.", isError: true)
         }
     }
 
     private static func inferredPatchOp(from action: BladeActionDescriptor) -> String {
-        if let tail = action.id.split(separator: ".").last, !tail.isEmpty {
-            return String(tail)
-        }
-        return action.id
+        // Preserve canonical action IDs (e.g. `icon.set-scale`, `icon.set-opacity`) verbatim.
+        action.id
     }
 
     // MARK: - CAS-Backed Image Loading
@@ -538,7 +554,9 @@ final class UniversalReviewModel {
         await loadPacketDetails(for: packet)
     }
 
-    func loadPacketDetails(for packet: ReviewPacketV2) async {
+    @discardableResult
+    func loadPacketDetails(for packet: ReviewPacketV2, requestedViewMode: String? = nil) async -> Bool {
+        let requestedPacketId = packet.packetId
         // Verify persisted local source file digest before supplying it so an edited file
         // can never masquerade under an immutable review revision; otherwise render CAS.
         let verifiedPath: String? = sourcePathsByOutputId[packet.outputId].flatMap { candidate in
@@ -553,9 +571,14 @@ final class UniversalReviewModel {
                     outputId: packet.outputId,
                     packetId: packet.packetId,
                     path: verifiedPath,
-                    projectRoot: projectRootURL?.path
+                    projectRoot: projectRootURL?.path,
+                    viewMode: requestedViewMode
                 )
             )
+            // Drop stale async responses if the user switched packets while waiting.
+            guard activePacket?.packetId == requestedPacketId else {
+                return false
+            }
             if receipt.ok {
                 if let updated = receipt.packet,
                    let idx = packets.firstIndex(where: { $0.packetId == updated.packetId }) {
@@ -567,11 +590,17 @@ final class UniversalReviewModel {
                 patches = receipt.patches
                 scars = receipt.scars
                 await loadActiveImageIfNeeded()
+                return true
             } else {
                 lastError = receipt.message
+                return false
             }
         } catch {
+            guard activePacket?.packetId == requestedPacketId else {
+                return false
+            }
             lastError = Self.formatError(error)
+            return false
         }
     }
 
@@ -651,8 +680,24 @@ final class UniversalReviewModel {
             setBanner("Re-open the source file to generate a dry-run patch preview.", isError: true)
             return
         }
+        let targetPacketId = packet.packetId
+        let targetOutputId = packet.outputId
+        let targetRevisionId = packet.revisionId
+        let targetBladeId = packet.bladeId
+        let targetBaseDigest = packet.sourceRef.digest
+        let targetAnchor = selectedAnchor.isEmpty ? nil : selectedAnchor
+        let resolvedOp = patchOp
         let mergedParams: [String: JSONValue]? = {
             var merged = stagedPatchParams
+            if let item = activeInspectorItem(for: activeView) {
+                if merged["layerName"] == nil, merged["id"] == nil, merged["layerId"] == nil {
+                    if let name = Self.jsonString(item["layerName"]) ?? Self.jsonString(item["name"]), !name.isEmpty {
+                        merged["layerName"] = .string(name)
+                    } else if let lid = Self.jsonString(item["id"]), !lid.isEmpty {
+                        merged["id"] = .string(lid)
+                    }
+                }
+            }
             if let extraParams {
                 for (k, v) in extraParams { merged[k] = v }
             }
@@ -663,59 +708,67 @@ final class UniversalReviewModel {
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .patchPreview,
-                    outputId: packet.outputId,
-                    packetId: packet.packetId,
-                    bladeId: packet.bladeId,
+                    outputId: targetOutputId,
+                    packetId: targetPacketId,
+                    revisionId: targetRevisionId,
+                    bladeId: targetBladeId,
                     path: path,
-                    anchor: selectedAnchor.isEmpty ? nil : selectedAnchor,
+                    anchor: targetAnchor,
                     dryRun: true,
                     confirm: false,
-                    baseDigest: packet.sourceRef.digest,
-                    patchOp: patchOp,
+                    baseDigest: targetBaseDigest,
+                    patchOp: resolvedOp,
                     patchParams: mergedParams,
                     projectRoot: projectRootURL?.path
                 )
             )
+            guard activePacket?.packetId == targetPacketId else {
+                return
+            }
             guard receipt.ok, let patch = receipt.patch else {
                 setBanner(receipt.message.isEmpty ? "Patch preview unavailable." : receipt.message, isError: true)
                 return
             }
+            let effectiveOp = resolvedOp ?? patch.opName
             pendingPatch = patch
-            pendingPatchParams = mergedParams
-            pendingCommitOperationId = "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())"
-            pendingActionOp = patchOp ?? patch.opName
+            pendingFrozenPreview = FrozenPatchPreview(
+                packetId: targetPacketId,
+                outputId: targetOutputId,
+                revisionId: targetRevisionId,
+                bladeId: targetBladeId,
+                sourcePath: path,
+                patch: patch,
+                opName: effectiveOp,
+                params: mergedParams,
+                operationId: "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())"
+            )
+            pendingActionOp = effectiveOp
             showPatchSheet = true
         } catch {
+            guard activePacket?.packetId == targetPacketId else { return }
             setBanner("Patch preview failed: \(Self.formatError(error))", isError: true)
         }
     }
 
     func commitPendingPatch() async {
-        guard let packet = activePacket, let patch = pendingPatch else { return }
-        guard let path = sourcePathsByOutputId[packet.outputId] else {
-            setBanner("Original source path unavailable for CAS commit.", isError: true)
-            return
-        }
-        // Submit the exact frozen parameter snapshot approved in dry-run preview,
-        // and reuse the same operationId across retries of this preview.
-        let frozenParams = pendingPatchParams
-        let operationId = pendingCommitOperationId ?? "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())"
-        pendingCommitOperationId = operationId
+        guard let frozen = pendingFrozenPreview else { return }
         do {
+            // Submit strictly against the frozen preview target, parameters, and operationId.
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .patch,
-                    operationId: operationId,
-                    outputId: packet.outputId,
-                    packetId: packet.packetId,
-                    bladeId: packet.bladeId,
-                    path: path,
-                    anchor: patch.anchorUri.isEmpty ? nil : patch.anchorUri,
+                    operationId: frozen.operationId,
+                    outputId: frozen.outputId,
+                    packetId: frozen.packetId,
+                    revisionId: frozen.revisionId,
+                    bladeId: frozen.bladeId,
+                    path: frozen.sourcePath,
+                    anchor: frozen.patch.anchorUri.isEmpty ? nil : frozen.patch.anchorUri,
                     dryRun: false,
                     confirm: true,
-                    baseDigest: patch.baseDigest,
-                    patchOp: pendingActionOp ?? patch.opName,
-                    patchParams: frozenParams,
+                    baseDigest: frozen.patch.baseDigest,
+                    patchOp: frozen.opName,
+                    patchParams: frozen.params,
                     projectRoot: projectRootURL?.path
                 )
             )
@@ -725,12 +778,13 @@ final class UniversalReviewModel {
             }
             showPatchSheet = false
             pendingPatch = nil
-            pendingPatchParams = nil
-            pendingCommitOperationId = nil
+            pendingFrozenPreview = nil
             pendingActionOp = nil
             stagedPatchParams.removeAll()
             setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
-            await loadPacketDetails(for: packet)
+            if let packet = packets.first(where: { $0.packetId == frozen.packetId }), activePacket?.packetId == frozen.packetId {
+                await loadPacketDetails(for: packet)
+            }
         } catch {
             setBanner("CAS commit failed: \(Self.formatError(error))", isError: true)
         }
@@ -739,8 +793,7 @@ final class UniversalReviewModel {
     func cancelPendingPatch() {
         showPatchSheet = false
         pendingPatch = nil
-        pendingPatchParams = nil
-        pendingCommitOperationId = nil
+        pendingFrozenPreview = nil
         pendingActionOp = nil
     }
 

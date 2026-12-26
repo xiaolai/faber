@@ -32,7 +32,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "e05cba6602217d29539c7b5011bdd0b2bbd6d339fc9cd3adbe2787eb24f6edc1"
+    "sha256": "1b39e433080dde3219551fbd0eed068af78fe8e5f1ae5c58cf741ea2c85f27b5"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "c380186eace99f36b6700fe95ec737cb05827d10729653a0a250a65252dae6fe"
+    "sha256": "9d7ee4dc0fdae16c8ceb71aac9fe8908f7528a405cc9fe82c92d39684f9873f1"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -2207,7 +2207,7 @@
   "conformance/blades/icon_asset/blade.py": {
     "reason": "Icon & Asset blade wrapping asset_gate.py and canonical faber CLI with honest SKIPPED/python-structural-fallback reporting when CLI unavailable and relative FABER_CLI_BIN abspath safety (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "7ba30bc3e04e4cdbb73f8139d5d5a275dc7da9149cb846c2b8bfc9da9b5a9ba1"
+    "sha256": "ffd06aad725ce8336d106ee6cac6d0ae40578968cca4255df23f16716360cdff"
   },
   "conformance/blades/media/blade.py": {
     "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
@@ -2227,7 +2227,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "e9c7d2111ec587b1007c68a5b1f8bc58812f010866c10d8c81fb98d572e2cabf"
+    "sha256": "24e38d764073b438f13fa7c5322b65a36661b30fd0f7cdbb59e65f5876133eb2"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
@@ -2257,7 +2257,7 @@
   "conformance/blades/ui_visual/blade.py": {
     "reason": "UI & Visual blade delegating visual diff to canonical faber CLI with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "b1c012047e1a6e6df19f0a8ba1b1b40605dd599dab697b53fd7a9c83bc48a642"
+    "sha256": "5de60c4099acfe857991a62a78f105643be8fc590a80fdcf2ae0e3d57633e15a"
   },
   "conformance/blades/video_timeline/blade.py": {
     "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",

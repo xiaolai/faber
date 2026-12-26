@@ -252,14 +252,19 @@ def _run_faber_validate(target: Path) -> Optional[Dict[str, Any]]:
     faber_bin = _resolve_faber_cli()
     if faber_bin is None:
         return None
-    if target.name != "faber.json" and target.suffix.lower() != ".icon":
+    if target.name not in ("faber.json", "icon.json") and target.suffix.lower() != ".icon":
         return None
     proc = subprocess.run([faber_bin, "validate", str(target), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
     try:
-        data = json.loads(proc.stdout)
-        return data if isinstance(data, dict) else None
+        data = json.loads(proc.stdout) if proc.stdout.strip() else None
     except json.JSONDecodeError:
-        return None
+        return {"_error": True, "detail": (proc.stderr or proc.stdout or f"faber validate exited {proc.returncode}").strip()}
+    if not isinstance(data, dict):
+        return {"_error": True, "detail": (proc.stderr or f"faber validate exited {proc.returncode} with non-object output").strip()}
+    if "valid" not in data or (proc.returncode != 0 and data.get("valid") is not False):
+        msg = str(data.get("message") or data.get("error") or proc.stderr or f"faber validate exited {proc.returncode}").strip()
+        return {"_error": True, "detail": msg}
+    return data
 
 
 def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -307,7 +312,16 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     engine = "asset-gate"
     if engine_target is not None:
         val = _run_faber_validate(engine_target)
-        if val is not None:
+        if val is not None and val.get("_error"):
+            engine = "faber-validate"
+            findings.append({
+                "id": "ICON-ENGINE-ERROR",
+                "anchor": "asset:macos:default@0.0,0.0,1.0,1.0",
+                "severity": "blocking",
+                "detail": f"Canonical faber validate failed: {val['detail']}",
+            })
+            exit_code = 1
+        elif val is not None:
             engine = "faber-validate"
             if val.get("valid") is False:
                 for idx, issue in enumerate(val.get("issues") or []):
@@ -325,7 +339,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
         engine = "python-structural-fallback"
         exit_code = 3
     status = "PASS" if exit_code == 0 else ("SKIPPED" if exit_code == 3 else "FAIL")
-    note = f"asset_gate exit {exit_code} ({engine})"
+    note = f"final exit {exit_code} ({engine})"
     if engine == "python-structural-fallback":
         note += "; canonical faber validate unavailable"
     return build_receipt(source="faber.icon-asset", status=status, findings=findings, summary=note, engine=engine)
@@ -403,9 +417,11 @@ def _translate_edit_operation(params: Dict[str, Any]) -> Dict[str, Any]:
     value = params.get("value")
 
     if op in ("setScale", "icon.set-scale"):
-        payload: Dict[str, Any] = {"op": "transform", "scale": float(value)}
+        raw_val = value if value is not None else params.get("scale")
+        payload: Dict[str, Any] = {"op": "transform", "scale": float(raw_val)}
     elif op in ("setOpacity", "icon.set-opacity"):
-        payload = {"op": "transform", "opacity": float(value)}
+        raw_val = value if value is not None else params.get("opacity")
+        payload = {"op": "transform", "opacity": float(raw_val)}
     elif op in ("transform", "icon.transform", "reset", "delete", "move", "background-texture", "icon.background-texture"):
         normalized_op = op.removeprefix("icon.")
         payload = {"op": normalized_op}

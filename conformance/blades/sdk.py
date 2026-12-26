@@ -654,27 +654,44 @@ def _check_swift_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> List
     return checks
 
 
-def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     cargo_toml = blade_dir / "Cargo.toml"
     cmd = (manifest.get("transport") or {}).get("command") or []
     if not cargo_toml.is_file() or not cmd or not str(cmd[0]).startswith("./target/"):
-        return None
+        return None, None
+    last_err: List[str] = []
     for flags in (["--release", "--offline"], ["--release"]):
         try:
             proc = subprocess.run(
-                ["cargo", "build", *flags, "--manifest-path", str(cargo_toml)],
+                ["cargo", "build", *flags, "--message-format=json", "--manifest-path", str(cargo_toml)],
                 capture_output=True,
                 text=True,
                 timeout=300,
                 check=False,
             )
         except Exception as exc:
-            return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)}
+            return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)}, None
         if proc.returncode == 0:
-            return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} succeeded"}
+            built_exe: Optional[str] = None
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("reason") == "compiler-artifact":
+                    target_kinds = (msg.get("target") or {}).get("kind") or []
+                    exe = msg.get("executable")
+                    if "bin" in target_kinds and isinstance(exe, str) and exe and Path(exe).is_file():
+                        built_exe = str(Path(exe).resolve())
+            if not built_exe:
+                return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": "cargo succeeded but emitted no binary artifact"}, None
+            return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} -> {Path(built_exe).name}"}, built_exe
         last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
     summary = " | ".join(last_err[-6:]) if last_err else "cargo build failed"
-    return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": summary}
+    return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": summary}, None
 
 
 def _check_swift_plugin_static(blade_dir: Path, manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -766,7 +783,8 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
             "exitCode": 0 if ok else 1,
         }
 
-    rust_build = _check_rust_plugin_build(blade_dir, manifest)
+    rust_build, built_rust_exe = _check_rust_plugin_build(blade_dir, manifest)
+    effective_manifest = manifest
     if rust_build is not None:
         checks.append(rust_build)
         if rust_build["status"] == "FAIL":
@@ -783,12 +801,17 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
                 "checks": checks,
                 "exitCode": 1,
             }
+        if built_rust_exe:
+            effective_manifest = dict(manifest)
+            eff_transport = dict(manifest["transport"])
+            eff_transport["command"] = [built_rust_exe] + list(manifest["transport"]["command"][1:])
+            effective_manifest["transport"] = eff_transport
 
-    # Compute trust digest AFTER building compiled stdio plugins (e.g. Rust target/release binary).
-    trust_digest = compute_trust_digest(blade_dir, manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
+    # Compute trust digest & execute RPC hooks against the exact built executable artifact.
+    trust_digest = compute_trust_digest(blade_dir, effective_manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
     checks.append({"name": "manifest.trustDigest", "hook": "manifest", "status": "PASS" if trust_digest else "FAIL", "detail": trust_digest or "missing transport executable"})
 
-    cmd, cwd = _resolve_command_cwd(blade_dir, manifest["transport"]["command"])
+    cmd, cwd = _resolve_command_cwd(blade_dir, effective_manifest["transport"]["command"])
     timeout = max(5, int(manifest["transport"].get("timeoutMs", 10000) / 1000))
 
     with tempfile.TemporaryDirectory(prefix="faber-plugin-check-") as raw_tmp:
