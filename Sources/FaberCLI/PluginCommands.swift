@@ -204,98 +204,77 @@ enum PluginCommands {
             return errorOutput(code: "invalidId", message: "Blade destination escapes blades directory.", json: json, exitCode: 1)
         }
 
-        // Serialize check + atomic staging swap under an exclusive install lock so concurrent installs
-        // cannot clobber each other without --force and forced replacement never drops the prior version.
-        let lockURL = bladesDir.appendingPathComponent(".install.lock")
-        let lockFD = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard lockFD >= 0 else {
-            return errorOutput(code: "ioFailed", message: "Unable to open install lock (errno=\(errno)).", json: json, exitCode: 1)
-        }
-        defer { Darwin.close(lockFD) }
-        while flock(lockFD, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            return errorOutput(code: "ioFailed", message: "Unable to lock blades directory (errno=\(errno)).", json: json, exitCode: 1)
-        }
-        defer { _ = flock(lockFD, LOCK_UN) }
-
-        var dstStat = stat()
-        let destExists = (lstat(destURL.path, &dstStat) == 0)
-        if destExists {
-            if (dstStat.st_mode & S_IFMT) == S_IFLNK {
-                return errorOutput(code: "unsafePath", message: "Refusing to overwrite symlink at \(destURL.path).", json: json, exitCode: 1)
-            }
-            if !force {
-                return errorOutput(code: "alreadyExists", message: "Blade '\(manifest.id)' is already installed. Re-run with --force to replace.", json: json, exitCode: 1)
-            }
-        }
-
-        let stageURL = bladesDir.appendingPathComponent(".stage-\(manifest.id)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
-        defer { try? fm.removeItem(at: stageURL) }
-        do {
-            try copyCleanBladeDirectory(from: sourceDir, to: stageURL)
-            let stagedDigest = try BladeMerkleDigest.computeDirectoryDigest(directory: stageURL)
-            guard stagedDigest == sourceDigest else {
-                return errorOutput(code: "unsafeBundle", message: "Source blade changed during install (Merkle mismatch).", json: json, exitCode: 1)
-            }
+        let lockResult = withBladesInstallLock(bladesDir: bladesDir, json: json) { () -> CLIOutput in
+            var dstStat = stat()
+            let destExists = (lstat(destURL.path, &dstStat) == 0)
             if destExists {
-                // Atomic APFS/Darwin directory swap: destURL is never absent on crash/failure!
-                let swapRC = renameatx_np(AT_FDCWD, stageURL.path, AT_FDCWD, destURL.path, UInt32(RENAME_SWAP))
-                if swapRC != 0 {
-                    // Fallback with restore-on-failure if filesystem lacks RENAME_SWAP.
-                    let backupURL = bladesDir.appendingPathComponent(".bak-\(manifest.id)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
-                    try fm.moveItem(at: destURL, to: backupURL)
-                    do {
-                        try fm.moveItem(at: stageURL, to: destURL)
-                        try? fm.removeItem(at: backupURL)
-                    } catch {
-                        try? fm.moveItem(at: backupURL, to: destURL)
-                        throw error
+                if (dstStat.st_mode & S_IFMT) == S_IFLNK {
+                    return errorOutput(code: "unsafePath", message: "Refusing to overwrite symlink at \(destURL.path).", json: json, exitCode: 1)
+                }
+                if !force {
+                    return errorOutput(code: "alreadyExists", message: "Blade '\(manifest.id)' is already installed. Re-run with --force to replace.", json: json, exitCode: 1)
+                }
+            }
+
+            let stageURL = bladesDir.appendingPathComponent(".stage-\(manifest.id)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+            defer { try? fm.removeItem(at: stageURL) }
+            do {
+                try copyCleanBladeDirectory(from: sourceDir, to: stageURL)
+                let stagedDigest = try BladeMerkleDigest.computeDirectoryDigest(directory: stageURL)
+                guard stagedDigest == sourceDigest else {
+                    return errorOutput(code: "unsafeBundle", message: "Source blade changed during install (Merkle mismatch).", json: json, exitCode: 1)
+                }
+                if destExists {
+                    let swapRC = renameatx_np(AT_FDCWD, stageURL.path, AT_FDCWD, destURL.path, UInt32(RENAME_SWAP))
+                    guard swapRC == 0 else {
+                        return errorOutput(code: "ioFailed", message: "Atomic blade swap failed (errno=\(errno)); previous installation preserved intact.", json: json, exitCode: 1)
                     }
+                } else {
+                    try fm.moveItem(at: stageURL, to: destURL)
+                }
+            } catch {
+                return errorOutput(code: "ioFailed", message: "Failed to install blade '\(manifest.id)': \(error.localizedDescription)", json: json, exitCode: 1)
+            }
+
+            let trusted: Bool
+            let pinStatus: String
+            let trustStore = BladeTrustStore()
+            if shouldTrust {
+                do {
+                    _ = try trustStore.trust(bladeId: manifest.id, directory: destURL)
+                    trusted = true
+                    pinStatus = BladePinStatus.pinned.rawValue
+                } catch {
+                    return errorOutput(code: "ioFailed", message: "Installed blade but failed to write trust pin: \(error.localizedDescription)", json: json, exitCode: 1)
                 }
             } else {
-                try fm.moveItem(at: stageURL, to: destURL)
+                let status = BladeMerkleDigest.evaluatePinStatus(
+                    origin: "user",
+                    digest: sourceDigest,
+                    pinned: trustStore.pin(for: manifest.id)
+                )
+                trusted = (status == .pinned)
+                pinStatus = status.rawValue
             }
-        } catch {
-            return errorOutput(code: "ioFailed", message: "Failed to install blade '\(manifest.id)': \(error.localizedDescription)", json: json, exitCode: 1)
-        }
 
-        let trusted: Bool
-        let pinStatus: String
-        let trustStore = BladeTrustStore()
-        if shouldTrust {
-            do {
-                _ = try trustStore.trust(bladeId: manifest.id, directory: destURL)
-                trusted = true
-                pinStatus = BladePinStatus.pinned.rawValue
-            } catch {
-                return errorOutput(code: "ioFailed", message: "Installed blade but failed to write trust pin: \(error.localizedDescription)", json: json, exitCode: 1)
+            let payload: [String: Any] = [
+                "ok": true,
+                "id": manifest.id,
+                "version": manifest.version,
+                "displayName": manifest.displayName,
+                "origin": "user",
+                "installedPath": destURL.path,
+                "merkleDigest": sourceDigest,
+                "trusted": trusted,
+                "pinStatus": pinStatus,
+            ]
+            if json {
+                return jsonOutput(payload, exitCode: 0)
             }
-        } else {
-            let status = BladeMerkleDigest.evaluatePinStatus(
-                origin: "user",
-                digest: sourceDigest,
-                pinned: trustStore.pin(for: manifest.id)
-            )
-            trusted = (status == .pinned)
-            pinStatus = status.rawValue
+            let stateMsg = trusted ? "pinned & trusted" : "installed (untrusted; run 'faber plugin trust \(manifest.id)')"
+            return CLIOutput(stdout: "\(manifest.id) \(manifest.version) \(stateMsg)\n\(sourceDigest)\n", stderr: "", exitCode: 0)
         }
-
-        let payload: [String: Any] = [
-            "ok": true,
-            "id": manifest.id,
-            "version": manifest.version,
-            "displayName": manifest.displayName,
-            "origin": "user",
-            "installedPath": destURL.path,
-            "merkleDigest": sourceDigest,
-            "trusted": trusted,
-            "pinStatus": pinStatus,
-        ]
-        if json {
-            return jsonOutput(payload, exitCode: 0)
-        }
-        let stateMsg = trusted ? "pinned & trusted" : "installed (untrusted; run 'faber plugin trust \(manifest.id)')"
-        return CLIOutput(stdout: "\(manifest.id) \(manifest.version) \(stateMsg)\n\(sourceDigest)\n", stderr: "", exitCode: 0)
+        return lockResult
     }
 
     private static func runList(_ args: [String]) -> CLIOutput {
@@ -309,7 +288,7 @@ enum PluginCommands {
                 break
             case "--project":
                 idx += 1
-                guard idx < args.count else {
+                guard idx < args.count, !args[idx].hasPrefix("-") else {
                     return errorOutput(code: "usage", message: "Missing value for --project.", json: json, exitCode: 2)
                 }
                 projectRoot = URL(fileURLWithPath: FaberEnvironment.expandTilde(args[idx]), isDirectory: true)
@@ -388,7 +367,7 @@ enum PluginCommands {
                 break
             case "--project":
                 idx += 1
-                guard idx < args.count else {
+                guard idx < args.count, !args[idx].hasPrefix("-") else {
                     return errorOutput(code: "usage", message: "Missing value for --project.", json: json, exitCode: 2)
                 }
                 projectRoot = URL(fileURLWithPath: FaberEnvironment.expandTilde(args[idx]), isDirectory: true)
@@ -528,50 +507,77 @@ enum PluginCommands {
             return errorOutput(code: "invalidId", message: "Target path escapes user blades directory.", json: json, exitCode: 1)
         }
 
-        let pinRemoved: Bool
-        do {
-            pinRemoved = try BladeTrustStore().untrust(bladeId: bladeId)
-        } catch {
-            return errorOutput(code: "ioFailed", message: error.localizedDescription, json: json, exitCode: 1)
-        }
-
-        var dirRemoved = false
-        var removeError: String?
-        let fm = FileManager.default
-        if fm.fileExists(atPath: destURL.path) {
+        return withBladesInstallLock(bladesDir: bladesDir, json: json) {
+            let pinRemoved: Bool
             do {
-                try fm.removeItem(at: destURL)
-                dirRemoved = true
+                pinRemoved = try BladeTrustStore().untrust(bladeId: bladeId)
             } catch {
-                removeError = error.localizedDescription
+                return errorOutput(code: "ioFailed", message: error.localizedDescription, json: json, exitCode: 1)
             }
+
+            var dirRemoved = false
+            var removeError: String?
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destURL.path) {
+                do {
+                    try fm.removeItem(at: destURL)
+                    dirRemoved = true
+                } catch {
+                    removeError = error.localizedDescription
+                }
+            }
+
+            // Always evict local and notify daemon immediately once trust pin is revoked.
+            BladeWorkerPool.shared.evict(bladeId: bladeId)
+            let daemonNotified = notifyDaemonEvict(bladeId: bladeId)
+
+            if let removeError {
+                let errPayload: [String: Any] = [
+                    "ok": false,
+                    "code": "ioFailed",
+                    "id": bladeId,
+                    "pinRemoved": pinRemoved,
+                    "daemonNotified": daemonNotified,
+                    "message": "Revoked trust for '\(bladeId)' (daemonNotified=\(daemonNotified)), but failed to remove '\(destURL.path)': \(removeError)",
+                ]
+                return json
+                    ? jsonOutput(errPayload, exitCode: 1)
+                    : CLIOutput(stdout: "", stderr: "faber plugin: \(errPayload["message"] as? String ?? removeError)\n", exitCode: 1)
+            }
+
+            let payload: [String: Any] = [
+                "ok": true,
+                "id": bladeId,
+                "removed": dirRemoved,
+                "pinRemoved": pinRemoved,
+                "daemonNotified": daemonNotified,
+            ]
+            if json { return jsonOutput(payload, exitCode: 0) }
+            return CLIOutput(stdout: "Removed '\(bladeId)' (dirRemoved=\(dirRemoved), pinRemoved=\(pinRemoved), daemonNotified=\(daemonNotified)).\n", stderr: "", exitCode: 0)
         }
-
-        // Always evict local and daemon workers immediately once trust pin is revoked.
-        BladeWorkerPool.shared.evict(bladeId: bladeId)
-        let daemonNotified = notifyDaemonEvict(bladeId: bladeId)
-
-        if let removeError {
-            return errorOutput(
-                code: "ioFailed",
-                message: "Revoked trust and evicted workers for '\(bladeId)', but failed to remove '\(destURL.path)': \(removeError)",
-                json: json,
-                exitCode: 1
-            )
-        }
-
-        let payload: [String: Any] = [
-            "ok": true,
-            "id": bladeId,
-            "removed": dirRemoved,
-            "pinRemoved": pinRemoved,
-            "daemonNotified": daemonNotified,
-        ]
-        if json { return jsonOutput(payload, exitCode: 0) }
-        return CLIOutput(stdout: "Removed '\(bladeId)' (dirRemoved=\(dirRemoved), pinRemoved=\(pinRemoved), daemonNotified=\(daemonNotified)).\n", stderr: "", exitCode: 0)
     }
 
     // MARK: - Helpers
+
+    private static func withBladesInstallLock(bladesDir: URL, json: Bool, _ body: () -> CLIOutput) -> CLIOutput {
+        do {
+            try FileManager.default.createDirectory(at: bladesDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return errorOutput(code: "ioFailed", message: "Unable to create blades directory: \(error.localizedDescription)", json: json, exitCode: 1)
+        }
+        let lockURL = bladesDir.appendingPathComponent(".install.lock")
+        let lockFD = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lockFD >= 0 else {
+            return errorOutput(code: "ioFailed", message: "Unable to open install lock (errno=\(errno)).", json: json, exitCode: 1)
+        }
+        defer { Darwin.close(lockFD) }
+        while flock(lockFD, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            return errorOutput(code: "ioFailed", message: "Unable to lock blades directory (errno=\(errno)).", json: json, exitCode: 1)
+        }
+        defer { _ = flock(lockFD, LOCK_UN) }
+        return body()
+    }
 
     private static func normalizedDirPath(_ url: URL) -> String {
         var p = url.standardizedFileURL.path

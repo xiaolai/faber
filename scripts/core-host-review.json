@@ -197,7 +197,7 @@
   "Sources/FaberCLI/PluginCommands.swift": {
     "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning + daemon eviction via BladeTrustStore) and SDK conformance forwarding (`faber blade` alias).",
     "role": "adapter",
-    "sha256": "6462c59e1b6854427bcd72666acab80877370563d77d8c233e6e3a25f60480f0"
+    "sha256": "95241050e6fe97743c973ea806ff623d9258dc014faa2be1e09c7e427ff0d708"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
@@ -437,7 +437,7 @@
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
     "role": "adapter",
-    "sha256": "aa921223406656a74f804263f06ec6c5b772d308ccea2961ccb9f08e5e847b3e"
+    "sha256": "a912c4ded574b842a10eebecf5774485be41389e1bc8ab6d8a578244ce4c7559"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, and explicit built-in exec/read allowlists.",
@@ -662,7 +662,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4).",
     "role": "adapter",
-    "sha256": "11f9a8e1b8bb40f7b9fbff49208720228c0b6f36f40f174515a3c574e796aedd"
+    "sha256": "6b4a62f2248cb86feec4d91fdc4627655e116c690f8ab4afaf157b454594c554"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

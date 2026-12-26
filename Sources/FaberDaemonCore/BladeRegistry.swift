@@ -103,6 +103,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
         let callLock = NSLock()
         var retired = false
 
+        var isRunningFlag = false
         var process: Process?
         var inHandle: FileHandle?
         var outHandle: FileHandle?
@@ -216,12 +217,8 @@ public final class BladeWorkerPool: @unchecked Sendable {
 
     public func hasWarmWorker(for bladeId: String) -> Bool {
         poolLock.lock()
-        let entry = entries[bladeId]
-        poolLock.unlock()
-        guard let entry else { return false }
-        entry.callLock.lock()
-        defer { entry.callLock.unlock() }
-        return entry.process?.isRunning == true
+        defer { poolLock.unlock() }
+        return entries[bladeId]?.isRunningFlag == true
     }
 
     public func workerSnapshot(for bladeId: String) -> BladeWorkerSnapshot? {
@@ -695,6 +692,9 @@ public final class BladeWorkerPool: @unchecked Sendable {
         try proc.run()
         transferred = true
         entry.process = proc
+        poolLock.lock()
+        entry.isRunningFlag = true
+        poolLock.unlock()
         entry.inHandle = inPipe.fileHandleForWriting
         entry.outHandle = outPipe.fileHandleForReading
         entry.errHandle = errPipe.fileHandleForReading
@@ -704,6 +704,9 @@ public final class BladeWorkerPool: @unchecked Sendable {
 
     private func terminateWorkerLocked(_ entry: WorkerEntry, sendShutdown: Bool) {
         let proc = entry.process
+        poolLock.lock()
+        entry.isRunningFlag = false
+        poolLock.unlock()
         let inHandle = entry.inHandle
         let outHandle = entry.outHandle
         let errHandle = entry.errHandle
@@ -823,7 +826,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
             default: return false
             }
         }()
-        let jsonrpcOK = (envelope["jsonrpc"] == .string("2.0")) || (envelope["jsonrpc"] == nil)
+        let jsonrpcOK = (envelope["jsonrpc"] == .string("2.0"))
 
         if case .object(let errObj) = envelope["error"] {
             guard reqIdMatches, jsonrpcOK, sizeOK else {
@@ -834,6 +837,11 @@ public final class BladeWorkerPool: @unchecked Sendable {
             let msg: String
             if case .string(let s) = errObj["message"] { msg = s } else { msg = "RPC error" }
             throw BladeRegistryError.processFailed(msg)
+        }
+
+        if envelope["error"] != nil {
+            reqState = transitionRequest(curState: reqState, event: 0, reqIdMatches: reqIdMatches, schemaValid: false, sizeOK: sizeOK)
+            throw TransportFailure.invalidPayload("Invalid non-object 'error' field from '\(bladeId)'.")
         }
 
         guard case .object(let result) = envelope["result"] else {
@@ -941,6 +949,10 @@ public final class BladeWorkerPool: @unchecked Sendable {
 /// sandboxing, and Rattle T2-4 admission gating (`faber_t2_admission_eval_v1`).
 public struct BladeRegistry: Sendable {
     public static let supportedABIVersion: UInt64 = 1
+
+    public static func abiVersion(for manifest: BladeManifestV1) -> UInt64 {
+        manifest.schemaVersion == "1.0" ? 1 : 0
+    }
 
     public let repoRoot: URL?
     public let trustStoreURL: URL
@@ -1184,17 +1196,21 @@ public struct BladeRegistry: Sendable {
     /// Selects the highest-priority trusted blade matching `artifactURL` through unified admission.
     public func match(artifactURL: URL, projectRoot: URL? = nil) -> (RegisteredBlade, String)? {
         let candidates = discover(projectRoot: projectRoot)
+        let countsById = Dictionary(grouping: candidates, by: \.manifest.id).mapValues(\.count)
         // Evict any lingering warm workers for revoked/drifted/untrusted blades discovered now.
         for blade in candidates where !blade.trusted {
             pool.evict(bladeId: blade.manifest.id)
         }
         var best: (RegisteredBlade, Int, String)?
         for blade in candidates where blade.trusted {
+            let singleBinding = (countsById[blade.manifest.id] == 1)
             guard let res = try? admitAndInvoke(
                 blade: blade,
                 entryMode: 0,
                 method: "match",
-                params: ["path": .string(artifactURL.path)]
+                params: ["path": .string(artifactURL.path)],
+                singleBinding: singleBinding,
+                abiVersion: Self.abiVersion(for: blade.manifest)
             ),
                   case .bool(true) = res["matches"] else {
                 continue
@@ -1309,6 +1325,12 @@ public struct BladeRegistry: Sendable {
         method: String,
         params: [String: JSONValue]
     ) throws -> [String: JSONValue] {
-        try admitAndInvoke(blade: blade, entryMode: 1, method: method, params: params)
+        try admitAndInvoke(
+            blade: blade,
+            entryMode: 1,
+            method: method,
+            params: params,
+            abiVersion: Self.abiVersion(for: blade.manifest)
+        )
     }
 }
