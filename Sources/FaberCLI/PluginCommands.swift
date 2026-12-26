@@ -208,13 +208,23 @@ enum PluginCommands {
 
         let lockResult = withBladesInstallLock(bladesDir: bladesDir, json: json) { () -> CLIOutput in
             var dstStat = stat()
-            let destExists = (lstat(destURL.path, &dstStat) == 0)
+            let destExists: Bool
+            if lstat(destURL.path, &dstStat) == 0 {
+                destExists = true
+            } else if errno == ENOENT {
+                destExists = false
+            } else {
+                return errorOutput(code: "ioFailed", message: "Unable to inspect '\(destURL.path)' (errno=\(errno)).", json: json, exitCode: 1)
+            }
             if destExists {
                 if (dstStat.st_mode & S_IFMT) == S_IFLNK {
                     return errorOutput(code: "unsafePath", message: "Refusing to overwrite symlink at \(destURL.path).", json: json, exitCode: 1)
                 }
                 if !force {
                     return errorOutput(code: "alreadyExists", message: "Blade '\(manifest.id)' is already installed. Re-run with --force to replace.", json: json, exitCode: 1)
+                }
+                if let mismatch = verifyInstalledBladeIdentity(at: destURL, statBuf: dstStat, expectedId: manifest.id) {
+                    return errorOutput(code: "unsafePath", message: mismatch, json: json, exitCode: 1)
                 }
             }
 
@@ -402,6 +412,9 @@ enum PluginCommands {
             let url = URL(fileURLWithPath: expandedPath).standardizedFileURL
             bladeDir = isDir.boolValue ? url : url.deletingLastPathComponent()
             let manifestURL = isDir.boolValue ? url.appendingPathComponent("blade.json") : url
+            guard manifestURL.lastPathComponent == "blade.json" else {
+                return errorOutput(code: "invalidManifest", message: "Manifest file must be named blade.json (got '\(manifestURL.lastPathComponent)').", json: json, exitCode: 1)
+            }
             guard let data = try? Data(contentsOf: manifestURL),
                   let manifest = try? JSONDecoder().decode(BladeManifestV1.self, from: data),
                   BladeMerkleDigest.isValidBladeID(manifest.id) else {
@@ -516,6 +529,20 @@ enum PluginCommands {
         }
 
         return withBladesInstallLock(bladesDir: bladesDir, json: json) {
+            // Inspect and validate destination identity BEFORE revoking trust or deleting anything.
+            var dstStat = stat()
+            let destExists: Bool
+            if lstat(destURL.path, &dstStat) == 0 {
+                destExists = true
+            } else if errno == ENOENT {
+                destExists = false
+            } else {
+                return errorOutput(code: "ioFailed", message: "Unable to inspect '\(destURL.path)' (errno=\(errno)).", json: json, exitCode: 1)
+            }
+            if destExists, let mismatch = verifyInstalledBladeIdentity(at: destURL, statBuf: dstStat, expectedId: bladeId) {
+                return errorOutput(code: "unsafePath", message: mismatch, json: json, exitCode: 1)
+            }
+
             let pinRemoved: Bool
             do {
                 pinRemoved = try BladeTrustStore().untrust(bladeId: bladeId)
@@ -526,21 +553,7 @@ enum PluginCommands {
             var dirRemoved = false
             var removeError: String?
             let fm = FileManager.default
-            var dstStat = stat()
-            if lstat(destURL.path, &dstStat) == 0 {
-                // Only delete a real non-symlink directory containing a blade.json whose manifest.id matches bladeId.
-                guard (dstStat.st_mode & S_IFMT) == S_IFDIR else {
-                    return errorOutput(code: "unsafePath", message: "Refusing to remove non-directory entry at '\(destURL.path)'.", json: json, exitCode: 1)
-                }
-                let installedManifestURL = destURL.appendingPathComponent("blade.json")
-                var manStat = stat()
-                guard lstat(installedManifestURL.path, &manStat) == 0,
-                      (manStat.st_mode & S_IFMT) == S_IFREG,
-                      let manData = try? Data(contentsOf: installedManifestURL),
-                      let installedManifest = try? JSONDecoder().decode(BladeManifestV1.self, from: manData),
-                      installedManifest.id == bladeId else {
-                    return errorOutput(code: "unsafePath", message: "Refusing to remove '\(destURL.path)': missing or mismatched blade.json identity.", json: json, exitCode: 1)
-                }
+            if destExists {
                 do {
                     try fm.removeItem(at: destURL)
                     dirRemoved = true
@@ -580,6 +593,22 @@ enum PluginCommands {
     }
 
     // MARK: - Helpers
+
+    private static func verifyInstalledBladeIdentity(at destURL: URL, statBuf: stat, expectedId: String) -> String? {
+        guard (statBuf.st_mode & S_IFMT) == S_IFDIR else {
+            return "Refusing to modify non-directory entry at '\(destURL.path)'."
+        }
+        let installedManifestURL = destURL.appendingPathComponent("blade.json")
+        var manStat = stat()
+        guard lstat(installedManifestURL.path, &manStat) == 0,
+              (manStat.st_mode & S_IFMT) == S_IFREG,
+              let manData = try? Data(contentsOf: installedManifestURL),
+              let installedManifest = try? JSONDecoder().decode(BladeManifestV1.self, from: manData),
+              installedManifest.id == expectedId else {
+            return "Refusing to modify '\(destURL.path)': missing or mismatched blade.json identity."
+        }
+        return nil
+    }
 
     private static func withBladesInstallLock(bladesDir: URL, json: Bool, _ body: () -> CLIOutput) -> CLIOutput {
         do {
