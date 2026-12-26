@@ -815,24 +815,60 @@ struct UniversalReviewerV2Tests {
         #expect(casText.contains("0.82"))
         #expect(try Data(contentsOf: iconJSONURL) == iconJSONBytes)
 
-        // 5. Mutating a sibling asset inside the .icon bundle invalidates manifest integrity and fails closed.
+        // 5. Mutating a sibling asset inside the .icon bundle invalidates manifest integrity
+        // even when a fresh commit supplies the unchanged icon.json baseDigest from preview!
         var tamperedPNG = pngData
         tamperedPNG.append(0x00)
         try tamperedPNG.write(to: pngURL)
-        let tampered = engine.run(ReviewV2Request(
-            op: .patchPreview,
+        let tamperedFreshCommit = engine.run(ReviewV2Request(
+            op: .patch,
+            operationId: "op_icon_bundle_after_tamper",
             outputId: pkt.outputId,
             packetId: pkt.packetId,
             revisionId: pkt.revisionId,
             bladeId: pkt.bladeId,
             path: iconBundle.path,
-            dryRun: true,
-            confirm: false,
-            baseDigest: pkt.sourceRef.digest,
+            dryRun: false,
+            confirm: true,
+            baseDigest: preview.baseDigest,
             patchOp: "icon.set-scale",
             patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
         ))
-        #expect(!tampered.ok && tampered.code == "conflict")
+        #expect(!tamperedFreshCommit.ok && tamperedFreshCommit.code == "conflict")
+
+        // 5b. Retrying the already-committed operationId still replays its stored receipt after sibling change.
+        let replayedCommit = engine.run(ReviewV2Request(
+            op: .patch,
+            operationId: "op_icon_bundle_1",
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: false,
+            confirm: true,
+            baseDigest: preview.baseDigest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+        ))
+        #expect(replayedCommit.ok && replayedCommit.patch?.committed == true)
+        #expect(replayedCommit.patch?.patchId == commit.patch?.patchId)
+        #expect(replayedCommit.patch?.candidateDigest == candidateDigest)
+
+        // 5c. Unknown packetId fails closed with denied instead of bypassing bundle manifest verification.
+        let unknownPacket = engine.run(ReviewV2Request(
+            op: .patch,
+            operationId: "op_icon_unknown_pkt",
+            packetId: "pkt_does_not_exist",
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: false,
+            confirm: true,
+            baseDigest: preview.baseDigest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
+        ))
+        #expect(!unknownPacket.ok && unknownPacket.code == "denied")
 
         // 6. Symlinked icon.json inside a .icon bundle is rejected fail-closed with denied.
         let symBundle = dir.appendingPathComponent("Symlink.icon", isDirectory: true)

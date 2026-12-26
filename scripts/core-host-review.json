@@ -17,7 +17,7 @@
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
     "role": "adapter",
-    "sha256": "feff912f1907bfcb81ee63559e03a4d2b7d3c64b7e1f8fc750cff5c41e705416"
+    "sha256": "076341b6db536143b80f6dc1e497f10ed5b22a2963418183cdae788ea5ac7d1e"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "6b909c1a2a8ed1b0d8634ba449fe6587a729a49ba917f6b5b4ba9c47e0bd7acd"
+    "sha256": "574c879c326665c191df5d23d608f8156658398cfb15637b557d463f98596cb6"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -2162,7 +2162,7 @@
   "Sources/FaberStageUI/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "c369edca92165837d264ed3b398937ba37217d32d94b4c7564b5d9279d6108ac"
+    "sha256": "c3e9c221abbcc811542410bd9c417bef4deb647434b6350dd763cbed474e3439"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",

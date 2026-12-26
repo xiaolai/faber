@@ -122,8 +122,11 @@ private struct ArtifactsReviewStageHost: View {
     let store: UniversalReviewModelStore
 
     var body: some View {
-        UniversalReviewView(model: store.model, showsPacketPicker: false)
-            .id(store.projectKey)
+        UniversalReviewView(
+            model: store.model,
+            showsPacketPicker: ArtifactsReviewPluginUI.stageShowsPacketPicker
+        )
+        .id(store.projectKey)
     }
 }
 
@@ -132,6 +135,7 @@ private struct ArtifactsReviewStageHost: View {
 /// zero `FaberDaemonCore` / `FaberRuntime` imports.
 @MainActor
 final class ArtifactsReviewPluginUI: FaberPluginUI, ProjectSyncPlugin {
+    static let stageShowsPacketPicker: Bool = false
     let plugin: any FaberPlugin
     let lensID: String = ArtifactsReviewPlugin.lensID
     let displayName: String = "Artifacts"

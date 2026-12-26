@@ -492,24 +492,20 @@ private struct StageStudioStageView: View {
             }
         } else if let variant = viewModel.activeVariant {
             GeometryReader { proxy in
-                let minWidth = StageStudioLayout.minimumPreviewWidth(for: variant)
-                let preview = FaberStageSwiftUIRenderer(
-                    document: viewModel.document,
-                    variant: variant,
-                    theme: viewModel.activeTheme,
-                    locale: viewModel.activeLocale,
-                    liveControls: true
-                )
-                if let minWidth, proxy.size.width < minWidth {
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        preview
-                            .frame(width: minWidth, height: max(proxy.size.height, FaberStageTokens.zero))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    preview
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                let width = StageStudioLayout.effectivePreviewWidth(for: variant, availableWidth: proxy.size.width)
+                // Keep a single structural branch so resizing across the minimum-width breakpoint
+                // never recreates FaberStageSwiftUIRenderer or resets its @State toggle/picker selections.
+                ScrollView(.horizontal, showsIndicators: width > proxy.size.width) {
+                    FaberStageSwiftUIRenderer(
+                        document: viewModel.document,
+                        variant: variant,
+                        theme: viewModel.activeTheme,
+                        locale: viewModel.activeLocale,
+                        liveControls: true
+                    )
+                    .frame(width: width, height: max(proxy.size.height, FaberStageTokens.zero))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
             ContentUnavailableView(

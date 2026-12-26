@@ -174,6 +174,9 @@ public struct ReviewV2Engine: Sendable {
         ) else {
             return .failure(ReviewV2Failure(receipt: .failure("conflict", "Unable to verify .icon bundle manifest integrity.")))
         }
+        guard let iconManifestEntry = liveBundle.manifest.files.first(where: { $0.path == "icon.json" }) else {
+            return .failure(ReviewV2Failure(receipt: .failure("conflict", "Verified .icon bundle manifest is missing icon.json.")))
+        }
         let bundleMatchesPacket: Bool
         if let packet {
             bundleMatchesPacket = packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
@@ -196,6 +199,10 @@ public struct ReviewV2Engine: Sendable {
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let liveBytes = (try? handle.readToEnd()) ?? Data()
         let iconJSONDigest = ArtifactStore.sha256(liveBytes)
+        // Pin the opened icon.json bytes strictly to the verified bundle manifest snapshot (zero TOCTOU).
+        guard liveBytes.count == iconManifestEntry.bytes, iconJSONDigest == iconManifestEntry.sha256 else {
+            return .failure(ReviewV2Failure(receipt: .failure("conflict", "icon.json changed during .icon bundle verification; reload artifact before patching.")))
+        }
 
         let trimmedBase = requestedBaseDigest?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let requested = trimmedBase, !requested.isEmpty {
@@ -917,6 +924,9 @@ public struct ReviewV2Engine: Sendable {
             return .failure("gap", "Source file missing at \(url.path).")
         }
         let pkt = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
+        if (request.packetId != nil || request.outputId != nil) && pkt == nil {
+            return .failure("denied", "Requested packet/output not found.")
+        }
         let bladeId = request.bladeId ?? pkt?.bladeId
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
         guard let (blade, _, entryMode, singleBinding) = resolveBlade(requestedId: bladeId, artifactURL: url, projectRoot: projectRoot),
@@ -928,6 +938,8 @@ public struct ReviewV2Engine: Sendable {
         // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate + T2-3 CAS idempotency gate (op: 6) BEFORE spawning blade.
         let isDryRun = (request.op == .patchPreview) ? true : (request.dryRun ?? true)
         let explicitConfirm = (request.confirm ?? false) && !isDryRun
+        let opKey = request.operationId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
         let liveDigest: String
         let baseDigest: String
         switch try Self.resolvePatchTarget(
@@ -937,14 +949,43 @@ public struct ReviewV2Engine: Sendable {
             maxBundleBytes: blade.manifest.quotaPolicy.maxArtifactBytes
         ) {
         case .failure(let failure):
+            // Preserve T2-3 committed-replay precedence when retrying an already-committed operationId
+            // after subsequent disk changes (e.g. sibling asset edits inside a .icon bundle).
+            if let opId = activeOperationId, let pkt {
+                let candidateBase = request.baseDigest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !candidateBase.isEmpty {
+                    let replayDigest = try Self.patchInputDigest(
+                        outputId: pkt.outputId,
+                        packetId: request.packetId ?? pkt.packetId,
+                        revisionId: request.revisionId ?? pkt.revisionId,
+                        bladeId: blade.manifest.id,
+                        baseDigest: candidateBase,
+                        patchOp: request.patchOp,
+                        anchor: request.anchor,
+                        patchParams: request.patchParams
+                    )
+                    let existingRows = try ledger.readOnlyQuery {
+                        try ledger.query(sql(29), [opId, pkt.outputId])
+                    }
+                    if let row = existingRows.first, row.count >= 3,
+                       let prevState = row[1].flatMap(UInt64.init), prevState == 3 {
+                        if row[0] == replayDigest,
+                           let storedJSON = row[2],
+                           let replayed = try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data(storedJSON.utf8)) {
+                            return replayed
+                        }
+                        if row[0] != replayDigest {
+                            return .failure("conflict", "Idempotency conflict: operationId '\(opId)' was already used with different patch inputs.")
+                        }
+                    }
+                }
+            }
             return failure.receipt
         case .success(let target):
             liveDigest = target.liveDigest
             baseDigest = target.baseDigest
         }
         let outputId = pkt?.outputId ?? "out_\(liveDigest.prefix(12))"
-        let opKey = request.operationId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
         let inputDigest = try Self.patchInputDigest(
             outputId: outputId,
             packetId: request.packetId ?? pkt?.packetId,

@@ -467,6 +467,7 @@ struct DynamicShellAndPluginTests {
         )
 
         #expect(artifacts is any ProjectSyncPlugin)
+        #expect(ArtifactsReviewPluginUI.stageShowsPacketPicker == false)
         let sidebarA = String(describing: artifacts.makeSidebarView())
         let modelA = artifacts.modelStore.model
         let keyA = artifacts.modelStore.projectKey
@@ -479,6 +480,26 @@ struct DynamicShellAndPluginTests {
         #expect(stageA.contains("project-a"))
         #expect(artifacts.modelStore.model === modelA)
         #expect(artifacts.modelStore.projectKey == keyA)
+
+        // Populating the shared model exposes the same packet list & selection across sidebar and stage.
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_shared_1",
+            outputId: "out_shared_1",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            slot: "main",
+            round: 1,
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "a", count: 64), mediaType: "text/markdown", bytes: 42),
+            sourceTitle: "Shared.md"
+        )
+        modelA.packets = [pkt]
+        modelA.selectedPacketId = pkt.packetId
+        let sidebarView = UniversalReviewSidebarView(model: modelA)
+        let stageView = UniversalReviewView(model: modelA, showsPacketPicker: ArtifactsReviewPluginUI.stageShowsPacketPicker)
+        #expect(sidebarView.model === stageView.model)
+        #expect(stageView.showsPacketPicker == false)
+        #expect(sidebarView.model.activePacket?.packetId == "pkt_shared_1")
 
         // Switching projects resets the shared @Observable model and updates both sidebar & stage IDs.
         currentProject = URL(fileURLWithPath: "/tmp/project-b")
