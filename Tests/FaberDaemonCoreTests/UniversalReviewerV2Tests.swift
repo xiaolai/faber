@@ -836,24 +836,60 @@ struct UniversalReviewerV2Tests {
         ))
         #expect(!tamperedFreshCommit.ok && tamperedFreshCommit.code == "conflict")
 
-        // 5b. Retrying the already-committed operationId still replays its stored receipt after sibling change.
-        let replayedCommit = engine.run(ReviewV2Request(
+        // 5b. Retrying the already-committed operationId still replays its stored receipt after sibling change
+        // across preview.baseDigest, packet.sourceRef.digest, and omitted baseDigest.
+        for replayBase: String? in [preview.baseDigest, pkt.sourceRef.digest, nil] {
+            let replayedCommit = engine.run(ReviewV2Request(
+                op: .patch,
+                operationId: "op_icon_bundle_1",
+                outputId: pkt.outputId,
+                packetId: pkt.packetId,
+                revisionId: pkt.revisionId,
+                bladeId: pkt.bladeId,
+                path: iconBundle.path,
+                dryRun: false,
+                confirm: true,
+                baseDigest: replayBase,
+                patchOp: "icon.set-scale",
+                patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+            ))
+            #expect(replayedCommit.ok && replayedCommit.patch?.committed == true)
+            #expect(replayedCommit.patch?.patchId == commit.patch?.patchId)
+            #expect(replayedCommit.patch?.candidateDigest == candidateDigest)
+        }
+
+        // 5b-2. Pointing path directly at icon.json for a bundle packet cannot bypass bundle manifest checks.
+        let fileBypass = engine.run(ReviewV2Request(
             op: .patch,
-            operationId: "op_icon_bundle_1",
+            operationId: "op_icon_file_bypass",
             outputId: pkt.outputId,
             packetId: pkt.packetId,
             revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconJSONURL.path,
+            dryRun: false,
+            confirm: true,
+            baseDigest: preview.baseDigest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
+        ))
+        #expect(!fileBypass.ok && fileBypass.code == "conflict")
+
+        // 5b-3. Mismatched packetId + outputId fails closed with denied.
+        let mismatchedOutput = engine.run(ReviewV2Request(
+            op: .patch,
+            operationId: "op_icon_mismatch_output",
+            outputId: "out_wrong_output",
+            packetId: pkt.packetId,
             bladeId: pkt.bladeId,
             path: iconBundle.path,
             dryRun: false,
             confirm: true,
             baseDigest: preview.baseDigest,
             patchOp: "icon.set-scale",
-            patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
         ))
-        #expect(replayedCommit.ok && replayedCommit.patch?.committed == true)
-        #expect(replayedCommit.patch?.patchId == commit.patch?.patchId)
-        #expect(replayedCommit.patch?.candidateDigest == candidateDigest)
+        #expect(!mismatchedOutput.ok && mismatchedOutput.code == "denied")
 
         // 5c. Unknown packetId fails closed with denied instead of bypassing bundle manifest verification.
         let unknownPacket = engine.run(ReviewV2Request(

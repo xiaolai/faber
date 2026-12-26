@@ -141,6 +141,9 @@ public struct ReviewV2Engine: Sendable {
             return .failure(ReviewV2Failure(receipt: .failure("denied", "Refusing to patch symlink '\(url.lastPathComponent)'.")))
         }
         if mode == S_IFREG {
+            if let packet, packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }) {
+                return .failure(ReviewV2Failure(receipt: .failure("conflict", "Packet references a directory bundle; patch the bundle root rather than an individual file.")))
+            }
             let liveBytes = try Data(contentsOf: url)
             let liveDigest = ArtifactStore.sha256(liveBytes)
             return .success(PatchTarget(liveDigest: liveDigest, baseDigest: requestedBaseDigest ?? liveDigest))
@@ -927,6 +930,9 @@ public struct ReviewV2Engine: Sendable {
         if (request.packetId != nil || request.outputId != nil) && pkt == nil {
             return .failure("denied", "Requested packet/output not found.")
         }
+        if let expectedOutput = request.outputId, let pkt, pkt.outputId != expectedOutput {
+            return .failure("denied", "Requested packetId does not belong to outputId '\(expectedOutput)'.")
+        }
         let bladeId = request.bladeId ?? pkt?.bladeId
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
         guard let (blade, _, entryMode, singleBinding) = resolveBlade(requestedId: bladeId, artifactURL: url, projectRoot: projectRoot),
@@ -953,31 +959,38 @@ public struct ReviewV2Engine: Sendable {
             // after subsequent disk changes (e.g. sibling asset edits inside a .icon bundle).
             if let opId = activeOperationId, let pkt {
                 let candidateBase = request.baseDigest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !candidateBase.isEmpty {
-                    let replayDigest = try Self.patchInputDigest(
-                        outputId: pkt.outputId,
-                        packetId: request.packetId ?? pkt.packetId,
-                        revisionId: request.revisionId ?? pkt.revisionId,
-                        bladeId: blade.manifest.id,
-                        baseDigest: candidateBase,
-                        patchOp: request.patchOp,
-                        anchor: request.anchor,
-                        patchParams: request.patchParams
-                    )
-                    let existingRows = try ledger.readOnlyQuery {
-                        try ledger.query(sql(29), [opId, pkt.outputId])
+                let existingRows = try ledger.readOnlyQuery {
+                    try ledger.query(sql(29), [opId, pkt.outputId])
+                }
+                if let row = existingRows.first, row.count >= 3,
+                   let prevState = row[1].flatMap(UInt64.init), prevState == 3 {
+                    let storedReceipt = row[2].flatMap { try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data($0.utf8)) }
+                    var acceptableBases: [String] = []
+                    if !candidateBase.isEmpty {
+                        acceptableBases.append(candidateBase)
                     }
-                    if let row = existingRows.first, row.count >= 3,
-                       let prevState = row[1].flatMap(UInt64.init), prevState == 3 {
-                        if row[0] == replayDigest,
-                           let storedJSON = row[2],
-                           let replayed = try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data(storedJSON.utf8)) {
-                            return replayed
-                        }
-                        if row[0] != replayDigest {
-                            return .failure("conflict", "Idempotency conflict: operationId '\(opId)' was already used with different patch inputs.")
-                        }
+                    if candidateBase.isEmpty || candidateBase == pkt.sourceRef.digest,
+                       let normalizedBase = storedReceipt?.patch?.baseDigest,
+                       !normalizedBase.isEmpty,
+                       !acceptableBases.contains(normalizedBase) {
+                        acceptableBases.append(normalizedBase)
                     }
+                    let matched = try acceptableBases.contains { base in
+                        try Self.patchInputDigest(
+                            outputId: pkt.outputId,
+                            packetId: request.packetId ?? pkt.packetId,
+                            revisionId: request.revisionId ?? pkt.revisionId,
+                            bladeId: blade.manifest.id,
+                            baseDigest: base,
+                            patchOp: request.patchOp,
+                            anchor: request.anchor,
+                            patchParams: request.patchParams
+                        ) == row[0]
+                    }
+                    if matched, let storedReceipt {
+                        return storedReceipt
+                    }
+                    return .failure("conflict", "Idempotency conflict: operationId '\(opId)' was already used with different patch inputs.")
                 }
             }
             return failure.receipt
