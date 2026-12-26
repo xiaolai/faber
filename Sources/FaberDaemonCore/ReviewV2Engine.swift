@@ -647,8 +647,9 @@ public struct ReviewV2Engine: Sendable {
             approvedPacketId = candidate.packetId
             approvedRevisionId = request.revisionId ?? candidate.revisionId
             let persistedBlocking = candidate.checkReceipts.reduce(0) { $0 + max(0, $1.blocking) }
-            if persistedBlocking > 0 {
-                return .failure("conflict", "Approval rejected: \(persistedBlocking) unresolved blocking finding(s) on '\(candidate.revisionId)'.")
+            let hasPersistedFail = candidate.checkReceipts.contains { $0.status == .fail }
+            if persistedBlocking > 0 || hasPersistedFail {
+                return .failure("conflict", "Approval rejected: \(max(persistedBlocking, 1)) unresolved blocking finding(s) on '\(candidate.revisionId)'.")
             }
             let isBundle = candidate.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
             let staged: (tempDir: URL, targetURL: URL)
@@ -724,6 +725,13 @@ public struct ReviewV2Engine: Sendable {
                         "Approval rejected: live inspection via \(label) reported \(count) unresolved blocking finding(s)."
                     )
                 }
+                guard status == .pass else {
+                    let label = actId ?? blade.manifest.id
+                    return .failure(
+                        "conflict",
+                        "Approval rejected: live inspection via \(label) returned \(status.rawValue) (PASS required for approval)."
+                    )
+                }
             }
         }
 
@@ -731,7 +739,7 @@ public struct ReviewV2Engine: Sendable {
         // inside a single BEGIN IMMEDIATE transaction so concurrent decisions cannot race past SEALED.
         return try ledger.reviewTransaction {
             let rows: [[String?]]
-            if let pid = approvedPacketId ?? request.packetId {
+            if let pid = request.packetId {
                 rows = try ledger.query(sql(13), [pid])
             } else if let oid = request.outputId {
                 rows = try ledger.query(sql(11), [oid])
@@ -1671,8 +1679,20 @@ public struct ReviewV2Engine: Sendable {
                     return nil
                 }
                 let dest = bundleURL.appendingPathComponent(file.path)
+                guard !FileManager.default.fileExists(atPath: dest.path) else {
+                    try? FileManager.default.removeItem(at: tempDir)
+                    return nil
+                }
                 try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try leafBytes.write(to: dest)
+                try leafBytes.write(to: dest, options: .withoutOverwriting)
+            }
+            guard let recomputed = ReviewBundleManifestDigest.compute(
+                directoryURL: bundleURL,
+                maxFiles: Self.maxBundleFiles,
+                maxTotalBytes: UInt64(max(packet.sourceRef.bytes, 0))
+            ), recomputed.digest == packet.sourceRef.digest else {
+                try? FileManager.default.removeItem(at: tempDir)
+                return nil
             }
             return (tempDir: tempDir, bundleURL: bundleURL)
         } catch {

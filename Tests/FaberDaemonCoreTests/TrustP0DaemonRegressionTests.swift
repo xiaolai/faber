@@ -322,6 +322,11 @@ struct TrustP0DaemonRegressionTests {
             projectRoot: proj.path, actionId: "act.zeroCountBlocker"
         ))
         #expect(!zeroCountApprove.ok && zeroCountApprove.code == "conflict")
+        let skippedApprove = engine.run(ReviewV2Request(
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
+            projectRoot: proj.path, actionId: "act.skip"
+        ))
+        #expect(!skippedApprove.ok && skippedApprove.code == "conflict" && skippedApprove.message.contains("PASS required"))
 
         // P0-B: sealing a passing revision stays immutable even after a subsequent live FAIL inspect.
         let approved = engine.run(ReviewV2Request(
