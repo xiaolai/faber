@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "e07116479578b94bc6fa3f685ab2e8d345b69ea8d799718aa7ef4e9e6ca1c8ed"
+    "sha256": "7e98c2d0a2e797fab22a1bf2d0e847569a23451208cfbff13e53511ea801bb8c"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",

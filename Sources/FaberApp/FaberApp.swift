@@ -191,30 +191,6 @@ struct FaberApp: App {
             minWindowHeight: WorkbenchMetrics.windowMinHeight
         )
         let hostActions = makeHostActions()
-<<<<<<< HEAD
-        let shellHost = FaberWorkbenchShellHost(
-            makeArtifactsLens: { [uiCraftPlugin, reviewFallbackProvider, guiErrorMirror] projectRootURL in
-                AnyView(
-                    UniversalReviewView(
-                        transport: uiCraftPlugin.reviewV2Transport,
-                        projectRootURL: projectRootURL,
-                        fallbackProvider: reviewFallbackProvider,
-                        errorMirror: guiErrorMirror
-                    )
-                )
-            },
-            isFixtureMode: fixtureOutcome.active,
-            iconPlugin: iconPlugin,
-            stagePlugin: stagePlugin
-||||||| parent of 1ce2144 (feat(shell): extract FaberMainWindowView and navigation state into FaberApp/Shell with registry-driven Tools switcher (Wave D2, #3291))
-        let shellHost = FaberWorkbenchShellHost(
-            makeArtifactsLens: { [uiCraftPlugin] projectRootURL in
-                AnyView(UniversalReviewView(transport: uiCraftPlugin.reviewV2Transport, projectRootURL: projectRootURL))
-            },
-            isFixtureMode: fixtureOutcome.active,
-            iconPlugin: iconPlugin,
-            stagePlugin: stagePlugin
-=======
         let secondaryTools = FaberPluginUIRegistry.shared.resolvedSecondaryToolShortcuts()
         let dynamicLensChords = Set(
             workbenchHost.availableLensDescriptors.map {
@@ -222,7 +198,6 @@ struct FaberApp: App {
             } + secondaryTools.compactMap { entry in
                 entry.digit.map { FaberShortcutChord(key: KeyEquivalent($0), modifiers: .command) }
             }
->>>>>>> 1ce2144 (feat(shell): extract FaberMainWindowView and navigation state into FaberApp/Shell with registry-driven Tools switcher (Wave D2, #3291))
         )
 
         Window(workbenchHost.appDisplayTitle, id: "workbench") {
