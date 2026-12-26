@@ -2227,7 +2227,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "de5c894b5a24ad8603ca627920fd8ea9b08ad93abac0b5c1d5f3621a9df76b92"
+    "sha256": "dd991f04c2752ba3ca9a76a4397453210b749294007cc37714d70c9b018ccb2a"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",

@@ -657,7 +657,7 @@ def _check_swift_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> List
 def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     cargo_toml = blade_dir / "Cargo.toml"
     cmd = (manifest.get("transport") or {}).get("command") or []
-    if not cargo_toml.is_file() or not cmd or not str(cmd[0]).startswith("./target/"):
+    if not cargo_toml.is_file() or not cmd or not str(cmd[0]).startswith("./target/release/"):
         return None, None
     last_err: List[str] = []
     for flags in (["--release", "--offline"], ["--release"]):
@@ -672,7 +672,8 @@ def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple
         except Exception as exc:
             return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)}, None
         if proc.returncode == 0:
-            expected_bin = Path(str(cmd[0])).name
+            declared_rel = str(cmd[0])
+            expected_bin = Path(declared_rel).name
             built_exe: Optional[str] = None
             for line in proc.stdout.splitlines():
                 line = line.strip()
@@ -691,6 +692,17 @@ def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple
                             built_exe = str(Path(exe).resolve())
             if not built_exe:
                 return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": f"cargo did not emit expected binary '{expected_bin}'"}, None
+            # When using default target dir (no CARGO_TARGET_DIR override), require exact path match
+            # with the declared manifest command so broken/missing paths never silently pass.
+            if not os.environ.get("CARGO_TARGET_DIR"):
+                declared_abs = (blade_dir / declared_rel).resolve()
+                if declared_abs != Path(built_exe):
+                    return {
+                        "name": "rust.build",
+                        "hook": "manifest",
+                        "status": "FAIL",
+                        "detail": f"manifest command '{declared_rel}' does not match built artifact '{built_exe}'",
+                    }, None
             return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} -> {Path(built_exe).name}"}, built_exe
         last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
     summary = " | ".join(last_err[-6:]) if last_err else "cargo build failed"
@@ -810,8 +822,12 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
             eff_transport["command"] = [built_rust_exe] + list(manifest["transport"]["command"][1:])
             effective_manifest["transport"] = eff_transport
 
-    # Compute trust digest & execute RPC hooks against the exact built executable artifact.
-    trust_digest = compute_trust_digest(blade_dir, effective_manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
+    # Compute trust digest directly on built Rust executable (even when trailing args exist)
+    # and execute RPC hooks against that exact artifact.
+    if built_rust_exe:
+        trust_digest = sha256_file(Path(built_rust_exe))
+    else:
+        trust_digest = compute_trust_digest(blade_dir, effective_manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
     checks.append({"name": "manifest.trustDigest", "hook": "manifest", "status": "PASS" if trust_digest else "FAIL", "detail": trust_digest or "missing transport executable"})
 
     cmd, cwd = _resolve_command_cwd(blade_dir, effective_manifest["transport"]["command"])
