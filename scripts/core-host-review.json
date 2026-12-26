@@ -1522,7 +1522,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "6b5e762cbf7e616ddc4b0ce6137af547c6709563968f1daf1a18a31bb9e309ad"
+    "sha256": "a930b3ede5aa315b83792969efceab7b3c40d9b01dec788c1b329a685872c429"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",

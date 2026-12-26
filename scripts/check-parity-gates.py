@@ -323,9 +323,13 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
                                         v2_op_matches_tool = int(acc_str) == expected_access
                                         break
             if mcp_tool in ("faber_review_read", "faber_review_run"):
-                if not v2_op_matches_tool and f'"{mcp_op}"' not in block:
+                expected_enum_expr = (
+                    'enumProp(v1ReadOps + v2ReadOps,' if mcp_tool == "faber_review_read" else 'enumProp(v1RunOps + v2RunOps,'
+                )
+                op_registered = expected_enum_expr in block
+                if not (v2_op_matches_tool and op_registered):
                     violations.append(
-                        f"[P2] '{cid}': review MCP op '{mcp_op}' is not authorized for '{mcp_tool}' (accessClass mismatch or missing)"
+                        f"[P2] '{cid}': review MCP op '{mcp_op}' is not authorized and registered in '{mcp_tool}' op enum"
                     )
             elif f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp:
                 violations.append(f"[P2] '{cid}': MCP op '{mcp_op}' missing from '{mcp_tool}' definition")

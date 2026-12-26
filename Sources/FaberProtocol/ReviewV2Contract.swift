@@ -208,6 +208,37 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(remediation, forKey: .remediation)
         try c.encodeIfPresent(metric, forKey: .metric)
     }
+    public static func disambiguated(_ findings: [ReviewFindingV2]) -> [ReviewFindingV2] {
+        var seenIds: Set<String> = []
+        var out: [ReviewFindingV2] = []
+        out.reserveCapacity(findings.count)
+        for (idx, var finding) in findings.enumerated() {
+            let baseId: String
+            if !finding.id.isEmpty {
+                baseId = finding.id
+            } else if let ruleId = finding.ruleId, !ruleId.isEmpty {
+                baseId = ruleId
+            } else {
+                baseId = "finding-\(idx + 1)"
+            }
+            if seenIds.insert(baseId).inserted {
+                finding.id = baseId
+            } else {
+                let anchored = (finding.anchor?.isEmpty == false)
+                    ? "\(baseId)@\(finding.anchor!)"
+                    : "\(baseId)#\(idx + 1)"
+                if seenIds.insert(anchored).inserted {
+                    finding.id = anchored
+                } else {
+                    let unique = "\(anchored)#\(idx + 1)"
+                    seenIds.insert(unique)
+                    finding.id = unique
+                }
+            }
+            out.append(finding)
+        }
+        return out
+    }
 }
 
 public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
@@ -252,7 +283,8 @@ public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
         advisory = try c.decode(Int.self, forKey: .advisory)
         digest = try c.decode(String.self, forKey: .digest)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
-        findings = try c.decodeIfPresent([ReviewFindingV2].self, forKey: .findings) ?? []
+        let decodedFindings = try c.decodeIfPresent([ReviewFindingV2].self, forKey: .findings) ?? []
+        findings = ReviewFindingV2.disambiguated(decodedFindings)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
     }
 }

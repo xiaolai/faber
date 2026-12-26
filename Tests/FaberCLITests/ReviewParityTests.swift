@@ -89,7 +89,7 @@ struct ReviewParityTests {
         // review.v1 agent ops MUST still reject `path` on both read and run tools.
         #expect(try mcp(["op": "get", "outputId": "out_1", "path": "/tmp/x.png"], tool: "faber_review_read").exitCode == 2)
         #expect(try mcp(["op": "mark", "operationId": "m-path", "outputId": "out_1", "revisionId": "rev_1", "note": "nope", "path": "/tmp/x.png"], tool: "faber_review_run").exitCode == 2)
-        // Positive schema-valid review.v2 patchPreview decode check on faber_review_read (hits daemon-required gap offline, not schema error).
+        // Verify ReviewCommands.decodeV2 accepts review.v2 patchPreview fields on faber_review_read.
         let previewDecoded = try ReviewCommands.decodeV2(
             [
                 "schema": "review.v2",

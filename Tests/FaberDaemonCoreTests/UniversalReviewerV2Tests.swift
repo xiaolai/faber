@@ -429,7 +429,23 @@ struct UniversalReviewerV2Tests {
         #expect(unsafeLines.all[2].line == nil)
         #expect(unsafeLines.all[3].line == 42)
 
-        // Repeated rule IDs across different anchors get unique Identifiable IDs while preserving ruleId.
+        // Repeated rule IDs across different anchors get unique Identifiable IDs while preserving ruleId
+        // in both direct ReviewCheckReceiptV2 decoding and ReviewV2Engine.parseFindings.
+        let dupReceiptJSON = """
+        {
+          "source":"faber.code-diff","status":"FAIL","blocking":0,"advisory":2,"digest":"\(String(repeating: "f", count: 64))",
+          "findings":[
+            {"id":"CODE-UNWRAP","anchor":"code:a.swift:10","severity":"advisory","detail":"first"},
+            {"id":"CODE-UNWRAP","anchor":"code:a.swift:20","severity":"advisory","detail":"second"}
+          ]
+        }
+        """
+        let dupReceipt = try JSONDecoder().decode(ReviewCheckReceiptV2.self, from: Data(dupReceiptJSON.utf8))
+        try #require(dupReceipt.findings.count == 2)
+        #expect(dupReceipt.findings[0].ruleId == "CODE-UNWRAP")
+        #expect(dupReceipt.findings[1].ruleId == "CODE-UNWRAP")
+        #expect(dupReceipt.findings[0].id != dupReceipt.findings[1].id)
+
         let dupIDs = ReviewV2Engine.parseFindings(.array([
             .object(["id": .string("CODE-UNWRAP"), "anchor": .string("code:a.swift:10"), "severity": .string("advisory"), "detail": .string("first")]),
             .object(["id": .string("CODE-UNWRAP"), "anchor": .string("code:a.swift:20"), "severity": .string("advisory"), "detail": .string("second")]),
@@ -487,6 +503,9 @@ struct UniversalReviewerV2Tests {
                     fh.write(str(n))
                 pkt = p.get("packet") or {}
                 vm = p.get("viewMode") or "default"
+                src_path = str(p.get("sourcePath") or "")
+                content = open(src_path, "r", encoding="utf-8").read() if os.path.exists(src_path) else ""
+                assert content in ("hello world", "big"), f"unexpected CAS source content: {content!r} at {src_path}"
                 view = {
                     "schema":"review-view.v1",
                     "bladeId":"acme.wv2",
@@ -495,7 +514,7 @@ struct UniversalReviewerV2Tests {
                     "surface":"document",
                     "compareMode":"none",
                     "title":"Rendered",
-                    "subtitle":f"seq={n},mode={vm}",
+                    "subtitle":f"seq={n},mode={vm},src={content}",
                     "metrics":[],
                     "items":[],
                     "overlays":[],
@@ -561,13 +580,13 @@ struct UniversalReviewerV2Tests {
         let reloaded = freshEngine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
         #expect(reloaded.ok)
         #expect(reloaded.packet?.checkReceipts.first?.findings.first?.metric == .number(0.75))
-        #expect(reloaded.view?.subtitle == "seq=1,mode=default")
+        #expect(reloaded.view?.subtitle == "seq=1,mode=default,src=hello world")
         #expect(try String(contentsOf: counterURL, encoding: .utf8) == "1")
 
         // Calling with viewMode override + projectRoot finds project blade (via CAS sourceURL) and triggers render #2.
         let rerendered = freshEngine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, projectRoot: proj.path, viewMode: "compact"))
         #expect(rerendered.ok)
-        #expect(rerendered.view?.subtitle == "seq=2,mode=compact")
+        #expect(rerendered.view?.subtitle == "seq=2,mode=compact,src=hello world")
         #expect(try String(contentsOf: counterURL, encoding: .utf8) == "2")
 
         // End-to-end >500 findings truncation keeps exact blocking/advisory counts including blocking past cutoff.
