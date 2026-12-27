@@ -232,6 +232,31 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
             let escaped = try escapeSBPL(root)
             lines.append("(allow file-read* (subpath \"\(escaped)\"))")
         }
+        // Homebrew Cellar executables (e.g. /opt/homebrew/bin/node) dynamically link sibling formulae
+        // under <brewPrefix>/opt/*/lib/*.dylib -> <brewPrefix>/Cellar/*/*/lib/ outside their own Cellar dir,
+        // and OpenSSL initialization reads <brewPrefix>/etc/openssl*/openssl.cnf.
+        for brewPrefix in ["/opt/homebrew", "/usr/local"] {
+            if resolvedExe.hasPrefix("\(brewPrefix)/Cellar/") || resolvedExe.hasPrefix("\(brewPrefix)/opt/") {
+                lines.append("(allow file-read* (subpath \"\(brewPrefix)/opt\"))")
+                lines.append("(allow file-read* (subpath \"\(brewPrefix)/Cellar\"))")
+                let etcDir = "\(brewPrefix)/etc"
+                if let entries = try? FileManager.default.contentsOfDirectory(atPath: etcDir) {
+                    for entry in entries.sorted() where entry == "openssl" || entry.hasPrefix("openssl@") {
+                        let cnf = "\(etcDir)/\(entry)/openssl.cnf"
+                        if FileManager.default.fileExists(atPath: cnf) {
+                            let cnfReal = BladeMerkleDigest.realPath(of: cnf) ?? cnf
+                            let escCnf = try escapeSBPL(cnf)
+                            lines.append("(allow file-read* (literal \"\(escCnf)\"))")
+                            if cnfReal != cnf {
+                                let escReal = try escapeSBPL(cnfReal)
+                                lines.append("(allow file-read* (literal \"\(escReal)\"))")
+                            }
+                        }
+                    }
+                }
+                break
+            }
+        }
 
         // Blade bundle directory read-only grant.
         let escapedBladeDir = try escapeSBPL(bladeDirReal)

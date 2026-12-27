@@ -295,4 +295,84 @@ struct RouteAndActionFixesTests {
             .navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: androidSession)
         #expect(deliveredReceipt.ok)
     }
+
+    @Test("DaemonRouter classifies HarmonyOS unsupported foldable postures as non-retryable UNSUPPORTED")
+    func harmonyUnsupportedPostureClassification() throws {
+        struct StubExecutor: RuntimeCommandExecutor {
+            let handler: @Sendable (RuntimeCommandSpec) -> RuntimeCommandOutput
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput { handler(spec) }
+        }
+        let emuSession = LiveSession(
+            sessionId: "harmony-posture-test",
+            platform: .harmony,
+            device: "127.0.0.1:14800",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["emulatorName": "Huawei_Phone"]
+        )
+        // 1. Unadvertised fold flag on guest hidumper -> UNSUPPORTED (exit 2, retryable: false).
+        let unadvertised = HarmonyOSLiveAdapter(executor: StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: " -yy |expand both axes")
+        })
+        do {
+            _ = try unadvertised.input(action: .posture(.unfolded), session: emuSession)
+            Issue.record("Expected HarmonyOS unadvertised fold control to fail")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            #expect(classified.code == -32602)
+            if case .object(let data)? = classified.data {
+                #expect(data["code"] == .string("UNSUPPORTED"))
+                #expect(data["exitCode"] == .integer(2))
+                #expect(data["retryable"] == .bool(false))
+            } else {
+                Issue.record("Expected UNSUPPORTED error data")
+            }
+        }
+
+        // 2. Guest rejecting posture command with "not supported" -> UNSUPPORTED.
+        let rejected = HarmonyOSLiveAdapter(executor: StubExecutor { spec in
+            if spec.arguments.contains("-a") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Fold posture is not supported on this device")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: " -y |expand")
+        })
+        do {
+            _ = try rejected.input(action: .posture(.unfolded), session: emuSession)
+            Issue.record("Expected HarmonyOS rejected posture change to fail")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            #expect(classified.code == -32602)
+            if case .object(let data)? = classified.data {
+                #expect(data["code"] == .string("UNSUPPORTED"))
+                #expect(data["exitCode"] == .integer(2))
+                #expect(data["retryable"] == .bool(false))
+            } else {
+                Issue.record("Expected UNSUPPORTED error data")
+            }
+        }
+
+        // 3. Physical device reporting zero fold state on exit-0 hidumper -> UNSUPPORTED.
+        let physicalNoFold = HarmonyOSLiveAdapter(executor: StubExecutor { spec in
+            if spec.arguments.contains("list") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "FMR0224101000123\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "DisplayManagerService: non-foldable display")
+        })
+        do {
+            _ = try physicalNoFold.start(options: LiveStartOptions(device: "physical:FMR0224101000123", posture: .unfolded))
+            Issue.record("Expected physical non-foldable HarmonyOS device to reject unfolded posture")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            #expect(classified.code == -32602)
+            if case .object(let data)? = classified.data {
+                #expect(data["code"] == .string("UNSUPPORTED"))
+                #expect(data["exitCode"] == .integer(2))
+                #expect(data["retryable"] == .bool(false))
+            } else {
+                Issue.record("Expected UNSUPPORTED error data")
+            }
+        }
+    }
 }

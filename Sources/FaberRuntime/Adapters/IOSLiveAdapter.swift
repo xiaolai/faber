@@ -221,14 +221,148 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         executed.append(openSpec.displayString)
         try executor.executeChecked(openSpec)
 
+        let acceptedAlert = try dismissSpringBoardOpenInAlertIfPresent(
+            device: device,
+            host: host,
+            session: session,
+            commands: &executed
+        )
+        let alertSuffix = acceptedAlert ? " (accepted SpringBoard confirmation alert)" : ""
+
         return LiveActionReceipt(
             ok: true,
             platform: .ios,
             sessionId: session?.sessionId,
             action: "navigate",
-            detail: "Opened '\(deepLink)' on iOS simulator '\(device)' (route=\(route.id)).",
+            detail: "Opened '\(deepLink)' on iOS simulator '\(device)' (route=\(route.id))\(alertSuffix).",
             commands: executed
         )
+    }
+
+    /// Matches iOS SpringBoard custom-scheme confirmation alerts such as `Open in "App"?`
+    /// or `Open this page in “App”?` while rejecting unrelated permission/destructive prompts.
+    public static func isSpringBoardOpenInAlert(_ text: String) -> Bool {
+        let firstLine = text
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let normalized = firstLine
+            .replacingOccurrences(of: "\u{201C}", with: "\"")
+            .replacingOccurrences(of: "\u{201D}", with: "\"")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+        return normalized.range(
+            of: #"(?i)^open(?:\s+this\s+page)?\s+in\s+["']?[^?]+?["']?\s*\?$"#,
+            options: .regularExpression
+        ) != nil
+    }
+
+    private func dismissSpringBoardOpenInAlertIfPresent(
+        device: String,
+        host: String?,
+        session: LiveSession?,
+        commands: inout [String]
+    ) throws -> Bool {
+        if let wdaBaseURL = resolvedWDAURL(session: session, host: host),
+           wdaTransport != nil || checkWDAStatus(baseURL: wdaBaseURL) {
+            let sessionBase: URL
+            do {
+                sessionBase = try startWDASession(wdaBaseURL)
+            } catch {
+                throw LiveRuntimeError.ioFailed(
+                    "Unable to inspect iOS SpringBoard URL confirmation alert via WDA: \(error.localizedDescription)"
+                )
+            }
+            let textURL = sessionBase.appendingPathComponent("alert/text")
+            let alertData: Data
+            do {
+                alertData = try performWDARequest(method: "GET", url: textURL)
+            } catch LiveRuntimeError.commandFailed(_, 404, _) {
+                return false
+            } catch LiveRuntimeError.commandFailed(_, _, let stderr)
+                where stderr.localizedCaseInsensitiveContains("no such alert") {
+                return false
+            } catch {
+                throw LiveRuntimeError.ioFailed(
+                    "Failed querying iOS SpringBoard alert text via WDA: \(error.localizedDescription)"
+                )
+            }
+            let alertText = ((try? JSONSerialization.jsonObject(with: alertData) as? [String: Any])?["value"] as? String) ?? ""
+            guard Self.isSpringBoardOpenInAlert(alertText) else { return false }
+            let acceptURL = sessionBase.appendingPathComponent("alert/accept")
+            commands.append("POST \(acceptURL.absoluteString)")
+            do {
+                _ = try performWDARequest(method: "POST", url: acceptURL, body: Data("{}".utf8))
+            } catch {
+                throw LiveRuntimeError.ioFailed(
+                    "Failed to accept iOS SpringBoard URL confirmation alert '\(alertText)': \(error.localizedDescription)"
+                )
+            }
+            return true
+        }
+
+        let prober = ToolProber(executor: executor)
+        guard prober.probeTool("idb", versionArgs: ["--version"], host: host).available,
+              let axSpec = try? buildIDBAXTreeCommand(device: device, host: host),
+              let axOut = try? executor.execute(axSpec),
+              axOut.exitCode == 0,
+              let tree = try? Self.parseIDBAXJSON(axOut.stdout, maxDepth: 8) else {
+            return false
+        }
+        guard let openButton = Self.findSpringBoardOpenButton(in: tree) else {
+            return false
+        }
+        commands.append(axSpec.displayString)
+        let center = openButton.bounds.centerPoint
+        let tapSpec = try buildIDBInputCommand(
+            device: device,
+            action: .tap(x: center.x, y: center.y, target: nil),
+            host: host
+        )
+        commands.append(tapSpec.displayString)
+        do {
+            try executor.executeChecked(tapSpec)
+        } catch {
+            throw LiveRuntimeError.ioFailed(
+                "Failed to accept iOS SpringBoard URL confirmation alert via idb: \(error.localizedDescription)"
+            )
+        }
+        return true
+    }
+
+    private static func findSpringBoardOpenButton(in root: LiveAXNode) -> LiveAXNode? {
+        func hasOpenInText(_ node: LiveAXNode) -> Bool {
+            isSpringBoardOpenInAlert(node.name) || node.children.contains(where: hasOpenInText)
+        }
+        func findOpenButton(_ node: LiveAXNode) -> LiveAXNode? {
+            let role = node.controlType.lowercased()
+            if role.contains("button"),
+               node.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Open") == .orderedSame,
+               node.isEnabled,
+               node.bounds.isVisible {
+                return node
+            }
+            for child in node.children {
+                if let match = findOpenButton(child) { return match }
+            }
+            return nil
+        }
+        // Prefer locating both prompt text and button inside the same alert container.
+        func findInAlert(_ node: LiveAXNode) -> LiveAXNode? {
+            if node.controlType.lowercased().contains("alert"),
+               hasOpenInText(node),
+               let button = findOpenButton(node) {
+                return button
+            }
+            for child in node.children {
+                if let match = findInAlert(child) { return match }
+            }
+            return nil
+        }
+        if let scoped = findInAlert(root) { return scoped }
+        guard hasOpenInText(root) else { return nil }
+        return findOpenButton(root)
     }
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {

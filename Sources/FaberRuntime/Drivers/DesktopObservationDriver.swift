@@ -303,7 +303,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                         if !pointsToVerify.isEmpty {
                             let pointPairs = pointsToVerify.map { "\($0.0),\($0.1)" }.joined(separator: ";")
                             let swiftBoundsCheck = """
-                            import AppKit, CoreGraphics, Foundation
+                            import AppKit
+                            import CoreGraphics
+                            import Foundation
                             let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"] ?? ""
                             let rawPts = (ProcessInfo.processInfo.environment["FABER_TAP_POINTS"] ?? "").split(separator: ";")
                             let pts = rawPts.compactMap { part -> CGPoint? in
@@ -314,16 +316,20 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                             let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bid).map(\\.processIdentifier))
                             guard !pts.isEmpty,
                                   let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-                                  let topWin = list.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 }),
-                                  let topPID = topWin[kCGWindowOwnerPID as String] as? pid_t, pids.contains(topPID),
-                                  let b = topWin[kCGWindowBounds as String] as? [String: Double],
-                                  let x = b["X"], let y = b["Y"], let w = b["Width"], let h = b["Height"], w > 10, h > 10 else { exit(76) }
+                                  let topWin = list.first(where: { ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }),
+                                  let topPID = (topWin[kCGWindowOwnerPID as String] as? NSNumber).map({ pid_t($0.int32Value) }),
+                                  pids.contains(topPID),
+                                  let b = topWin[kCGWindowBounds as String] as? [String: NSNumber],
+                                  let x = b["X"]?.doubleValue, let y = b["Y"]?.doubleValue,
+                                  let w = b["Width"]?.doubleValue, let h = b["Height"]?.doubleValue,
+                                  w > 10, h > 10 else { exit(76) }
                             let rect = CGRect(x: x, y: y, width: w, height: h)
                             exit(pts.allSatisfy { rect.contains($0) } ? 0 : 76)
                             """
                             boundsCheck = "FABER_TARGET_BUNDLE_ID=\(SSHCommandBuilder.shellQuote(safeBundle)) FABER_TAP_POINTS=\(SSHCommandBuilder.shellQuote(pointPairs)) /usr/bin/swift -e \(SSHCommandBuilder.shellQuote(swiftBoundsCheck)) || exit 76; "
                         }
-                        let guardScript = "front=\"$(/usr/bin/lsappinfo front 2>/dev/null)\" || exit 75; "
+                        let guardScript = "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
+                            + "front=\"$(/usr/bin/lsappinfo front 2>/dev/null)\" || exit 75; "
                             + "bid_line=\"$(/usr/bin/lsappinfo info -only bundleid \"$front\" 2>/dev/null)\" || exit 75; "
                             + "case \"$bid_line\" in *\(needle)*) ;; *) echo 'foreground_mismatch' >&2; exit 75 ;; esac; "
                             + boundsCheck
@@ -333,7 +339,16 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                             host: host
                         )
                     } else {
-                        fallback = try SSHCommandBuilder.wrap(localClick, host: host)
+                        let cliclickCmd = ([localClick.executable] + localClick.arguments)
+                            .map(SSHCommandBuilder.shellQuote)
+                            .joined(separator: " ")
+                        fallback = try SSHCommandBuilder.wrap(
+                            RuntimeCommandSpec(
+                                executable: "/bin/sh",
+                                arguments: ["-c", "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; exec \(cliclickCmd)"]
+                            ),
+                            host: host
+                        )
                     }
                     let fbOutput: RuntimeCommandOutput
                     do {

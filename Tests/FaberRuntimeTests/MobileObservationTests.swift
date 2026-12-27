@@ -1118,13 +1118,21 @@ extension MobileObservationTests {
         // subsequent zero-window check consumes verification, clears failure, and increments hiddenCount.
         let delayedWin = Mutex(1)
         let pendingEvents = Mutex<[HarmonyOSWindowHider.HideOutcome]>([])
+        let bgAsleep = DispatchSemaphore(value: 0)
+        let releaseBG = DispatchSemaphore(value: 0)
+        defer { releaseBG.signal() }
         let pendingBridge = HarmonyOSWindowHider.SystemBridge(
             currentProcessIdentifier: { 9001 },
             isProcessAlive: { _ in true },
             isAccessibilityTrusted: { true },
             onscreenWindowCount: { _ in delayedWin.withLock { $0 } },
             setApplicationHidden: { _ in true },
-            sleep: { _ in }
+            sleep: { interval in
+                if interval >= 1.0 {
+                    bgAsleep.signal()
+                    _ = releaseBG.wait(timeout: .now() + 5.0)
+                }
+            }
         )
         let pendingSession = HarmonyOSWindowHider.WatchSession(
             pid: 4242,
@@ -1134,6 +1142,8 @@ extension MobileObservationTests {
             onOutcome: { o in pendingEvents.withLock { $0.append(o) } },
             bridge: pendingBridge
         )
+        // Wait for the initial background poll to enter its 60s sleep before mutating delayedWin.
+        _ = bgAsleep.wait(timeout: .now() + 2.0)
         let acceptedPending = pendingSession.hideNowCapturingState()
         #expect(acceptedPending.immediate == .axHideFailed)
         #expect(pendingSession.lastFailureOutcome == .axHideFailed)
@@ -1146,5 +1156,93 @@ extension MobileObservationTests {
         #expect(pendingSession.lastOutcome == .hidden)
         #expect(pendingEvents.withLock { $0.contains(.hidden) })
         pendingSession.stop()
+    }
+
+    @Test("IOSLiveAdapter auto-accepts SpringBoard 'Open in ...?' alert via WDA and fails honestly if acceptance fails")
+    func iosSpringBoardOpenInAlertHandling() throws {
+        #expect(IOSLiveAdapter.isSpringBoardOpenInAlert(#"Open in "Claviger"?"#))
+        #expect(IOSLiveAdapter.isSpringBoardOpenInAlert("Open in \u{201C}Claviger\u{201D}?"))
+        #expect(IOSLiveAdapter.isSpringBoardOpenInAlert(#"Open this page in "Claviger"?"#))
+        #expect(!IOSLiveAdapter.isSpringBoardOpenInAlert(#"Delete "Vault"?"#))
+        #expect(!IOSLiveAdapter.isSpringBoardOpenInAlert(#"Allow "Claviger" to send notifications?"#))
+
+        let route = RouteDefinition(
+            id: "vault",
+            title: "Vault",
+            group: "Primary",
+            deepLink: "claviger://vault",
+            fixtures: [],
+            platforms: [.ios]
+        )
+        let bootedJSON = #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":[{"udid":"11111111-1111-1111-1111-111111111111","name":"iPhone 17","state":"Booted","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17"}]}}"#
+        let exec = MockCommandExecutor { spec in
+            if spec.arguments.contains("list") {
+                return .init(exitCode: 0, stdoutString: bootedJSON)
+            }
+            return .init(exitCode: 0)
+        }
+        let session = LiveSession(
+            sessionId: "ios-alert-test",
+            platform: .ios,
+            device: "11111111-1111-1111-1111-111111111111",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["wdaURL": "http://127.0.0.1:8100"]
+        )
+
+        // 1. Matching "Open in 'Claviger'?" alert is auto-accepted via POST /alert/accept.
+        let callsOK = Mutex<[String]>([])
+        let wdaOK = IOSLiveAdapter(executor: exec) { method, url, _ in
+            callsOK.withLock { $0.append("\(method) \(url.path)") }
+            if method == "POST" && url.path == "/session" {
+                return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
+            }
+            if method == "GET" && url.path == "/session/abc123/alert/text" {
+                return (200, Data(#"{"value":"Open in \"Claviger\"?"}"#.utf8))
+            }
+            if method == "POST" && url.path == "/session/abc123/alert/accept" {
+                return (200, Data(#"{"value":null}"#.utf8))
+            }
+            return (404, Data())
+        }
+        let receipt = try wdaOK.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
+        #expect(receipt.ok)
+        #expect(receipt.detail.contains("SpringBoard confirmation alert"))
+        #expect(callsOK.withLock { $0.contains("POST /session/abc123/alert/accept") })
+
+        // 2. Non-matching alert (e.g. Delete Vault?) must NOT be auto-accepted.
+        let callsIgnore = Mutex<[String]>([])
+        let wdaIgnore = IOSLiveAdapter(executor: exec) { method, url, _ in
+            callsIgnore.withLock { $0.append("\(method) \(url.path)") }
+            if method == "POST" && url.path == "/session" {
+                return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
+            }
+            if method == "GET" && url.path == "/session/abc123/alert/text" {
+                return (200, Data(#"{"value":"Delete \"Vault\"?"}"#.utf8))
+            }
+            return (404, Data())
+        }
+        let ignoreReceipt = try wdaIgnore.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
+        #expect(ignoreReceipt.ok)
+        #expect(!callsIgnore.withLock { $0.contains("POST /session/abc123/alert/accept") })
+
+        // 3. Acceptance failure MUST fail honestly (throw LiveRuntimeError.ioFailed).
+        let wdaFail = IOSLiveAdapter(executor: exec) { method, url, _ in
+            if method == "POST" && url.path == "/session" {
+                return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
+            }
+            if method == "GET" && url.path == "/session/abc123/alert/text" {
+                return (200, Data(#"{"value":"Open in \"Claviger\"?"}"#.utf8))
+            }
+            if method == "POST" && url.path == "/session/abc123/alert/accept" {
+                return (500, Data(#"{"value":{"error":"unable to accept"}}"#.utf8))
+            }
+            return (404, Data())
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try wdaFail.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
+        }
     }
 }

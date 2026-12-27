@@ -789,6 +789,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     private func buildBareMetalShellCommand(body: String, host: String) throws -> RuntimeCommandSpec {
         let prefix = """
+        export PATH="/usr/local/bin:$PATH"; \
         export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
         if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; fi; \
         if [ -z "${WAYLAND_DISPLAY:-}" ]; then for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && export WAYLAND_DISPLAY="$(basename "$s")" && break; done; fi;

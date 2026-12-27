@@ -1,7 +1,10 @@
+import CoreGraphics
 import FaberProtocol
 import Foundation
+import ImageIO
 import Synchronization
 import Testing
+import UniformTypeIdentifiers
 @testable import FaberRuntime
 @testable import FaberDaemonCore
 
@@ -22,14 +25,37 @@ struct NativeObservationTests {
             var rotateNextFrame = false
             var transientRotation = false
             var frames = 0
+            var treeReads = 0
             var dropReply = false
+            var failInspectAfterSend = false
             var shiftOnSend: Double = 0.0
+            var tickValues: [String]? = nil
+            var tickInteractive = false
+            var tickFrameToggle = false
             var tail: [WebConsoleLine] = []
             var actions: [LiveInputAction] = []
         }
         private let states = Mutex<[String: State]>([:])
         let png = InMemoryWebTransport.solidPNG(width: 320, height: 240)
         private let rotated = InMemoryWebTransport.solidPNG(width: 240, height: 320)
+        private let tickPNG1 = Guest.patchPNG(width: 320, height: 240, patchX: 10)
+        private let tickPNG2 = Guest.patchPNG(width: 320, height: 240, patchX: 12)
+
+        private static func patchPNG(width: Int, height: Int, patchX: Int) -> Data {
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+            ctx.fill(CGRect(x: patchX, y: 10, width: 4, height: 4))
+            let image = ctx.makeImage()!
+            let data = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+            return data as Data
+        }
 
         func update(_ id: String, _ change: (inout State) -> Void) {
             states.withLock { change(&$0[id, default: State()]) }
@@ -40,19 +66,53 @@ struct NativeObservationTests {
         }
 
         func frame(_ session: LiveSession) throws -> NativeFrame {
-            update(session.sessionId) { $0.frames += 1 }
+            let index = updateReturningFrames(session.sessionId)
             let s = state(session.sessionId)
-            let rotated = (s.rotateNextFrame && s.frames.isMultiple(of: 2)) || (s.transientRotation && s.frames == 1)
+            if s.failInspectAfterSend && !s.actions.isEmpty {
+                throw POSIXError(.ETIMEDOUT)
+            }
+            if s.tickFrameToggle {
+                return NativeFrame(png: index.isMultiple(of: 2) ? tickPNG2 : tickPNG1, scale: s.scale, captureKind: s.kind)
+            }
+            let rotated = (s.rotateNextFrame && index.isMultiple(of: 2)) || (s.transientRotation && index == 1)
             return NativeFrame(png: rotated ? self.rotated : png, scale: s.scale, captureKind: s.kind)
         }
 
+        private func updateReturningFrames(_ id: String) -> Int {
+            states.withLock {
+                $0[id, default: State()].frames += 1
+                return $0[id, default: State()].frames
+            }
+        }
+
+        private func nextTreeReadIndex(_ id: String) -> Int {
+            states.withLock {
+                let idx = $0[id, default: State()].treeReads
+                $0[id, default: State()].treeReads += 1
+                return idx
+            }
+        }
+
         func tree(_ session: LiveSession) throws -> [RawAccessibilityNode] {
+            let readIndex = nextTreeReadIndex(session.sessionId)
             let s = state(session.sessionId)
+            if s.failInspectAfterSend && !s.actions.isEmpty {
+                throw POSIXError(.ETIMEDOUT)
+            }
             let button = RawAccessibilityNode(role: "button", name: "Send", nativeId: s.nativeID,
                 x: 30 + s.dx, y: 30, width: 40, height: 32, hitX: 26 + s.dx, hitY: 28, hitWidth: 52, hitHeight: 40,
                 interactive: true, enabled: true, visible: !s.offscreen)
+            var children = [button]
+            if let ticks = s.tickValues, !ticks.isEmpty {
+                let value = ticks[readIndex % ticks.count]
+                children.append(RawAccessibilityNode(
+                    role: "StaticText", name: value, nativeId: "totp_countdown",
+                    x: 10, y: 80, width: 80, height: 20,
+                    interactive: s.tickInteractive, enabled: true, visible: true
+                ))
+            }
             return [.init(role: "group", name: session.sessionId, nativeId: s.containerID, x: 0, y: 0, width: 160, height: 120,
-                          interactive: false, enabled: true, children: [button])]
+                          interactive: false, enabled: true, children: children)]
         }
 
         func logs(_ session: LiveSession) throws -> [WebConsoleLine] { state(session.sessionId).tail }
@@ -424,5 +484,72 @@ struct NativeObservationTests {
         let mismatchReceipt = try h.router.handle("act", JSONValue(encoding: mismatchReq)).decode(ActReceipt.self)
         #expect(mismatchReceipt.dispatch == .sent)
         #expect(mismatchReceipt.effect == .unverified)
+    }
+
+    @Test("act --then-inspect settles immediately on ticking TOTP digits while staying unstable on real text or interactive mutations")
+    func tickingDigitsSettleVsRealMutation() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.ios)
+        // 1. Ticking non-interactive countdown/TOTP values with tiny pixel diff -> stable, .instrumented (not .unstable, not falsely .bracketed or .verified).
+        h.driver.update(session.session) {
+            $0.tickValues = ["29s", "28s"]
+            $0.tickInteractive = false
+            $0.tickFrameToggle = true
+        }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let before = try h.inspect(session, interactive: true)
+        let tickingReceipt = try h.tap(before, id: "tick-tap", thenInspect: true)
+        let elapsed = start.duration(to: clock.now)
+        #expect(elapsed < .seconds(2))
+        #expect(tickingReceipt.dispatch == .sent)
+        #expect(tickingReceipt.settle == .stable)
+        #expect(tickingReceipt.effect == .unverified)
+        let tickObs = try #require(tickingReceipt.observation)
+        #expect(tickObs.consistency == .instrumented)
+        #expect(tickObs.settle == .stable)
+        #expect(tickObs.isGradable)
+
+        #expect(NativeObservations.isDynamicTickText("123 456", "654 321"))
+        #expect(NativeObservations.isDynamicTickText("0:29", "0:28"))
+        #expect(NativeObservations.isDynamicTickText("Expires in 14s", "Expires in 13s"))
+        #expect(!NativeObservations.isDynamicTickText("1", "2"))
+        #expect(!NativeObservations.isDynamicTickText("Save", "Cancel"))
+
+        // 2. Real mutation (non-tick text, bare integer count, or interactive control text changing) stays honestly unstable.
+        for (values, interactive) in [(["Save", "Cancel"], false), (["1", "2"], false), (["29s", "28s"], true)] {
+            h.driver.update(session.session) {
+                $0.tickValues = values
+                $0.tickInteractive = interactive
+                $0.tickFrameToggle = true
+            }
+            let snapReq = try InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 120)
+            let snap = try h.router.handle("inspect", JSONValue(encoding: snapReq)).decode(InspectObservation.self)
+            let req = try ActRequest(
+                session: snap.session, epoch: snap.epoch,
+                snapshot: snap.snapshot, actionId: "mut-\(values[0])-\(interactive)",
+                action: .init(op: .tap, ref: "@e2"), timeoutMs: 120, thenInspect: true
+            )
+            let res = try h.router.handle("act", JSONValue(encoding: req)).decode(ActReceipt.self)
+            #expect(res.settle == .timeout)
+            #expect(res.observation?.consistency == .unstable)
+            #expect(res.observation?.isGradable == false)
+        }
+    }
+
+    @Test("Cleanly dispatched tap whose post-action capture throws returns dispatch=.sent unverified instead of OUTCOME_UNKNOWN")
+    func cleanDispatchWithPostActionCaptureFailure() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.linux)
+        let before = try h.inspect(session)
+        h.driver.update(session.session) { $0.failInspectAfterSend = true }
+        let receipt = try h.tap(before, id: "clean-send-failed-sample", thenInspect: true)
+        #expect(receipt.dispatch == .sent)
+        #expect(receipt.effect == .unverified)
+        #expect(receipt.settle == .timeout)
+        #expect(receipt.observation == nil)
+        #expect(h.driver.state(session.session).actions.count == 1)
     }
 }

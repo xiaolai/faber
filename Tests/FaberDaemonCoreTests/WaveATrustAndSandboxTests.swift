@@ -452,4 +452,209 @@ struct WaveATrustAndSandboxTests {
         let reqChg = engine.run(ReviewV2Request(op: .requestChanges, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId, note: "too late"))
         #expect(!reqChg.ok && reqChg.code == "conflict")
     }
+
+    @Test("SeatbeltSandboxRunner grants narrow read-only Homebrew opt/Cellar dylib access only for Homebrew executables")
+    func seatbeltHomebrewProfileScope() throws {
+        let dir = try makeTempDir("faber-brew-sb")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let config = BladeSandboxConfig(
+            bladeId: "acme.node",
+            bladeDirectory: dir,
+            command: ["node", "blade.js"],
+            permissions: .init(fs: "read-packet-only", network: false, exec: false),
+            mailboxDirectory: dir,
+            trustedBladesURL: dir.appendingPathComponent("trusted-blades.json"),
+            allowedExecPaths: nil
+        )
+        let armProfile = try SeatbeltSandboxRunner.buildProfile(
+            config: config,
+            resolvedExe: "/opt/homebrew/Cellar/node/26.13.0_2/bin/node"
+        )
+        #expect(armProfile.contains("(allow file-read* (subpath \"/opt/homebrew/opt\"))"))
+        #expect(armProfile.contains("(allow file-read* (subpath \"/opt/homebrew/Cellar\"))"))
+        #expect(!armProfile.contains("file-write* (subpath \"/opt/homebrew"))
+        #expect(!armProfile.contains("process-exec (subpath \"/opt/homebrew"))
+        #expect(armProfile.contains("(deny file-read* (literal \"/etc/passwd\"))"))
+        #expect(armProfile.contains("(deny network*)"))
+        #expect(armProfile.contains("(deny process-exec)"))
+
+        let intelProfile = try SeatbeltSandboxRunner.buildProfile(
+            config: config,
+            resolvedExe: "/usr/local/Cellar/node/22.0.0/bin/node"
+        )
+        #expect(intelProfile.contains("(allow file-read* (subpath \"/usr/local/opt\"))"))
+        #expect(intelProfile.contains("(allow file-read* (subpath \"/usr/local/Cellar\"))"))
+        #expect(!intelProfile.contains("/opt/homebrew/Cellar"))
+
+        let sysProfile = try SeatbeltSandboxRunner.buildProfile(
+            config: config,
+            resolvedExe: "/usr/bin/python3"
+        )
+        #expect(!sysProfile.contains("/opt/homebrew/opt"))
+        #expect(!sysProfile.contains("/opt/homebrew/Cellar"))
+        #expect(!sysProfile.contains("/usr/local/opt"))
+        #expect(!sysProfile.contains("/usr/local/Cellar"))
+    }
+
+    @Test("Real Homebrew node Seatbelt EPERM isolation: loads dylibs, reads staged packet, denies /etc/passwd, trusted-blades.json, loopback TCP, exec, and writes")
+    func realHomebrewNodeSeatbeltEPERMProof() throws {
+        let brewNodePath = "/opt/homebrew/bin/node"
+        guard FileManager.default.isExecutableFile(atPath: brewNodePath) else {
+            return
+        }
+        let dir = try makeTempDir("faber-node-seatbelt")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let listenFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        #expect(listenFD >= 0)
+        defer { Darwin.close(listenFD) }
+        var reuse: Int32 = 1
+        setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindOK = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(bindOK == 0)
+        #expect(Darwin.listen(listenFD, 4) == 0)
+        var boundAddr = sockaddr_in()
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(listenFD, $0, &boundLen)
+            }
+        }
+        let listenPort = Int(UInt16(bigEndian: boundAddr.sin_port))
+        #expect(listenPort > 0)
+
+        final class AcceptCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private let done = DispatchSemaphore(value: 0)
+            var keepListening = true
+            var joined = false
+            var count = 0
+            func shouldContinue() -> Bool { lock.withLock { keepListening } }
+            func increment() { lock.withLock { count += 1 } }
+            func markDone() { done.signal() }
+            func stopAndJoin() -> Int {
+                let waitNeeded = lock.withLock {
+                    keepListening = false
+                    if joined { return false }
+                    joined = true
+                    return true
+                }
+                if waitNeeded { done.wait() }
+                return lock.withLock { count }
+            }
+        }
+        let counter = AcceptCounter()
+        DispatchQueue(label: "test.node.accept").async {
+            while counter.shouldContinue() {
+                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                if Darwin.poll(&pfd, 1, 50) > 0 {
+                    let cfd = Darwin.accept(listenFD, nil, nil)
+                    if cfd >= 0 {
+                        counter.increment()
+                        Darwin.close(cfd)
+                    }
+                }
+            }
+            counter.markDone()
+        }
+        defer { _ = counter.stopAndJoin() }
+
+        let trustURL = dir.appendingPathComponent("trusted-blades.json")
+        let packetURL = dir.appendingPathComponent("packet.txt")
+        let writeProbeURL = dir.appendingPathComponent("write-escape.txt")
+        try "hello-node-mailbox-packet".write(to: packetURL, atomically: true, encoding: .utf8)
+
+        let proj = dir.appendingPathComponent("proj")
+        let nodeDir = proj.appendingPathComponent("node-blade")
+        try FileManager.default.createDirectory(at: nodeDir, withIntermediateDirectories: true)
+        try """
+        {"schemaVersion":"1.0","id":"acme.sandbox.node","version":"0.1.0","displayName":"NODE","transport":{"kind":"stdio-jsonrpc","command":["\(brewNodePath)","blade.js"]},"match":{"extensions":[".nd"],"priority":50},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
+        """.write(to: nodeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+        let jsScript = #"""
+        const fs = require('fs');
+        const net = require('net');
+        const cp = require('child_process');
+        const readline = require('readline');
+
+        function checkSync(fn) {
+          try {
+            return { ok: true, val: fn() };
+          } catch (e) {
+            return { ok: false, code: e && e.code || String(e), errno: e && e.errno };
+          }
+        }
+
+        function checkNet(port) {
+          return new Promise((resolve) => {
+            const sock = net.createConnection({ host: '127.0.0.1', port });
+            const timer = setTimeout(() => { sock.destroy(); resolve({ ok: false, code: 'TIMEOUT' }); }, 1000);
+            sock.on('connect', () => { clearTimeout(timer); sock.destroy(); resolve({ ok: true, val: 'connected' }); });
+            sock.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, code: e && e.code || String(e), errno: e && e.errno }); });
+          });
+        }
+
+        const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+        rl.on('line', async (line) => {
+          if (!line.trim()) return;
+          const req = JSON.parse(line);
+          if (req.method === 'shutdown') {
+            process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { ok: true } }) + '\n');
+            process.exit(0);
+          }
+          const p = req.params || {};
+          const res = {
+            passwd: checkSync(() => fs.readFileSync('/etc/passwd', 'utf8').slice(0, 8)),
+            trust: checkSync(() => fs.readFileSync(p.trustPath, 'utf8').slice(0, 8)),
+            write: checkSync(() => fs.writeFileSync(p.writePath, 'nope')),
+            exec: checkSync(() => cp.execFileSync('/bin/echo', ['escape']).toString()),
+            net: await checkNet(p.port),
+            packet: checkSync(() => fs.readFileSync(p.sourcePath, 'utf8')),
+          };
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: res }) + '\n');
+        });
+        """#
+        try jsScript.write(to: nodeDir.appendingPathComponent("blade.js"), atomically: true, encoding: .utf8)
+        try """
+        schemaVersion: "1.0"
+        blades:
+          - id: acme.sandbox.node
+            manifestPath: node-blade/blade.json
+        """.write(to: proj.appendingPathComponent("faber-review.yaml"), atomically: true, encoding: .utf8)
+
+        try BladeTrustStore(fileURL: trustURL).trust(bladeId: "acme.sandbox.node", directory: nodeDir)
+        let pool = BladeWorkerPool(idleTimeoutSeconds: 5.0)
+        defer { pool.shutdownAll() }
+        let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
+        let blade = try #require(registry.discover(projectRoot: proj).first { $0.manifest.id == "acme.sandbox.node" })
+        let res = try registry.invoke(blade: blade, method: "probe", params: [
+            "sourcePath": .string(packetURL.path),
+            "trustPath": .string(trustURL.path),
+            "writePath": .string(writeProbeURL.path),
+            "port": .integer(Int64(listenPort)),
+        ])
+
+        func field(_ key: String) -> [String: JSONValue] {
+            if case .object(let d) = res[key] { return d }
+            return [:]
+        }
+        for deniedKey in ["passwd", "trust", "write", "exec", "net"] {
+            let f = field(deniedKey)
+            #expect(f["ok"] == .bool(false), "node \(deniedKey) must fail closed, got \(f)")
+            #expect(f["code"] == .string("EPERM"), "node \(deniedKey) must return EPERM, got \(f)")
+        }
+        #expect(field("packet")["ok"] == .bool(true))
+        #expect(field("packet")["val"] == .string("hello-node-mailbox-packet"))
+        #expect(!FileManager.default.fileExists(atPath: writeProbeURL.path))
+        #expect(counter.stopAndJoin() == 0)
+    }
 }

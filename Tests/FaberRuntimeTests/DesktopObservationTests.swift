@@ -206,6 +206,45 @@ struct DesktopObservationTests {
         #expect(missingGuest.history[1].displayString.contains("org.example.demo"))
         #expect(missingGuest.history[1].displayString.contains("cliclick"))
         #expect(missingGuest.history[1].displayString.contains("c:120,80"))
+        #expect(missingGuest.history[1].displayString.contains("import AppKit\nimport CoreGraphics\nimport Foundation"))
+        #expect(!missingGuest.history[1].displayString.contains("import AppKit, CoreGraphics"))
+        #expect(missingGuest.history[1].displayString.contains("/opt/homebrew/bin:/usr/local/bin"))
+
+        // Without bundleId, missing helper fallback still puts Homebrew bin dirs on PATH.
+        let unbundledFallback = Guest([
+            .init(exitCode: 127, stdoutString: "", stderrString: "command not found"),
+            .init(exitCode: 0, stdoutString: ""),
+        ])
+        let unbundledRemote = session(.macos, host: "runner.example.invalid")
+        try DesktopObservationDriver(executor: unbundledFallback).send(.tap(x: 50, y: 60, target: nil), session: unbundledRemote)
+        try #require(unbundledFallback.history.count == 2)
+        #expect(unbundledFallback.history[1].displayString.contains("/opt/homebrew/bin:/usr/local/bin"))
+        #expect(unbundledFallback.history[1].displayString.contains("cliclick"))
+
+        // Remote macOS helper returning exit 0 with "ok" succeeds; empty stdout (dropped reply) fails with zero replay.
+        let okGuest = Guest([.init(exitCode: 0, stdoutString: "ok\n")])
+        try DesktopObservationDriver(executor: okGuest).send(.tap(x: 10, y: 20, target: nil), session: remote)
+        #expect(okGuest.history.count == 1)
+
+        let droppedStdoutGuest = Guest([.init(exitCode: 0, stdoutString: "")])
+        #expect(throws: LiveRuntimeError.self) {
+            try DesktopObservationDriver(executor: droppedStdoutGuest).send(.tap(x: 10, y: 20, target: nil), session: remote)
+        }
+        #expect(droppedStdoutGuest.history.count == 1)
+
+        // Bare-metal Wayland Linux tap includes /usr/local/bin on PATH, confirms exit 0, and never replays dropped SSH (255).
+        let waylandOK = Guest([.init(exitCode: 0, stdoutString: "")])
+        let waylandSession = session(.linux, host: "wayland.example.invalid", metadata: ["linuxRemoteKind": "bare_metal_ssh"])
+        try DesktopObservationDriver(executor: waylandOK).send(.tap(x: 42, y: 84, target: nil), session: waylandSession)
+        try #require(waylandOK.history.count == 1)
+        #expect(waylandOK.history[0].displayString.contains("/usr/local/bin"))
+        #expect(waylandOK.history[0].displayString.contains("ydotool mousemove --absolute -x 42 -y 84"))
+
+        let waylandDropped = Guest([.init(exitCode: 255, stdoutString: "", stderrString: "connection closed")])
+        #expect(throws: LiveRuntimeError.self) {
+            try DesktopObservationDriver(executor: waylandDropped).send(.tap(x: 42, y: 84, target: nil), session: waylandSession)
+        }
+        #expect(waylandDropped.history.count == 1)
 
         let mismatchedFG = Guest([
             .init(exitCode: 127, stdoutString: "", stderrString: "command not found"),

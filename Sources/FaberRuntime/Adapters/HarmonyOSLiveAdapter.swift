@@ -415,7 +415,12 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             let result = try executor.executeChecked(command)
             let output = (result.stdoutString + "\n" + result.stderrString).lowercased()
-            guard !["illegal", "unknown option", "not supported", "denied", "failed", "error:"].contains(where: output.contains)
+            if ["illegal", "unknown option", "not supported"].contains(where: output.contains) {
+                throw LiveRuntimeError.unavailable(
+                    "Unsupported foldable posture '\(posture.rawValue)': the HarmonyOS guest rejected the posture change."
+                )
+            }
+            guard !["denied", "failed", "error:"].contains(where: output.contains)
             else { throw LiveRuntimeError.ioFailed("The guest rejected the HarmonyOS posture change.") }
             try verifyPosture(posture, target: target, host: host)
             return LiveActionReceipt(ok: true, platform: .harmony, sessionId: session?.sessionId,
@@ -942,7 +947,9 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let args = ["shell", "hidumper", "-s", "DisplayManagerService"]
         let help = try executor.executeChecked(buildHDCCommand(target: target, args: args, host: host))
         guard Self.cliFlags(help.stdoutString).contains(flag) else {
-            throw LiveRuntimeError.ioFailed("This HarmonyOS guest does not advertise the requested fold control.")
+            throw LiveRuntimeError.unavailable(
+                "Unsupported foldable posture '\(posture.rawValue)': this HarmonyOS guest does not advertise the requested fold control (\(flag))."
+            )
         }
         return try buildHDCCommand(target: target, args: args + ["-a", flag], host: host)
     }
@@ -976,9 +983,14 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 "Cannot verify posture '\(posture.rawValue)' on physical HarmonyOS device '\(target)': \(error.localizedDescription)"
             )
         }
-        guard output.exitCode == 0, let current = Self.observedPosture(output.stdoutString) else {
+        guard output.exitCode == 0 else {
             throw LiveRuntimeError.unavailable(
-                "Physical HarmonyOS device '\(target)' did not report foldable posture state via hidumper (requested '\(posture.rawValue)')."
+                "Cannot verify posture '\(posture.rawValue)' on physical HarmonyOS device '\(target)': hidumper exited \(output.exitCode)."
+            )
+        }
+        guard let current = Self.observedPosture(output.stdoutString) else {
+            throw LiveRuntimeError.unavailable(
+                "Unsupported foldable posture '\(posture.rawValue)': physical HarmonyOS device '\(target)' did not report foldable posture state via hidumper."
             )
         }
         guard current == posture else {
@@ -993,7 +1005,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let deadline = Date().addingTimeInterval(min(4, bootTimeoutSeconds))
         repeat {
             let text = try executor.executeChecked(spec).stdoutString
-            guard let current = Self.observedPosture(text) else { break }
+            guard let current = Self.observedPosture(text) else {
+                throw LiveRuntimeError.unavailable(
+                    "Unsupported foldable posture '\(posture.rawValue)': DevEco guest did not report foldable posture state."
+                )
+            }
             if current == posture { return }
             Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline

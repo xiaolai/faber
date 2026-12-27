@@ -457,7 +457,7 @@
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "9d3645737ec32a64efec582bdd722571da487c2fbf427dc4aeaeb475ef8b5832"
+    "sha256": "3563dbe9b163005327325b9cc8b829404d69d013dab2c57a864a6a7bdbdcd5dc"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
@@ -577,7 +577,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "08539e3e19c942eea71119cab6dd2523aa590917ab82a07c0f7c99065c13828e"
+    "sha256": "8f3cd3ebf30e299cd4e708fbb42bfca2cc3f1ead5ba50bcf8f2d99cd97868522"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1642,12 +1642,12 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
     "role": "adapter",
-    "sha256": "0bf36cbc758cf73d0e23ce089620489f37383910465c2ee36e25050e95832ff7"
+    "sha256": "e1e2df9b0e829f584ef1e3d2425a36bedff504515c290102b99bb666ee9dad57"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
     "role": "adapter",
-    "sha256": "f497c67cb2fc0bc5b553bde3f892a54eb2172d4d85226fc1db1078bf8e2c5805"
+    "sha256": "649bcfe032891d389ee9178d1da62a07be41609c40b8739a568c353c6d1080b1"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1657,7 +1657,7 @@
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
     "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219). Treat GTK4 AT-SPI2 SENSITIVE widgets as enabled, apply Wayland window offsets, and provide AT-SPI2 do_action click fallback (#3232).",
     "role": "adapter",
-    "sha256": "ea36519e9ca76ad779f905edee0062296634fd27c2a82e061a07df973bf09344"
+    "sha256": "642ad075faf992ad10f75c8602368267bbf3719f7490e0cc20bf3cc7db55be23"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1717,7 +1717,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219). Fall back once to MacOSLiveAdapter cliclick only when remote faber-macos-guest is missing/non-executable (exit 126/127) (#3232).",
     "role": "adapter",
-    "sha256": "11e077dc914a2dd8d43518a71c46fa4fc1999346bbd499ffe00b217969cd9e40"
+    "sha256": "bbd9155df83f8658aeb0018b256b93c7256fdcc1098943c293c5bb5529bd7451"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",

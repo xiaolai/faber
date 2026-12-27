@@ -285,6 +285,83 @@ final class NativeObservations: Sendable {
         return VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h) >= 0.995
     }
 
+    static func isDynamicTickText(_ oldText: String, _ newText: String) -> Bool {
+        guard oldText != newText else { return false }
+        let patterns = [
+            #/^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*$/#,
+            #/(?i)^\s*\d{1,3}\s*(?:s|sec|secs)\s*$/#,
+            #/(?i)^\s*(?:expires?|refreshes?|resets?|valid for|next code)\s+(?:in\s+)?\d{1,3}\s*(?:s|sec|secs)\s*$/#,
+            #/^\s*(?:\d{3}\s\d{3}|\d{4}\s\d{4}|\d{6}|\d{8})\s*$/#,
+        ]
+        return patterns.contains { pattern in
+            oldText.wholeMatch(of: pattern) != nil && newText.wholeMatch(of: pattern) != nil
+        }
+    }
+
+    private static func isDynamicTickRawNode(_ old: RawAccessibilityNode, _ now: RawAccessibilityNode) -> Bool {
+        let protectedIDs: Set<String> = ["faber.route", "route.observed", "faber.fixture", "export.subtitle"]
+        let containerRoles: Set<String> = ["window", "axwindow", "application", "axapplication", "frame", "dialog"]
+        let normalizedRole = old.role.lowercased().filter(\.isLetter)
+        guard !old.interactive, !now.interactive,
+              old.children.isEmpty, now.children.isEmpty,
+              !protectedIDs.contains(old.nativeId ?? ""),
+              !containerRoles.contains(normalizedRole),
+              old.role == now.role,
+              old.nativeId == now.nativeId,
+              old.x == now.x, old.y == now.y, old.width == now.width, old.height == now.height,
+              old.hitX == now.hitX, old.hitY == now.hitY, old.hitWidth == now.hitWidth, old.hitHeight == now.hitHeight,
+              old.enabled == now.enabled,
+              old.visible == now.visible,
+              old.decorative == now.decorative,
+              old.truncated == now.truncated,
+              old.toggleState == now.toggleState,
+              old.rowGroup == now.rowGroup,
+              old.container == now.container,
+              old.overflowX == now.overflowX, old.overflowY == now.overflowY,
+              old.isInline == now.isInline else {
+            return false
+        }
+        var sawTick = false
+        if old.name != now.name {
+            guard isDynamicTickText(old.name, now.name) else { return false }
+            sawTick = true
+        }
+        if old.text != now.text {
+            guard let o = old.text, let n = now.text, isDynamicTickText(o, n) else { return false }
+            sawTick = true
+        }
+        if old.fullText != now.fullText {
+            guard let o = old.fullText, let n = now.fullText, isDynamicTickText(o, n) else { return false }
+            sawTick = true
+        }
+        return sawTick && old.fontSizePt == now.fontSizePt && old.lineHeightPt == now.lineHeightPt
+            && old.fgColor == now.fgColor && old.bgColor == now.bgColor
+            && old.scrollWidth == now.scrollWidth && old.clientWidth == now.clientWidth
+            && old.scrollHeight == now.scrollHeight && old.clientHeight == now.clientHeight
+            && old.isLargeText == now.isLargeText && old.isUIComponent == now.isUIComponent
+            && old.fontCJKVerified == now.fontCJKVerified
+    }
+
+    static func semanticallyEquivalentIgnoringDynamicTicks(_ lhs: [RawAccessibilityNode], _ rhs: [RawAccessibilityNode]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (old, now) in zip(lhs, rhs) {
+            if old == now { continue }
+            if old.children.isEmpty && now.children.isEmpty {
+                if !isDynamicTickRawNode(old, now) { return false }
+                continue
+            }
+            var oldNoChildren = old
+            var nowNoChildren = now
+            oldNoChildren.children = []
+            nowNoChildren.children = []
+            guard oldNoChildren == nowNoChildren,
+                  semanticallyEquivalentIgnoringDynamicTicks(old.children, now.children) else {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Take two semantic reads between frames. Matching AX and SSIM establish
     /// settle. Only identical frame hashes qualify for bracketed measurements.
     /// In `fast` mode, executes a single frame+tree pass and marks `bracketed = false`.
@@ -316,13 +393,15 @@ final class NativeObservations: Sendable {
             let px = try dimensions(last)
             let skew = DispatchTime.now().uptimeNanoseconds - began
             let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)
-            let exact = sameGeometry && first.png == last.png
-            let semantic = tree == next
+            let exactSemantic = tree == next
+            let semantic = exactSemantic || Self.semanticallyEquivalentIgnoringDynamicTicks(tree, next)
+            let exact = sameGeometry && exactSemantic && first.png == last.png
             let pixels = sameGeometry && semantic ? try similar(first.png, last.png, px: px) : false
             let now = clock.now
             let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
             let settled = faber_observe_scene_frame_v1(stable, !exact)
-            if faber_observe_sample_finish_v1(retry, live.platform == .linux ? settled : stable, now >= deadline) {
+            let tickingOnly = semantic && !exactSemantic && pixels
+            if faber_observe_sample_finish_v1(retry, (live.platform == .linux && !tickingOnly) ? settled : stable, now >= deadline) {
                 let normalizedNodes = try AXNormalizer.normalize(next)
                 let rawEvidence: NativeObservationMetadata?
                 if let desktopDriver = source as? DesktopObservationDriver {
@@ -393,7 +472,7 @@ final class NativeObservations: Sendable {
         let snapshotId = "p\(revision)"
         let consistency: InspectObservation.Consistency = sample.bracketed
             ? .bracketed
-            : (request.mode == "fast" ? .instrumented : .unstable)
+            : ((request.mode == "fast" || sample.stable) ? .instrumented : .unstable)
         let expected = Self.expectedApp(from: live)
         let extractedFG = Self.extractForeground(from: sample.nodes, evidence: sample.evidence, platform: platform)
         let fgApp = extractedFG.app ?? Self.nonEmpty(live.metadata["foregroundApp"])
@@ -673,8 +752,7 @@ final class NativeObservations: Sendable {
                               old.role == now.role, old.nativeId == now.nativeId,
                               old.enabled == now.enabled, old.visible == now.visible, old.toggleState == now.toggleState,
                               old.bounds == now.bounds, old.name != now.name else { return false }
-                        let timePattern = #/^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*$/#
-                        return old.name.wholeMatch(of: timePattern) != nil && now.name.wholeMatch(of: timePattern) != nil
+                        return NativeObservations.isDynamicTickText(old.name, now.name)
                     }
                     func meaningfulDiff(_ old: InspectNode, _ now: InspectNode) -> Bool {
                         if isClockTick(old, now) { return false }
@@ -779,13 +857,18 @@ final class NativeObservations: Sendable {
         case .wait: commands = [.wait(durationMs: Int(action.durationMs!))]
         }
         guard ContinuousClock.now < deadline else { return try receipt(.rejected) }
+        var dispatched = false
         do {
             for command in commands {
                 if case .wait(let ms) = command { Thread.sleep(forTimeInterval: Double(ms) / 1_000) }
                 else { try source.send(command, session: live) }
             }
+            dispatched = true
             return try receipt(.sent, sample(live, until: deadline, retry: true, fastMode: fastMode))
         } catch {
+            if dispatched {
+                return try receipt(.sent, nil)
+            }
             throw AgentFailure(code: .outcomeUnknown, message: "Input or follow-up observation was not acknowledged.",
                                actionId: request.actionId)
         }
