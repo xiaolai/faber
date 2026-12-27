@@ -69,7 +69,8 @@ extension SmokeFaultMatrix {
         errorCode: String?,
         detail: String
     ) -> EmpiricalCaseResult {
-        let matched = observed == expected
+        let requiredCode = EmpiricalFaultGate.requiredErrorCodes[id]
+        let matched = observed == expected && (requiredCode.map { errorCode == $0 } ?? true)
         return EmpiricalCaseResult(
             index: index,
             id: id,

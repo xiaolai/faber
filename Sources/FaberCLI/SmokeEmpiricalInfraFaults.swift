@@ -37,8 +37,8 @@ extension SmokeFaultMatrix {
 
     static func empInc01OfflineDaemonMissingSocket() -> EmpiricalCaseResult {
         // Keep Unix sun_path short (<104 bytes on macOS) so connect() returns ENOENT, never ENAMETOOLONG.
+        // Never create or remove this path to avoid colliding with unrelated /tmp contents.
         let dir = URL(fileURLWithPath: "/tmp/fo-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
         let missingRoot = dir.appendingPathComponent("d", isDirectory: true)
         let client = FaberDaemonClient(paths: DaemonPaths(rootURL: missingRoot), timeout: 1)
         do {

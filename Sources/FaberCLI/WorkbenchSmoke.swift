@@ -155,16 +155,16 @@ struct WorkbenchSmoke {
             }
         }
         if let rpc = error as? JSONRPCError {
+            let hasSetupStatus: Bool = {
+                guard case .object(let fields) = rpc.data,
+                      case .string(let status) = fields["status"] else { return false }
+                return status == "UNKNOWN" || status == "INCOMPATIBLE"
+            }()
             if rpc.code == -32005 {
-                return "RPC_TIMEOUT"
+                return hasSetupStatus ? "TARGET_UNPROVISIONED" : "RPC_TIMEOUT"
             }
             if rpc.code == -32003 {
                 let lower = rpc.message.lowercased()
-                let hasSetupStatus: Bool = {
-                    guard case .object(let fields) = rpc.data,
-                          case .string(let status) = fields["status"] else { return false }
-                    return status == "UNKNOWN" || status == "INCOMPATIBLE"
-                }()
                 if hasSetupStatus
                     || lower.contains("not provisioned")
                     || lower.contains("target provision")

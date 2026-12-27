@@ -38,6 +38,19 @@ struct SmokeFaultMatrix {
     }
 
     struct EmpiricalFaultGate: Codable, Equatable, Sendable {
+        static let requiredErrorCodes: [String: String] = [
+            "emp_fail_01_layout_overlap_clip": "layout.sibling-overlap,layout.clip",
+            "emp_fail_02_insufficient_contrast": "contrast.wcag-aa.text",
+            "emp_fail_03_undersized_hit_target": "macos.target.hit-area",
+            "emp_fail_04_bundle_digest_drift": "CONTRACT_DIGEST_DRIFT",
+            "emp_fail_05_silent_mutation_attempt": "INV_ZERO_SILENT_MUTATION",
+            "emp_inc_01_offline_daemon_missing_socket": "DAEMON_OFFLINE",
+            "emp_inc_02_missing_toolchain_binary": "TOOLCHAIN_ENOENT",
+            "emp_inc_03_rpc_transport_timeout": "RPC_TIMEOUT",
+            "emp_inc_04_stale_ref_epoch_mismatch": "STALE_REF",
+            "emp_inc_05_unprovisioned_target_runtime": "TARGET_UNPROVISIONED",
+        ]
+
         let failExpected: Int
         let failObserved: Int
         let inconclusiveExpected: Int
@@ -52,15 +65,21 @@ struct SmokeFaultMatrix {
         ) -> EmpiricalFaultGate {
             let failCases = cases.filter { $0.expectedVerdict == .fail }
             let inconclusiveCases = cases.filter { $0.expectedVerdict == .inconclusive }
-            let failObserved = failCases.filter { $0.verdict == .fail }.count
-            let inconclusiveObserved = inconclusiveCases.filter { $0.verdict == .inconclusive }.count
+            func matchesEvidence(_ result: EmpiricalCaseResult) -> Bool {
+                guard result.ok, result.verdict == result.expectedVerdict else { return false }
+                guard let required = requiredErrorCodes[result.id] else { return true }
+                return result.errorCode == required
+            }
+            let failObserved = failCases.filter { $0.verdict == .fail && matchesEvidence($0) }.count
+            let inconclusiveObserved = inconclusiveCases.filter { $0.verdict == .inconclusive && matchesEvidence($0) }.count
             let precisionRecallPass =
                 cases.count == failExpected + inconclusiveExpected
+                && Set(cases.map(\.id)) == Set(requiredErrorCodes.keys)
                 && failCases.count == failExpected
                 && inconclusiveCases.count == inconclusiveExpected
                 && failObserved == failExpected
                 && inconclusiveObserved == inconclusiveExpected
-                && cases.allSatisfy { $0.ok && $0.verdict == $0.expectedVerdict }
+                && cases.allSatisfy(matchesEvidence)
             return EmpiricalFaultGate(
                 failExpected: failExpected,
                 failObserved: failObserved,

@@ -252,17 +252,17 @@
   "Sources/FaberCLI/SmokeEmpiricalAppDefects.swift": {
     "reason": "Executes 5 empirical real-evaluator app/contract defect injections (layout overlap/clip, WCAG contrast, hit target, ArtifactStore digest drift, ReviewV2Engine silent mutation) verifying genuine FAIL verdicts (#3329).",
     "role": "adapter",
-    "sha256": "db4edd93374ddb4662975da9f822f380696359f639dee3cde70f0e5750c341f4"
+    "sha256": "077b6e762cb5487db0513e251756d02e102bc1585cbc1ae6111972952c27ca5a"
   },
   "Sources/FaberCLI/SmokeEmpiricalInfraFaults.swift": {
     "reason": "Executes 5 empirical real-transport/runtime infra fault injections and measures actual verdicts strictly through production WorkbenchSmoke.classifyInfraErrorCode/classifyToolchainErrorCode + classifyVerdict (#3329).",
     "role": "adapter",
-    "sha256": "5199a98c9da3b8cf6cf1abb7a4e47ff139483f07059f89a36896c1975f5f1524"
+    "sha256": "69eb7275a93c5ec39de4172e368ce4f2e0dfe8ea59616ffba07ad4ed53cf5a69"
   },
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
     "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, runtime fault checks backed by Rust C-ABI reducers, and the empirical 10-fault gate rollup (#3329).",
     "role": "adapter",
-    "sha256": "7024646b5427da6969eb9b38e7f4341e0c2ea21ec6bcb86c11b86e64897c2b0b"
+    "sha256": "8f6c03ef82300b5cbfab9ed857815860f86307983ac2cc19ee3d0462359578a5"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
@@ -297,7 +297,7 @@
   "Sources/FaberCLI/WorkbenchSmoke.swift": {
     "reason": "Drives the shared workflow over RPC, classifies real infra/transport errors (offline daemon, ENOENT, timeout, STALE_REF, unprovisioned target) as inconclusive instead of app FAIL, and reports Rust-backed URL verification (#3232, #3329).",
     "role": "adapter",
-    "sha256": "85d34a7e4b1a44390cc1bd083ff3428f52ed7df5dba4b2b48ff7a138c7f1e1f9"
+    "sha256": "05487d9e46de97f628b7915f1249214375fe86c6f99cf849783a5419a1089666"
   },
   "Sources/FaberConformance/AuditRunnerBridge.swift": {
     "reason": "Constructs runner arguments and decodes audit process output.",

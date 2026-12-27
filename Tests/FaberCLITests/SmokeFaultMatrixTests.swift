@@ -127,10 +127,12 @@ struct SmokeFaultMatrixTests {
         #expect(incCases.count == 5)
         for c in failCases {
             #expect(c.verdict == .fail, "Expected FAIL for \(c.id), got \(c.verdict.rawValue): \(c.detail)")
+            #expect(c.errorCode == SmokeFaultMatrix.EmpiricalFaultGate.requiredErrorCodes[c.id], "Unexpected errorCode for \(c.id): \(c.errorCode ?? "nil")")
             #expect(c.ok == true)
         }
         for c in incCases {
             #expect(c.verdict == .inconclusive, "Expected INCONCLUSIVE for \(c.id), got \(c.verdict.rawValue): \(c.detail)")
+            #expect(c.errorCode == SmokeFaultMatrix.EmpiricalFaultGate.requiredErrorCodes[c.id], "Unexpected errorCode for \(c.id): \(c.errorCode ?? "nil")")
             #expect(c.ok == true)
         }
 
@@ -204,6 +206,41 @@ struct SmokeFaultMatrixTests {
                 #expect(report.verdict == .fail)
                 #expect(report.errorCodes.contains("EMPIRICAL_FAULT_GATE_FAILED"))
             }
+        }
+
+        // Masking STALE_REF with RPC_TIMEOUT (same INCONCLUSIVE verdict, wrong fault evidence) must fail the gate.
+        if let staleIdx = baseGate.cases.firstIndex(where: { $0.id == "emp_inc_04_stale_ref_epoch_mismatch" }) {
+            let original = baseGate.cases[staleIdx]
+            var maskedCases = baseGate.cases
+            maskedCases[staleIdx] = SmokeFaultMatrix.EmpiricalCaseResult(
+                index: original.index,
+                id: original.id,
+                name: original.name,
+                category: original.category,
+                expectedVerdict: .inconclusive,
+                verdict: .inconclusive,
+                ok: true,
+                expectedFailureObserved: true,
+                evaluator: original.evaluator,
+                errorCode: "RPC_TIMEOUT",
+                detail: "wrong infra fault masquerading as stale ref"
+            )
+            let maskedGate = SmokeFaultMatrix.EmpiricalFaultGate.evaluate(cases: maskedCases)
+            #expect(maskedGate.precisionRecallPass == false)
+            #expect(maskedGate.inconclusiveObserved == 4)
+            let maskedReport = SmokeFaultMatrix.assembleReport(
+                parity: false,
+                faultMatrix: true,
+                behavioralParity: false,
+                parityReport: nil,
+                behavioralReport: nil,
+                empiricalGate: maskedGate,
+                taxonomyChecks: [],
+                scenarios: [],
+                runtimeFaults: []
+            )
+            #expect(maskedReport.ok == false)
+            #expect(maskedReport.errorCodes.contains("EMPIRICAL_FAULT_GATE_FAILED"))
         }
     }
 
