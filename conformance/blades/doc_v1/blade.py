@@ -222,19 +222,46 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                     "detail": f"Mermaid fence unbalanced ({opens} open vs {ends} end).",
                 })
         elif node["kind"] in ("paragraph", "task"):
+            doc_root = p.parent.resolve()
             for target in _LINK_RE.findall(node["text"]):
                 if target.startswith(("http://", "https://", "mailto:", "file://")):
                     continue
-                if ".." in target.split("/"):
+                clean_target = target.strip()
+                if not clean_target:
+                    continue
+                if (
+                    clean_target.startswith(("/", "\\"))
+                    or "\x00" in clean_target
+                    or ".." in clean_target.replace("\\", "/").split("/")
+                    or Path(clean_target).is_absolute()
+                ):
                     findings.append({
                         "id": "DOC-LINK-TRAVERSAL",
                         "anchor": node["anchor"],
                         "severity": "blocking",
-                        "detail": f"Relative link escapes document root: {target}",
+                        "detail": f"Link escapes document root: {target}",
                     })
                     continue
-                resolved = (p.parent / target)
-                if not resolved.exists():
+                resolved = p.parent / clean_target
+                try:
+                    resolved_real = resolved.resolve()
+                except (OSError, RuntimeError):
+                    findings.append({
+                        "id": "DOC-LINK-TRAVERSAL",
+                        "anchor": node["anchor"],
+                        "severity": "blocking",
+                        "detail": f"Link path cannot be resolved safely: {target}",
+                    })
+                    continue
+                if not resolved_real.is_relative_to(doc_root):
+                    findings.append({
+                        "id": "DOC-LINK-TRAVERSAL",
+                        "anchor": node["anchor"],
+                        "severity": "blocking",
+                        "detail": f"Link escapes document root: {target}",
+                    })
+                    continue
+                if not resolved_real.exists():
                     findings.append({
                         "id": "DOC-BROKEN-LINK",
                         "anchor": node["anchor"],

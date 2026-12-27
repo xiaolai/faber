@@ -2252,7 +2252,7 @@
   "conformance/blades/doc_v1/blade.py": {
     "reason": "Document doc.v1 blade parsing Markdown/Mermaid/doc.json/PDF metadata with content-hashed anchors and reversible node patches.",
     "role": "adapter",
-    "sha256": "3f4c2094ccbb5c00b9b0a79f30592b66f0c975600a97ec3fa058ad64852f553a"
+    "sha256": "8ad12f932a5515b306fa77b1c2e88d02977785702a13f7bcd8e563a6dbe93534"
   },
   "conformance/blades/icon_asset/blade.py": {
     "reason": "Icon & Asset blade wrapping asset_gate.py and canonical faber CLI with honest SKIPPED/python-structural-fallback reporting when CLI unavailable and relative FABER_CLI_BIN abspath safety (Wave C, #3290).",
@@ -2267,7 +2267,7 @@
   "conformance/blades/music_score/blade.py": {
     "reason": "Music Score blade handling MusicXML, bomb-guarded MXL, MIDI, and Ludus score-v1; preserves valid MIDI pitch 0 in setPitch (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "bc4bcd116dee52b6015cd9c1e48499bbbad157e613ba3ce50178608b4b78429e"
+    "sha256": "12f1c5e752f984905f498100564750168ea3683cd1438917b456b296e4770f9e"
   },
   "conformance/blades/protocol.py": {
     "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, honest engine metadata field on audit-receipt.v2, and Stage B scar helper (Wave C, #3290).",
@@ -2287,12 +2287,12 @@
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",
     "role": "adapter",
-    "sha256": "c376c2a92b1400ef2b73617cfae04d294ca816b2fe3af56e8000c65f083605d3"
+    "sha256": "d80f9a87783fa316fa670529d67731093d37b31de4462b768ce0d7192e7594e3"
   },
   "conformance/blades/templates/rust/src/main.rs": {
     "reason": "Zero-dependency Rust stdio-jsonrpc plugin template implementing all 5 universal hooks with FIPS 180-4 SHA-256.",
     "role": "adapter",
-    "sha256": "86747f8211dd3253a6e7201c9df0703efc5e3f273542f8da701e5116c59dcc9d"
+    "sha256": "260d38b4f03298849b64602afffd7b9f613f2127c044cee51eeb098323e43de9"
   },
   "conformance/blades/templates/swift/Package.swift": {
     "reason": "SwiftPM manifest template for compile-time Tier-2 FaberPlugin implementations.",
@@ -2302,7 +2302,7 @@
   "conformance/blades/templates/swift/Sources/TemplateSwiftPlugin/TemplateSwiftPlugin.swift": {
     "reason": "Compile-time Tier-2 Swift FaberPlugin template updated to match live ReviewV2Contract/FaberPlugin initializers and string-literal field kinds/hooks (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "2ef0621ed012010fabd5f0d893d458d16b9decdbd72dca385285575d7946f839"
+    "sha256": "a1217bd0cb766341ec9337e683afaae5e97db6a6545f9dc100b407c08e177a70"
   },
   "conformance/blades/ui_visual/blade.py": {
     "reason": "UI & Visual blade delegating visual diff to canonical faber CLI with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",

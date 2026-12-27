@@ -284,6 +284,17 @@ def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def _parse_bpm(params: Dict[str, Any]) -> int:
+    raw = params.get("bpm")
+    if raw is None:
+        return 120
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise BladeError("invalidRequest", "Tempo BPM must be an integer in 20..300.", exit_code=2)
+    if not (20 <= raw <= 300):
+        raise BladeError("invalidRequest", "Tempo BPM must be 20..300.", exit_code=2)
+    return raw
+
+
 def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
     """Optional reversible dry-run patch for MusicXML or score-v1 (`setTempo`, `setPitch`, `setDynamic`)."""
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
@@ -299,9 +310,7 @@ def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
         doc = json.loads(base_bytes.decode("utf-8"))
         before = copy.deepcopy(doc)
         if op == "setTempo":
-            bpm = int(params.get("bpm") or 120)
-            if not (20 <= bpm <= 300):
-                raise BladeError("invalidRequest", "Tempo BPM must be 20..300.", exit_code=2)
+            bpm = _parse_bpm(params)
             doc.setdefault("timing", {})["bpm"] = bpm
             summary = f"setTempo -> {bpm} BPM"
         elif op == "setPitch":
@@ -329,9 +338,7 @@ def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
     # MusicXML minimal tempo/pitch dry-run patch.
     xml_text = base_bytes.decode("utf-8", errors="replace")
     if op == "setTempo":
-        bpm = int(params.get("bpm") or 120)
-        if not (20 <= bpm <= 300):
-            raise BladeError("invalidRequest", "Tempo BPM must be 20..300.", exit_code=2)
+        bpm = _parse_bpm(params)
         import re
 
         if 'tempo="' in xml_text:

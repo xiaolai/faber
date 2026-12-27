@@ -8,6 +8,7 @@ import Foundation
 public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
     public static let pluginID = "template.swift"
     private static let magicHeader = Data("FABER-PLUGIN-V1".utf8)
+    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
     public static let canonicalManifest = BladeManifestV1(
         id: pluginID,
@@ -68,7 +69,8 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
         guard !head.isEmpty,
               !head.contains(0),
               head.starts(with: Self.magicHeader),
-              head.prefix(128).range(of: Data("%PDF-".utf8)) == nil
+              head.prefix(128).range(of: Data("%PDF-".utf8)) == nil,
+              head.prefix(128).range(of: Self.pngSignature) == nil
         else {
             return .noMatch
         }

@@ -238,7 +238,13 @@ impl<'a> Parser<'a> {
 }
 
 fn parse_json(text: &str) -> Result<Json, String> {
-    Parser { bytes: text.as_bytes(), pos: 0 }.parse()
+    let mut parser = Parser { bytes: text.as_bytes(), pos: 0 };
+    let val = parser.parse()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err("trailing characters in JSON".to_string());
+    }
+    Ok(val)
 }
 
 // Compact FIPS 180-4 SHA-256 (zero dependencies, zero unsafe).
@@ -600,14 +606,36 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("--call") {
-        let method = args.get(1).map(String::as_str).unwrap_or("");
-        let params_raw = args.windows(2).find(|w| w[0] == "--params").map(|w| w[1].as_str()).unwrap_or("{}");
-        let params = parse_json(params_raw).unwrap_or(Json::Obj(BTreeMap::new()));
+        let emit_err = |code: &str, msg: &str, exit_code: i32| -> ! {
+            let mut m = BTreeMap::new();
+            m.insert("ok".to_string(), Json::Bool(false));
+            m.insert("code".to_string(), Json::Str(code.to_string()));
+            m.insert("message".to_string(), Json::Str(msg.to_string()));
+            println!("{}", Json::Obj(m).to_json());
+            std::process::exit(exit_code);
+        };
+        let Some(method) = args.get(1).map(String::as_str).filter(|m| !m.starts_with("--")) else {
+            emit_err("invalidRequest", "Missing method name.", 2);
+        };
+        let params_raw = if let Some(idx) = args.iter().position(|a| a == "--params") {
+            let Some(val) = args.get(idx + 1).map(String::as_str) else {
+                emit_err("invalidRequest", "Missing value for --params.", 2);
+            };
+            val
+        } else {
+            "{}"
+        };
+        let params = match parse_json(params_raw) {
+            Ok(v @ Json::Obj(_)) => v,
+            Ok(_) => emit_err("invalidRequest", "--params must decode to a JSON object.", 2),
+            Err(e) => emit_err("invalidRequest", &format!("Invalid --params JSON: {e}"), 2),
+        };
         match dispatch(method, &params) {
             Ok(res) => println!("{}", res.to_json()),
             Err(msg) => {
-                eprintln!("{msg}");
-                std::process::exit(1);
+                let code = if msg.starts_with("methodNotFound:") { "methodNotFound" } else { "failed" };
+                let exit_code = if code == "methodNotFound" { 2 } else { 1 };
+                emit_err(code, &msg, exit_code);
             }
         }
         return;

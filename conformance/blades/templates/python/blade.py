@@ -254,9 +254,25 @@ def main() -> int:
         print(json.dumps(MANIFEST, indent=2))
         return 0
     if args and args[0] == "--call":
+        if len(args) < 2 or args[1].startswith("--"):
+            print(json.dumps({"ok": False, "code": "invalidRequest", "message": "Missing method name."}))
+            return 2
         method = args[1]
-        raw_params = args[args.index("--params") + 1] if "--params" in args else "{}"
-        params = json.loads(raw_params)
+        raw_params = "{}"
+        if "--params" in args:
+            idx = args.index("--params")
+            if idx + 1 >= len(args):
+                print(json.dumps({"ok": False, "code": "invalidRequest", "message": "Missing value for --params."}))
+                return 2
+            raw_params = args[idx + 1]
+        try:
+            params = json.loads(raw_params)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "code": "invalidRequest", "message": f"Invalid --params JSON: {exc}"}))
+            return 2
+        if not isinstance(params, dict):
+            print(json.dumps({"ok": False, "code": "invalidRequest", "message": "--params must decode to a JSON object."}))
+            return 2
         if method not in HANDLERS:
             print(json.dumps({"ok": False, "code": "methodNotFound", "message": f"Unknown method '{method}'"}))
             return 2
