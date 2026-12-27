@@ -899,13 +899,34 @@ public struct ReviewV2Engine: Sendable {
         let opTs = row[4].flatMap(Int64.init) ?? 0
         let opInfo = MatchedOperationInfo(operationId: operationId, patchId: patchId, state: state, createdAtMs: opTs)
 
-        var targetPacketId = expectedPacketId
-        var targetRevisionId = expectedRevisionId
+        var recordedPacketId: String?
+        var recordedRevisionId: String?
         if let responseJSON,
            let receipt = try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data(responseJSON.utf8)) {
-            if targetPacketId == nil { targetPacketId = receipt.packet?.packetId }
-            if targetRevisionId == nil { targetRevisionId = receipt.patch?.baseRevisionId ?? receipt.packet?.revisionId }
+            recordedPacketId = receipt.packet?.packetId
+            recordedRevisionId = receipt.patch?.baseRevisionId ?? receipt.packet?.revisionId
         }
+        if let expectedPid = expectedPacketId, let recordedPid = recordedPacketId, expectedPid != recordedPid {
+            return .notFound
+        }
+        if let expectedRev = expectedRevisionId, let recordedRev = recordedRevisionId, expectedRev != recordedRev {
+            return .notFound
+        }
+        if recordedPacketId == nil && recordedRevisionId == nil {
+            if let patchId, !patchId.isEmpty {
+                let patchRows = try ledger.query(sql(35), [oid])
+                let matchedPatch = patchRows.compactMap { r -> ReviewPatchRecord? in
+                    guard let s = r.first ?? nil else { return nil }
+                    return try? JSONDecoder().decode(ReviewPatchRecord.self, from: Data(s.utf8))
+                }.first { $0.patchId == patchId }
+                recordedRevisionId = matchedPatch?.baseRevisionId
+            }
+        }
+        guard recordedPacketId != nil || recordedRevisionId != nil else {
+            return .ambiguous("Operation '\(operationId)' on output '\(oid)' has no persisted packet or revision receipt (state=\(state)).")
+        }
+        let targetPacketId = recordedPacketId ?? expectedPacketId
+        let targetRevisionId = recordedRevisionId ?? expectedRevisionId
         let entry: (packet: ReviewPacketV2, createdAtMs: Int64)?
         if let pid = targetPacketId,
            let exact = decodePacketsWithTimestamps(try ledger.query(sql(39), [pid])).first,
@@ -915,7 +936,7 @@ public struct ReviewV2Engine: Sendable {
                   let byRev = decodePacketsWithTimestamps(try ledger.query(sql(32), [rid])).first(where: { $0.packet.outputId == oid }) {
             entry = byRev
         } else {
-            entry = decodePacketsWithTimestamps(try ledger.query(sql(33), [oid])).last
+            entry = nil
         }
         guard let resolved = entry else { return .notFound }
         if let expectedRev = expectedRevisionId, resolved.packet.revisionId != expectedRev {

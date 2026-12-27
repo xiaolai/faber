@@ -91,6 +91,7 @@ final class UniversalReviewModel {
     var sidebarFilter: UniversalReviewSidebarFilter = .all
     var attentionQueue: ReviewAttentionQueueV2?
     var selectedPacketId: String?
+    private(set) var pinnedSelectedPacket: ReviewPacketV2?
     var activeView: ReviewViewIR?
     var anchors: [ReviewAnchorRecord] = []
     var decisions: [ReviewDecisionRecord] = []
@@ -213,6 +214,9 @@ final class UniversalReviewModel {
             }
             if let inAttention = attentionQueue?.items.first(where: { $0.packet.packetId == id })?.packet {
                 return inAttention
+            }
+            if let pinned = pinnedSelectedPacket, pinned.packetId == id {
+                return pinned
             }
         }
         return packets.first ?? attentionQueue?.items.first?.packet
@@ -688,10 +692,13 @@ final class UniversalReviewModel {
                 await refreshAttention()
                 if let current = selectedPacketId,
                    !packets.contains(where: { $0.packetId == current }),
-                   !(attentionQueue?.items.contains(where: { $0.packet.packetId == current }) ?? false) {
+                   !(attentionQueue?.items.contains(where: { $0.packet.packetId == current }) ?? false),
+                   pinnedSelectedPacket?.packetId != current {
                     selectedPacketId = packets.first?.packetId ?? attentionQueue?.items.first?.packet.packetId
+                    pinnedSelectedPacket = nil
                 } else if selectedPacketId == nil {
                     selectedPacketId = packets.first?.packetId ?? attentionQueue?.items.first?.packet.packetId
+                    pinnedSelectedPacket = nil
                 }
                 if let active = activePacket {
                     await loadPacketDetails(for: active)
@@ -762,6 +769,7 @@ final class UniversalReviewModel {
 
     func selectPacket(_ packet: ReviewPacketV2) async {
         selectedPacketId = packet.packetId
+        pinnedSelectedPacket = packet
         selectedAnchor = ""
         stagedPatchParams.removeAll()
         lastChipJSON = nil
@@ -805,6 +813,9 @@ final class UniversalReviewModel {
                         queue.items[aIdx].packet = updated
                         attentionQueue = queue
                     }
+                    if pinnedSelectedPacket?.packetId == updated.packetId {
+                        pinnedSelectedPacket = updated
+                    }
                 }
                 activeView = receipt.view
                 anchors = receipt.anchors
@@ -844,6 +855,7 @@ final class UniversalReviewModel {
             }
             persistSourcePath(outputId: packet.outputId, path: url.path)
             selectedPacketId = packet.packetId
+            pinnedSelectedPacket = packet
             activeView = receipt.view
             stagedPatchParams.removeAll()
             imageState = .idle
@@ -1093,6 +1105,7 @@ final class UniversalReviewModel {
     }
 
     private func clearActiveDetails() {
+        pinnedSelectedPacket = nil
         activeView = nil
         anchors = []
         decisions = []

@@ -682,6 +682,7 @@ struct UniversalReviewModelTests {
         )
         var failTrace = false
         var lastApprovedPacketId: String?
+        var overflowRemovedFromQueue = false
         let bridge = MockReviewV2Bridge { req in
             switch req.op {
             case .blades:
@@ -689,6 +690,15 @@ struct UniversalReviewModelTests {
             case .list:
                 return ReviewV2Receipt(packets: [cleanPkt, blockPkt])
             case .attention:
+                if overflowRemovedFromQueue {
+                    return ReviewV2Receipt(attention: ReviewAttentionQueueV2(
+                        totalPackets: 3,
+                        attentionCount: 1,
+                        blockingTotal: 2,
+                        openIssuesTotal: 0,
+                        items: [queue.items[1]]
+                    ))
+                }
                 return ReviewV2Receipt(attention: queue)
             case .packet:
                 let matched: ReviewPacketV2
@@ -707,6 +717,7 @@ struct UniversalReviewModelTests {
                 return ReviewV2Receipt(packet: overflowPkt, trace: trace)
             case .approve:
                 lastApprovedPacketId = req.packetId
+                overflowRemovedFromQueue = true
                 return ReviewV2Receipt(message: "Approved", packet: overflowPkt)
             default:
                 return .failure("unexpected", "Unexpected \(req.op.rawValue)")
@@ -720,11 +731,14 @@ struct UniversalReviewModelTests {
         model.sidebarFilter = .attention
         #expect(model.displayedPackets.map(\.packetId) == ["pkt_overflow_51", "pkt_block"])
 
-        // Select the overflow packet absent from `packets`; activePacket & approve MUST stay locked to it.
+        // Select the overflow packet absent from `packets`; approving removes it from refreshed queue,
+        // yet activePacket MUST remain pinned to pkt_overflow_51 rather than silently redirecting to packets.first.
         await model.selectPacket(overflowPkt)
         #expect(model.activePacket?.packetId == "pkt_overflow_51")
         await model.recordDecision(.approve)
         #expect(lastApprovedPacketId == "pkt_overflow_51")
+        #expect(model.attentionCount == 1)
+        #expect(model.activePacket?.packetId == "pkt_overflow_51")
 
         // Trace success path
         await model.openTrace()

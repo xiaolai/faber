@@ -444,6 +444,26 @@ struct ReviewV2FounderSurfaceTests {
         #expect(byOpGeneric.trace?.matchedBy == "operationId")
         #expect(byOpGeneric.trace?.packetId == "pkt_tr_1")
 
+        // Contradictory packetId filter MUST fail with notFound rather than overriding persisted operation receipt.
+        let byOpMismatch = engine.run(ReviewV2Request(op: .trace, operationId: "op-commit-1", packetId: "pkt_tr_2"))
+        #expect(!byOpMismatch.ok)
+        #expect(byOpMismatch.code == "notFound")
+
+        // Failed operation with NULL response_json and no linked patch MUST fail honestly rather than attaching to latest revision.
+        _ = try ledger.reviewTransaction {
+            try ledger.query(
+                """
+                INSERT INTO review_v2_patch_ops
+                (operation_id, output_id, input_digest, state, patch_id, response_json, created_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                """,
+                ["op-failed-null", "out_tr", sha1, "4", nil, nil, "16000"]
+            )
+        }
+        let byFailedOp = engine.run(ReviewV2Request(op: .trace, operationId: "op-failed-null"))
+        #expect(!byFailedOp.ok)
+        #expect(byFailedOp.code == "conflict")
+
         // Resolve by packetId (targets pkt_tr_1 and exposes its finding!)
         let byPacket = engine.run(ReviewV2Request(op: .trace, traceId: "pkt_tr_1"))
         #expect(byPacket.ok)
