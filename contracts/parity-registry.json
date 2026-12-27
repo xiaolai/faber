@@ -404,6 +404,7 @@
       "mcp_op": "packet",
       "flags": {},
       "request_fields": [
+        "traceId",
         "projectRoot",
         "viewMode",
         "path",

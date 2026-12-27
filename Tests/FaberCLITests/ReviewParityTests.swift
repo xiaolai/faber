@@ -37,9 +37,14 @@ struct ReviewParityTests {
     @Test("The catalog and dispatch agree on operation names, authority and queue selection")
     func catalog() throws {
         #expect(Set(ReviewOp.allCases.map(\.rawValue)) == Set(read + run + humanOnly))
-        let v2Read = ["blades", "packet", "patchPreview"]
+        let v2Read = ["blades", "packet", "patchPreview", "attention", "trace"]
         let v2Run = ["patch"]
         let tools = MCPServer.toolDefinitions(includeOutputSchema: true)
+        let registeredToolCount = MCPToolRegistry.legacyMacToolNames.count
+            + MCPToolRegistry.allDesignToolNames.count
+            + MCPToolRegistry.reviewToolNames.count
+        #expect(registeredToolCount == 20)
+        #expect(tools.count == 19)
         for (name, ops, readOnly) in [("faber_review_read", read + v2Read, true), ("faber_review_run", run + v2Run, false)] {
             let tool = try #require(tools.first { $0["name"] as? String == name })
             let annotations = try #require(tool["annotations"] as? [String: Bool])
@@ -47,7 +52,7 @@ struct ReviewParityTests {
             let schema = try #require(tool["inputSchema"] as? [String: Any])
             let props = try #require(schema["properties"] as? [String: [String: Any]])
             if readOnly {
-                for key in ["projectRoot", "viewMode", "path", "patchOp", "baseDigest", "patchParams"] {
+                for key in ["traceId", "projectRoot", "viewMode", "path", "patchOp", "baseDigest", "patchParams"] {
                     #expect(props[key] != nil, "Missing faber_review_read property '\(key)'")
                 }
             } else {
@@ -105,6 +110,30 @@ struct ReviewParityTests {
         #expect(previewDecoded.path == "/tmp/example.md")
         #expect(previewDecoded.patchOp == "replaceNodeText")
         #expect(previewDecoded.patchParams?["text"] == .string("Updated"))
+
+        // Verify attention and trace parse cleanly across CLI and MCP `faber_review_read`.
+        if case .reviewV2(let attentionReq) = try ReviewCommands.parse(["attention", "--json"]) {
+            #expect(attentionReq.op == .attention)
+        } else {
+            Issue.record("Expected faber review attention to parse as .reviewV2")
+        }
+        if case .reviewV2(let traceReq) = try ReviewCommands.parse(["trace", "rev_123", "--json"]) {
+            #expect(traceReq.op == .trace)
+            #expect(traceReq.traceId == "rev_123")
+        } else {
+            Issue.record("Expected faber review trace <id> to parse as .reviewV2")
+        }
+        let attentionDecoded = try ReviewCommands.decodeV2(
+            ["schema": "review.v2", "op": "attention"],
+            tool: "faber_review_read"
+        )
+        #expect(attentionDecoded.op == .attention)
+        let traceDecoded = try ReviewCommands.decodeV2(
+            ["schema": "review.v2", "op": "trace", "traceId": "pkt_123"],
+            tool: "faber_review_read"
+        )
+        #expect(traceDecoded.op == .trace)
+        #expect(traceDecoded.traceId == "pkt_123")
     }
 
     @Test("Offline discovery works with a missing daemon, including literal and stdin requests")

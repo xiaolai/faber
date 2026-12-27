@@ -182,10 +182,12 @@ pub unsafe extern "C" fn faber_blade_magic_gate_v2(
 /// - `25`: `prefer` (local-only human preference!)
 /// - `26`: `patch` (write; dryRun=true default, human commit via local or explicit flag)
 /// - `27`: `promoteScar` (local-only human scar promotion!)
+/// - `28`: `attention` (read; exceptions-only founder Attention Queue)
+/// - `29`: `trace` (read; 1-Operation-ID trace timeline)
 #[no_mangle]
 pub extern "C" fn faber_review_v2_op_access(op_tag: u8) -> u8 {
     match op_tag {
-        0..=7 | 20..=22 => 1,
+        0..=7 | 20..=22 | 28..=29 => 1,
         8 | 12 | 23..=25 | 27 => 0,
         9..=11 | 13..=19 | 26 => 2,
         _ => 255,
@@ -240,6 +242,15 @@ pub extern "C" fn faber_review_v2_sql(id: u32) -> *const c_char {
         28 => b"SELECT COALESCE(SUM(CASE WHEN action = 'approve' THEN 1 ELSE 0 END), 0), COUNT(*) FROM review_v2_decisions WHERE output_id = ?1 AND revision_id = ?2\0",
         29 => b"SELECT input_digest, state, response_json FROM review_v2_patch_ops WHERE operation_id = ?1 AND output_id = ?2\0",
         30 => b"INSERT OR REPLACE INTO review_v2_patch_ops (operation_id, output_id, input_digest, state, patch_id, response_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\0",
+        31 => b"SELECT payload_json, created_at_ms FROM review_v2_packets ORDER BY created_at_ms DESC, sequence DESC\0",
+        32 => b"SELECT payload_json, created_at_ms FROM review_v2_packets WHERE revision_id = ?1 ORDER BY sequence DESC LIMIT 1\0",
+        33 => b"SELECT payload_json, created_at_ms FROM review_v2_packets WHERE output_id = ?1 ORDER BY sequence ASC, created_at_ms ASC\0",
+        34 => b"SELECT payload_json FROM review_v2_decisions WHERE output_id = ?1 ORDER BY created_at_ms ASC\0",
+        35 => b"SELECT payload_json FROM review_v2_patches WHERE output_id = ?1 ORDER BY created_at_ms ASC\0",
+        36 => b"SELECT payload_json FROM review_v2_scars WHERE output_id = ?1 ORDER BY created_at_ms ASC\0",
+        37 => b"SELECT output_id, COUNT(*) FROM review_v2_anchors WHERE status = 'open' GROUP BY output_id\0",
+        38 => b"SELECT output_id, revision_id FROM review_v2_decisions WHERE action = 'approve'\0",
+        39 => b"SELECT payload_json, created_at_ms FROM review_v2_packets WHERE packet_id = ?1 LIMIT 1\0",
         _ => return core::ptr::null(),
     };
     sql.as_ptr() as *const c_char
@@ -292,6 +303,10 @@ mod tests {
         assert!(!faber_review_v2_sql(28).is_null());
         assert!(!faber_review_v2_sql(29).is_null());
         assert!(!faber_review_v2_sql(30).is_null());
+        assert!(!faber_review_v2_sql(31).is_null());
+        assert!(!faber_review_v2_sql(39).is_null());
         assert!(faber_review_v2_sql(999).is_null());
+        assert_eq!(faber_review_v2_op_access(28), 1);
+        assert_eq!(faber_review_v2_op_access(29), 1);
     }
 }

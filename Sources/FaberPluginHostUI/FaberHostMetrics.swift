@@ -167,4 +167,6 @@ public enum WorkbenchMetrics {
     public static let universalWaveformBarWidth: CGFloat = 6
     public static let universalNoteEditorHeight: CGFloat = 76
     public static let universalClipMinWidth: CGFloat = 72
+    public static let tracePopoverWidth: CGFloat = 460
+    public static let tracePopoverHeight: CGFloat = 420
 }

@@ -183,7 +183,7 @@ struct UniversalReviewModelTests {
 
         await model.recordDecision(.approve)
         #expect(model.statusBanner == "Approved")
-        #expect(bridge.calls.map(\.op) == [.open, .packet, .mark, .packet, .approve, .packet])
+        #expect(bridge.calls.map(\.op) == [.open, .packet, .attention, .mark, .packet, .attention, .approve, .packet, .attention])
     }
 
     @MainActor
@@ -574,5 +574,143 @@ struct UniversalReviewModelTests {
         } else {
             Issue.record("Failed to compute canonical bundle manifest digest")
         }
+    }
+
+    @MainActor
+    @Test("Track 4: Founder priority layout, Attention Queue sidebar filter, 1-ID trace popover, and zero core imports in FaberApp")
+    func founderSurfacePriorityAttentionTraceAndBoundaries() async throws {
+        // 1. Non-visual/document surfaces place actionable founder info above raw view.items.
+        let docOrder = UniversalReviewView.sectionOrder(for: "document")
+        #expect(docOrder == [
+            .packetHeader,
+            .metricsStrip,
+            .checkFindings,
+            .inspectorSummary,
+            .bladeActions,
+            .anchoredNotes,
+            .surfaceItems,
+        ])
+        #expect(UniversalReviewView.sectionOrder(for: "diff-hunks") == docOrder)
+        #expect(UniversalReviewView.sectionOrder(for: "custom-generic") == docOrder)
+        #expect(UniversalReviewView.sectionOrder(for: nil) == docOrder)
+
+        // 2. Visual surfaces remain hero-first at the top.
+        for surface in ["image", "icon-layers", "score-staves", "timeline-lanes", "waveform"] {
+            let order = UniversalReviewView.sectionOrder(for: surface)
+            #expect(order.prefix(3) == [.packetHeader, .metricsStrip, .surfaceHero])
+            #expect(!order.contains(.surfaceItems))
+        }
+
+        // 3. Attention Queue filter shows only exceptions in server severity order; trace loads timeline & handles errors.
+        let sha = String(repeating: "f", count: 64)
+        let cleanPkt = ReviewPacketV2(
+            packetId: "pkt_clean",
+            outputId: "out_clean",
+            revisionId: "rev_clean",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "text/markdown", bytes: 10),
+            sourceTitle: "clean.md",
+            checkReceipts: [ReviewCheckReceiptV2(source: "faber.doc-v1", status: .pass, blocking: 0, advisory: 0, digest: sha)]
+        )
+        let blockPkt = ReviewPacketV2(
+            packetId: "pkt_block",
+            outputId: "out_block",
+            revisionId: "rev_block",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "text/markdown", bytes: 20),
+            sourceTitle: "blocked.md",
+            checkReceipts: [ReviewCheckReceiptV2(source: "faber.doc-v1", status: .fail, blocking: 2, advisory: 0, digest: sha)]
+        )
+        let queue = ReviewAttentionQueueV2(
+            totalPackets: 2,
+            attentionCount: 1,
+            blockingTotal: 2,
+            openIssuesTotal: 0,
+            items: [
+                ReviewAttentionItemV2(
+                    packet: blockPkt,
+                    blockingCount: 2,
+                    advisoryCount: 0,
+                    checkStatus: .fail,
+                    checkFailed: true,
+                    approved: false,
+                    openIssuesCount: 0,
+                    reasons: ["blocking", "check_failed", "unapproved"],
+                    createdAtMs: 2_000
+                ),
+            ]
+        )
+        let trace = ReviewTraceV2(
+            queryId: "pkt_block",
+            matchedBy: "packetId",
+            outputId: "out_block",
+            packetId: "pkt_block",
+            revisionId: "rev_block",
+            bladeId: "faber.doc-v1",
+            sourceTitle: "blocked.md",
+            packet: blockPkt,
+            revisions: [blockPkt],
+            timeline: [
+                ReviewTraceEventV2(id: "packet:pkt_block", stage: "packet", title: "blocked.md", referenceId: "pkt_block"),
+                ReviewTraceEventV2(id: "check:0", stage: "check", title: "Check faber.doc-v1", status: "FAIL"),
+            ]
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .blades:
+                return ReviewV2Receipt(blades: [])
+            case .list:
+                return ReviewV2Receipt(packets: [cleanPkt, blockPkt])
+            case .attention:
+                return ReviewV2Receipt(attention: queue)
+            case .packet:
+                return ReviewV2Receipt(packet: req.packetId == "pkt_block" ? blockPkt : cleanPkt)
+            case .trace:
+                return ReviewV2Receipt(packet: blockPkt, trace: trace)
+            default:
+                return .failure("unexpected", "Unexpected \(req.op.rawValue)")
+            }
+        }
+        let model = UniversalReviewModel(transport: bridge)
+        await model.refreshAll()
+        #expect(model.displayedPackets.map(\.packetId) == ["pkt_clean", "pkt_block"])
+        #expect(model.attentionCount == 1)
+
+        model.sidebarFilter = .attention
+        #expect(model.displayedPackets.map(\.packetId) == ["pkt_block"])
+
+        await model.openTrace(for: blockPkt)
+        #expect(model.showTracePopover == true)
+        #expect(model.activeTrace?.matchedBy == "packetId")
+        #expect(model.activeTrace?.timeline.count == 2)
+        #expect(model.traceError == nil)
+
+        // Switching packets closes stale trace popover and clears active trace.
+        await model.selectPacket(cleanPkt)
+        #expect(model.showTracePopover == false)
+        #expect(model.activeTrace == nil)
+
+        // 4. Zero import FaberDaemonCore / import FaberRuntime anywhere in Sources/FaberApp.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appDir = repoRoot.appendingPathComponent("Sources/FaberApp", isDirectory: true)
+        let enumerator = try #require(FileManager.default.enumerator(at: appDir, includingPropertiesForKeys: nil))
+        let swiftFiles = enumerator.allObjects.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(!swiftFiles.isEmpty)
+        var forbiddenImports: [String] = []
+        for fileURL in swiftFiles {
+            let text = try String(contentsOf: fileURL, encoding: .utf8)
+            for line in text.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed == "import FaberDaemonCore" || trimmed == "import FaberRuntime" {
+                    forbiddenImports.append("\(fileURL.lastPathComponent): \(trimmed)")
+                }
+            }
+        }
+        #expect(forbiddenImports.isEmpty, "Forbidden imports in Sources/FaberApp: \(forbiddenImports)")
     }
 }

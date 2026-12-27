@@ -266,13 +266,14 @@ enum MCPToolRegistry {
         return [
             tool(
                 "faber_review_read",
-                "Discover local review operations, read authorized PNG revisions/issues/events, read review.v2 packets (with optional live viewMode), or dry-run review.v2 patchPreview.",
+                "Discover local review operations, read authorized PNG revisions/issues/events, read review.v2 packets (with optional live viewMode), inspect exceptions-only attention queue or 1-operation-ID trace timeline, or dry-run review.v2 patchPreview.",
                 [
                     "schema": enumProp(["review.v1", "review.v2"], "Optional review schema selector (defaults to review.v1)."),
                     "op": enumProp(v1ReadOps + v2ReadOps, "Review operation."),
                     "outputId": stringProp("Identifier of an output already granted by the producer."),
                     "packetId": stringProp("Optional immutable review.v2 packet identifier."),
                     "revisionId": stringProp("Immutable revision identifier."),
+                    "traceId": stringProp("Optional outputId, packetId, or revisionId to resolve in review.v2 trace."),
                     "bladeId": stringProp("Optional blade identifier for polymorphic review.v2 calls."),
                     "anchor": stringProp("Optional 8-scheme rational Anchor URI (review.v2)."),
                     "projectRoot": stringProp("Optional project root directory for discovering project-local review.v2 blades."),

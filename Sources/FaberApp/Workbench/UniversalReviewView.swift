@@ -53,6 +53,24 @@ struct FrozenPatchPreview: Equatable, Sendable {
     let operationId: String
 }
 
+enum UniversalReviewSidebarFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case attention
+
+    var id: String { rawValue }
+}
+
+enum UniversalReviewSection: String, Equatable, Sendable {
+    case packetHeader
+    case metricsStrip
+    case surfaceHero
+    case checkFindings
+    case inspectorSummary
+    case bladeActions
+    case anchoredNotes
+    case surfaceItems
+}
+
 /// View model backing `UniversalReviewView` (`⌘5` Artifacts lens).
 /// Queries real `review.v2` RPCs through `faberd` (sole SQLite writer) and falls back
 /// strictly through `FaberReviewFallbackProviding` without importing `FaberDaemonCore` or `FaberRuntime`.
@@ -70,12 +88,20 @@ final class UniversalReviewModel {
     var engineSource: UniversalReviewEngineSource = .loading
     var blades: [BladeManifestV1] = []
     var packets: [ReviewPacketV2] = []
+    var sidebarFilter: UniversalReviewSidebarFilter = .all
+    var attentionQueue: ReviewAttentionQueueV2?
     var selectedPacketId: String?
     var activeView: ReviewViewIR?
     var anchors: [ReviewAnchorRecord] = []
     var decisions: [ReviewDecisionRecord] = []
     var patches: [ReviewPatchRecord] = []
     var scars: [ReviewScarRecord] = []
+    var isRawItemsExpanded: Bool = false
+    var showTracePopover: Bool = false
+    var isLoadingTrace: Bool = false
+    var activeTrace: ReviewTraceV2?
+    var traceError: String?
+    private var traceRequestGeneration: UInt64 = 0
 
     var selectedAnchor: String = ""
     var composerNote: String = ""
@@ -183,6 +209,23 @@ final class UniversalReviewModel {
     var activePacket: ReviewPacketV2? {
         guard let id = selectedPacketId else { return packets.first }
         return packets.first { $0.packetId == id } ?? packets.first
+    }
+
+    var attentionCount: Int {
+        attentionQueue?.attentionCount ?? 0
+    }
+
+    var displayedPackets: [ReviewPacketV2] {
+        switch sidebarFilter {
+        case .all:
+            return packets
+        case .attention:
+            return attentionQueue?.items.map(\.packet) ?? []
+        }
+    }
+
+    func attentionItem(for packetId: String) -> ReviewAttentionItemV2? {
+        attentionQueue?.items.first { $0.packet.packetId == packetId }
     }
 
     func bladeManifest(for bladeId: String) -> BladeManifestV1? {
@@ -635,6 +678,7 @@ final class UniversalReviewModel {
             let listReceipt = try await execute(ReviewV2Request(op: .list))
             if listReceipt.ok {
                 packets = listReceipt.packets
+                await refreshAttention()
                 if let current = selectedPacketId, !packets.contains(where: { $0.packetId == current }) {
                     selectedPacketId = packets.first?.packetId
                 } else if selectedPacketId == nil {
@@ -646,13 +690,64 @@ final class UniversalReviewModel {
                     clearActiveDetails()
                 }
             } else {
+                attentionQueue = nil
                 lastError = listReceipt.message.isEmpty ? "Unable to list review packets." : listReceipt.message
                 clearActiveDetails()
             }
         } catch {
             engineSource = .unavailable
+            attentionQueue = nil
             lastError = Self.formatError(error)
             clearActiveDetails()
+        }
+    }
+
+    func refreshAttention() async {
+        do {
+            let receipt = try await execute(ReviewV2Request(op: .attention))
+            if receipt.ok, let queue = receipt.attention {
+                attentionQueue = queue
+            } else if !receipt.ok {
+                attentionQueue = nil
+            }
+        } catch {
+            attentionQueue = nil
+        }
+    }
+
+    func openTrace(for packet: ReviewPacketV2? = nil) async {
+        guard let target = packet ?? activePacket else { return }
+        traceRequestGeneration &+= 1
+        let requestGen = traceRequestGeneration
+        showTracePopover = true
+        isLoadingTrace = true
+        activeTrace = nil
+        traceError = nil
+        defer {
+            if traceRequestGeneration == requestGen {
+                isLoadingTrace = false
+            }
+        }
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .trace,
+                    outputId: target.outputId,
+                    packetId: target.packetId
+                )
+            )
+            guard traceRequestGeneration == requestGen else { return }
+            if receipt.ok, let trace = receipt.trace {
+                activeTrace = trace
+                traceError = nil
+            } else {
+                activeTrace = nil
+                traceError = receipt.message.isEmpty ? "Trace unavailable for \(target.packetId)." : receipt.message
+            }
+        } catch {
+            guard traceRequestGeneration == requestGen else { return }
+            activeTrace = nil
+            traceError = Self.formatError(error)
         }
     }
 
@@ -663,6 +758,12 @@ final class UniversalReviewModel {
         lastChipJSON = nil
         statusBanner = nil
         imageState = .idle
+        isRawItemsExpanded = false
+        traceRequestGeneration &+= 1
+        showTracePopover = false
+        isLoadingTrace = false
+        activeTrace = nil
+        traceError = nil
         await loadPacketDetails(for: packet)
     }
 
@@ -738,6 +839,7 @@ final class UniversalReviewModel {
             }
             setBanner("Opened \(url.lastPathComponent) via \(bladeDisplayName(for: packet.bladeId)).", isError: false)
             await loadPacketDetails(for: packet)
+            await refreshAttention()
         } catch {
             setBanner("Open failed: \(Self.formatError(error))", isError: true)
         }
@@ -772,6 +874,7 @@ final class UniversalReviewModel {
             }
             setBanner("Pinned anchor on \(anchor).", isError: false)
             await loadPacketDetails(for: packet)
+            await refreshAttention()
         } catch {
             setBanner("Pin failed: \(Self.formatError(error))", isError: true)
         }
@@ -924,6 +1027,7 @@ final class UniversalReviewModel {
             if !note.isEmpty { composerNote = "" }
             setBanner(receipt.message, isError: false)
             await loadPacketDetails(for: packet)
+            await refreshAttention()
         } catch {
             setBanner("Decision failed: \(Self.formatError(error))", isError: true)
         }
@@ -982,6 +1086,12 @@ final class UniversalReviewModel {
         selectedAnchor = ""
         stagedPatchParams.removeAll()
         imageState = .idle
+        isRawItemsExpanded = false
+        traceRequestGeneration &+= 1
+        showTracePopover = false
+        isLoadingTrace = false
+        activeTrace = nil
+        traceError = nil
     }
 
     private func setBanner(_ message: String, isError: Bool) {
@@ -1113,28 +1223,51 @@ struct UniversalReviewSidebarView: View {
             .padding(.horizontal, WorkbenchMetrics.spaceMD)
             .padding(.vertical, WorkbenchMetrics.spaceSM)
 
+            Picker("Artifact Filter", selection: $model.sidebarFilter) {
+                Text("All (\(model.packets.count))").tag(UniversalReviewSidebarFilter.all)
+                Text("Attention (\(model.attentionCount))").tag(UniversalReviewSidebarFilter.attention)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.bottom, WorkbenchMetrics.spaceSM)
+
             Divider()
 
-            if model.packets.isEmpty {
+            if model.displayedPackets.isEmpty {
                 VStack(spacing: WorkbenchMetrics.spaceSM) {
                     Spacer(minLength: 0)
-                    Image(systemName: "doc.viewfinder")
-                        .font(.title2)
-                        .foregroundStyle(.tertiary)
-                    Text("No Artifacts")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text("Open a file or bundle to start reviewing.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                    Button {
-                        model.isShowingImporter = true
-                    } label: {
-                        Label("Open…", systemImage: "doc.badge.plus")
+                    if model.sidebarFilter == .attention {
+                        Image(systemName: model.attentionQueue == nil ? "exclamationmark.triangle" : "checkmark.circle")
+                            .font(.title2)
+                            .foregroundStyle(model.attentionQueue == nil ? Color.orange : Color.green)
+                        Text(model.attentionQueue == nil ? "Queue Unavailable" : "All Clear")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(model.attentionQueue == nil ? "Refresh to load the exceptions queue." : "No artifacts need founder attention.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Image(systemName: "doc.viewfinder")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                        Text("No Artifacts")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("Open a file or bundle to start reviewing.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            model.isShowingImporter = true
+                        } label: {
+                            Label("Open…", systemImage: "doc.badge.plus")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                     Spacer(minLength: 0)
                 }
                 .padding(WorkbenchMetrics.spaceLG)
@@ -1142,8 +1275,9 @@ struct UniversalReviewSidebarView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                        ForEach(model.packets, id: \.packetId) { packet in
+                        ForEach(model.displayedPackets, id: \.packetId) { packet in
                             let isSelected = model.activePacket?.packetId == packet.packetId
+                            let attention = model.attentionItem(for: packet.packetId)
                             Button {
                                 Task { await model.selectPacket(packet) }
                             } label: {
@@ -1162,6 +1296,9 @@ struct UniversalReviewSidebarView: View {
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
+                                        if model.sidebarFilter == .attention, let attention {
+                                            attentionReasonStrip(attention)
+                                        }
                                     }
                                     Spacer(minLength: WorkbenchMetrics.spaceXXS)
                                     statusDot(model.checkStatus(for: packet))
@@ -1208,6 +1345,31 @@ struct UniversalReviewSidebarView: View {
         }
     }
 
+    private func attentionReasonStrip(_ item: ReviewAttentionItemV2) -> some View {
+        HStack(spacing: WorkbenchMetrics.spaceXS) {
+            if item.blockingCount > 0 {
+                Text("\(item.blockingCount) blocking")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.red)
+            } else if item.checkFailed {
+                Text("Failed")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.red)
+            }
+            if !item.approved {
+                Text("Unapproved")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.orange)
+            }
+            if item.openIssuesCount > 0 {
+                Text("\(item.openIssuesCount) open")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+    }
+
     private func statusDot(_ status: ReviewCheckStatus) -> some View {
         Circle()
             .fill(status == .pass ? Color.green : (status == .fail ? Color.red : Color.orange))
@@ -1218,6 +1380,41 @@ struct UniversalReviewSidebarView: View {
 /// Pure declarative SwiftUI renderer for live `review-view.v1` Universal Artifact Reviewer packets
 /// backed by `review.v2` RPCs. Zero hardcoded fixtures, zero direct engine imports.
 struct UniversalReviewView: View {
+    static let heroFirstSurfaces: Set<String> = [
+        "image", "icon-layers", "score-staves", "timeline-lanes", "waveform",
+    ]
+
+    static func isHeroFirstSurface(_ surface: String?) -> Bool {
+        guard let surface else { return false }
+        return heroFirstSurfaces.contains(surface)
+    }
+
+    /// Priority ordering for the Founder 1-Page Control Surface (`#377 §2.5`):
+    /// visual surfaces keep the hero artifact first; non-visual/document surfaces surface
+    /// findings, inspector summary, blade actions, and anchored notes above raw `view.items`.
+    static func sectionOrder(for surface: String?) -> [UniversalReviewSection] {
+        if isHeroFirstSurface(surface) {
+            return [
+                .packetHeader,
+                .metricsStrip,
+                .surfaceHero,
+                .inspectorSummary,
+                .bladeActions,
+                .checkFindings,
+                .anchoredNotes,
+            ]
+        }
+        return [
+            .packetHeader,
+            .metricsStrip,
+            .checkFindings,
+            .inspectorSummary,
+            .bladeActions,
+            .anchoredNotes,
+            .surfaceItems,
+        ]
+    }
+
     @Environment(\.displayScale) private var displayScale
     @Bindable var model: UniversalReviewModel
     var showsPacketPicker: Bool = true
@@ -1256,24 +1453,10 @@ struct UniversalReviewView: View {
                 }
                 ScrollView(.vertical) {
                     if let packet = model.activePacket {
-                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceLG) {
-                            packetHeader(packet)
-                            metricsStrip(packet)
-                            if let view = model.activeView {
-                                surfaceRenderer(view, packet: packet)
-                            } else {
-                                missingViewNotice(packet)
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
+                            ForEach(Self.sectionOrder(for: model.activeView?.surface), id: \.self) { section in
+                                sectionView(section, packet: packet)
                             }
-                            if let schema = model.bladeManifest(for: packet.bladeId)?.inspectorSchema,
-                               !schema.sections.isEmpty {
-                                declarativeInspectorSection(schema, packet: packet)
-                            }
-                            if let actions = model.bladeManifest(for: packet.bladeId)?.actions,
-                               !actions.isEmpty {
-                                declarativeActionsBar(actions)
-                            }
-                            findingsSection(packet)
-                            overlaysAndAnchorsSection(packet)
                             if !model.decisions.isEmpty || !model.patches.isEmpty || !model.scars.isEmpty {
                                 historySection
                             }
@@ -1535,7 +1718,235 @@ struct UniversalReviewView: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
+            Button {
+                Task { await model.openTrace(for: packet) }
+            } label: {
+                Label("Trace", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Inspect 1-Operation-ID trace timeline")
+            .popover(isPresented: $model.showTracePopover, arrowEdge: .bottom) {
+                tracePopoverView
+                    .frame(
+                        width: WorkbenchMetrics.tracePopoverWidth,
+                        height: WorkbenchMetrics.tracePopoverHeight
+                    )
+            }
             statusBadge(model.checkStatus(for: packet))
+        }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: UniversalReviewSection, packet: ReviewPacketV2) -> some View {
+        switch section {
+        case .packetHeader:
+            packetHeader(packet)
+        case .metricsStrip:
+            metricsStrip(packet)
+        case .surfaceHero:
+            if let view = model.activeView {
+                surfaceRenderer(view, packet: packet)
+            } else {
+                missingViewNotice(packet)
+            }
+        case .checkFindings:
+            findingsSection(packet)
+        case .inspectorSummary:
+            if let schema = model.bladeManifest(for: packet.bladeId)?.inspectorSchema,
+               !schema.sections.isEmpty {
+                declarativeInspectorSection(schema, packet: packet)
+            }
+        case .bladeActions:
+            if let actions = model.bladeManifest(for: packet.bladeId)?.actions,
+               !actions.isEmpty {
+                declarativeActionsBar(actions)
+            }
+        case .anchoredNotes:
+            overlaysAndAnchorsSection(packet)
+        case .surfaceItems:
+            if let view = model.activeView {
+                collapsibleSurfaceItems(view, packet: packet)
+            } else {
+                missingViewNotice(packet)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func collapsibleSurfaceItems(_ view: ReviewViewIR, packet: ReviewPacketV2) -> some View {
+        if view.items.isEmpty {
+            surfaceRenderer(view, packet: packet)
+        } else {
+            DisclosureGroup(isExpanded: $model.isRawItemsExpanded) {
+                surfaceRenderer(view, packet: packet)
+                    .padding(.top, WorkbenchMetrics.spaceSM)
+            } label: {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Text("Raw View Items")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    Text("\(view.items.count)")
+                        .font(.caption2.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity), in: Capsule())
+                }
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    private var tracePopoverView: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Label("1-ID Trace", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                    .font(.headline)
+                if let matchedBy = model.activeTrace?.matchedBy {
+                    Text(matchedBy)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                Button("Close") {
+                    model.showTracePopover = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            Divider()
+            if model.isLoadingTrace {
+                ProgressView("Loading trace timeline…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.traceError {
+                ContentUnavailableView(
+                    "Trace Unavailable",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(error)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let trace = model.activeTrace {
+                Text("\(trace.outputId) → \(trace.packetId) → \(trace.revisionId)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(WorkbenchMetrics.compactLineLimit)
+                    .textSelection(.enabled)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: WorkbenchMetrics.spaceXS) {
+                        traceStageCount("Revisions", count: trace.revisions.count)
+                        traceStageCount("Checks", count: trace.checkReceipts.count)
+                        traceStageCount("Findings", count: trace.findings.count)
+                        traceStageCount("Patches", count: trace.patches.count)
+                        traceStageCount("Decisions", count: trace.decisions.count)
+                        traceStageCount("Scars", count: trace.scars.count)
+                    }
+                }
+
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                        ForEach(trace.timeline) { event in
+                            HStack(alignment: .top, spacing: WorkbenchMetrics.spaceSM) {
+                                Image(systemName: traceStageSymbol(event.stage))
+                                    .font(.caption)
+                                    .foregroundStyle(traceStageColor(event.stage, status: event.status))
+                                    .frame(width: WorkbenchMetrics.targetIconWidth)
+                                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                                    HStack(spacing: WorkbenchMetrics.spaceXS) {
+                                        Text(event.title)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if let status = event.status, !status.isEmpty {
+                                            Text(status)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(traceStageColor(event.stage, status: status))
+                                        }
+                                    }
+                                    if let detail = event.detail, !detail.isEmpty {
+                                        Text(detail)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(WorkbenchMetrics.compactLineLimit)
+                                    }
+                                    if let ref = event.referenceId, !ref.isEmpty {
+                                        Text(ref)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(WorkbenchMetrics.spaceSM)
+                            .background(
+                                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text("Select an artifact to inspect its trace timeline.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(WorkbenchMetrics.spaceMD)
+    }
+
+    private func traceStageCount(_ label: String, count: Int) -> some View {
+        HStack(spacing: WorkbenchMetrics.spaceXXS) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceSMTight)
+        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity), in: Capsule())
+    }
+
+    private func traceStageSymbol(_ stage: String) -> String {
+        switch stage {
+        case "packet": return "shippingbox"
+        case "revision": return "clock.arrow.circlepath"
+        case "check": return "checkmark.shield"
+        case "finding": return "exclamationmark.triangle"
+        case "anchor": return "pin"
+        case "patch": return "square.and.pencil"
+        case "decision": return "hand.thumbsup"
+        case "scar": return "shield.lefthalf.filled.badge.checkmark"
+        default: return "circle"
+        }
+    }
+
+    private func traceStageColor(_ stage: String, status: String?) -> Color {
+        if let status {
+            let upper = status.uppercased()
+            if upper == "FAIL" || upper == "BLOCKING" || upper == "REJECTED" { return .red }
+            if upper == "PASS" || upper == "APPROVE" || upper == "COMMITTED" || upper == "PROMOTED" { return .green }
+            if upper == "SKIPPED" || upper == "ADVISORY" || upper == "REQUESTCHANGES" { return .orange }
+        }
+        switch stage {
+        case "packet", "revision": return .accentColor
+        default: return .secondary
         }
     }
 
@@ -2649,6 +3060,31 @@ struct UniversalReviewView: View {
             }
         }
         return nil
+    }
+
+    private func attentionReasonStrip(_ item: ReviewAttentionItemV2) -> some View {
+        HStack(spacing: WorkbenchMetrics.spaceXS) {
+            if item.blockingCount > 0 {
+                Text("\(item.blockingCount) blocking")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.red)
+            } else if item.checkFailed {
+                Text("Failed")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.red)
+            }
+            if !item.approved {
+                Text("Unapproved")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.orange)
+            }
+            if item.openIssuesCount > 0 {
+                Text("\(item.openIssuesCount) open")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
     }
 
     private func statusDot(_ status: ReviewCheckStatus) -> some View {

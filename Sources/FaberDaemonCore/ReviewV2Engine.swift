@@ -32,9 +32,22 @@ public struct ReviewV2Engine: Sendable {
             return .failure("daemonRequired", "Start faberd to mutate review artifacts.")
         }
         guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
-            return request.op == .list
-                ? ReviewV2Receipt(packets: [])
-                : .failure("gap", "No review database found. Start faberd first.")
+            switch request.op {
+            case .list:
+                return ReviewV2Receipt(packets: [])
+            case .attention:
+                return ReviewV2Receipt(attention: ReviewAttentionQueueV2(
+                    totalPackets: 0,
+                    attentionCount: 0,
+                    blockingTotal: 0,
+                    openIssuesTotal: 0,
+                    items: []
+                ))
+            case .trace:
+                return .failure("notFound", "No review database found. Start faberd first.")
+            default:
+                return .failure("gap", "No review database found. Start faberd first.")
+            }
         }
         let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
         let artifacts = ArtifactStore(root: paths.artifactsURL)
@@ -95,6 +108,10 @@ public struct ReviewV2Engine: Sendable {
                 return try openArtifact(request)
             case .list:
                 return try listPackets()
+            case .attention:
+                return try getAttention()
+            case .trace:
+                return try getTrace(request)
             case .packet:
                 return try getPacket(request)
             case .context:
@@ -691,6 +708,339 @@ public struct ReviewV2Engine: Sendable {
             return try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(json.utf8))
         }
         return ReviewV2Receipt(packets: packets)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func decodePacketsWithTimestamps(_ rows: [[String?]]) -> [(packet: ReviewPacketV2, createdAtMs: Int64)] {
+        rows.compactMap { row in
+            guard let json = row.first ?? nil,
+                  let pkt = try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(json.utf8)) else {
+                return nil
+            }
+            let ts = (row.count > 1 ? row[1] : nil).flatMap(Int64.init) ?? 0
+            return (pkt, ts)
+        }
+    }
+
+    private func getAttention() throws -> ReviewV2Receipt {
+        let packetRows: [[String?]]
+        let anchorRows: [[String?]]
+        let approvedRows: [[String?]]
+        do {
+            (packetRows, anchorRows, approvedRows) = try ledger.readOnlyQuery {
+                let packets = try ledger.query(sql(31))
+                let openAnchors = try ledger.query(sql(37))
+                let approved = try ledger.query(sql(38))
+                return (packets, openAnchors, approved)
+            }
+        } catch {
+            if ledger.readOnly {
+                return ReviewV2Receipt(attention: ReviewAttentionQueueV2(
+                    totalPackets: 0,
+                    attentionCount: 0,
+                    blockingTotal: 0,
+                    openIssuesTotal: 0,
+                    items: []
+                ))
+            }
+            throw error
+        }
+
+        var latestByOutput: [String: (packet: ReviewPacketV2, createdAtMs: Int64)] = [:]
+        for entry in decodePacketsWithTimestamps(packetRows) {
+            let oid = entry.packet.outputId
+            if let existing = latestByOutput[oid] {
+                if entry.packet.sequence > existing.packet.sequence
+                    || (entry.packet.sequence == existing.packet.sequence && entry.createdAtMs > existing.createdAtMs)
+                    || (entry.packet.sequence == existing.packet.sequence && entry.createdAtMs == existing.createdAtMs && entry.packet.packetId < existing.packet.packetId) {
+                    latestByOutput[oid] = entry
+                }
+            } else {
+                latestByOutput[oid] = entry
+            }
+        }
+
+        var openAnchorCounts: [String: Int] = [:]
+        for row in anchorRows {
+            guard row.count >= 2, let oid = row[0], let count = row[1].flatMap(Int.init) else { continue }
+            openAnchorCounts[oid] = max(0, count)
+        }
+
+        var approvedPairs: Set<String> = []
+        for row in approvedRows {
+            guard row.count >= 2, let oid = row[0], let rev = row[1] else { continue }
+            approvedPairs.insert("\(oid)|\(rev)")
+        }
+
+        var items: [ReviewAttentionItemV2] = []
+        for (oid, entry) in latestByOutput {
+            let pkt = entry.packet
+            let blockingCount = pkt.checkReceipts.reduce(0) { acc, receipt in
+                let foundBlocking = receipt.findings.filter { $0.severity.lowercased() == "blocking" }.count
+                return acc + max(max(0, receipt.blocking), foundBlocking)
+            }
+            let advisoryCount = pkt.checkReceipts.reduce(0) { acc, receipt in
+                let foundAdvisory = receipt.findings.filter { $0.severity.lowercased() != "blocking" }.count
+                return acc + max(max(0, receipt.advisory), foundAdvisory)
+            }
+            let checkFailed = pkt.checkReceipts.contains { $0.status == .fail }
+            let checkStatus: ReviewCheckStatus = checkFailed
+                ? .fail
+                : (pkt.checkReceipts.contains { $0.status == .pass } ? .pass : .skipped)
+            let approved = approvedPairs.contains("\(oid)|\(pkt.revisionId)")
+            let openIssuesCount = openAnchorCounts[oid] ?? 0
+
+            var reasons: [String] = []
+            if blockingCount > 0 { reasons.append("blocking") }
+            if checkFailed { reasons.append("check_failed") }
+            if !approved { reasons.append("unapproved") }
+            if openIssuesCount > 0 { reasons.append("open_issues") }
+            guard !reasons.isEmpty else { continue }
+
+            items.append(ReviewAttentionItemV2(
+                packet: pkt,
+                blockingCount: blockingCount,
+                advisoryCount: advisoryCount,
+                checkStatus: checkStatus,
+                checkFailed: checkFailed,
+                approved: approved,
+                openIssuesCount: openIssuesCount,
+                reasons: reasons,
+                createdAtMs: entry.createdAtMs
+            ))
+        }
+
+        items.sort { lhs, rhs in
+            if lhs.blockingCount != rhs.blockingCount {
+                return lhs.blockingCount > rhs.blockingCount
+            }
+            if lhs.checkFailed != rhs.checkFailed {
+                return lhs.checkFailed
+            }
+            if lhs.createdAtMs != rhs.createdAtMs {
+                return lhs.createdAtMs > rhs.createdAtMs
+            }
+            return lhs.packet.packetId < rhs.packet.packetId
+        }
+
+        let queue = ReviewAttentionQueueV2(
+            totalPackets: latestByOutput.count,
+            attentionCount: items.count,
+            blockingTotal: items.reduce(0) { $0 + $1.blockingCount },
+            openIssuesTotal: items.reduce(0) { $0 + $1.openIssuesCount },
+            items: items
+        )
+        return ReviewV2Receipt(
+            message: "\(queue.attentionCount) of \(queue.totalPackets) artifact(s) need attention.",
+            packets: items.map(\.packet),
+            attention: queue
+        )
+    }
+
+    private func getTrace(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        let explicitPacketId = Self.nonEmpty(request.packetId)
+        let explicitRevisionId = Self.nonEmpty(request.revisionId)
+        let explicitOutputId = Self.nonEmpty(request.outputId)
+        let genericTraceId = Self.nonEmpty(request.traceId)
+        guard explicitPacketId != nil || explicitRevisionId != nil || explicitOutputId != nil || genericTraceId != nil else {
+            return .failure("invalidRequest", "trace requires outputId, packetId, revisionId, or traceId.")
+        }
+
+        let queryId = explicitPacketId ?? explicitRevisionId ?? explicitOutputId ?? genericTraceId!
+        let matched: (entry: (packet: ReviewPacketV2, createdAtMs: Int64), matchedBy: String)?
+        do {
+            matched = try ledger.readOnlyQuery { () -> ((packet: ReviewPacketV2, createdAtMs: Int64), String)? in
+                if let pid = explicitPacketId {
+                    let rows = try ledger.query(sql(39), [pid])
+                    guard let entry = decodePacketsWithTimestamps(rows).first else { return nil }
+                    if let expectedOid = explicitOutputId, entry.packet.outputId != expectedOid { return nil }
+                    if let expectedRev = explicitRevisionId, entry.packet.revisionId != expectedRev { return nil }
+                    return (entry, "packetId")
+                }
+                if let rid = explicitRevisionId {
+                    let rows = try ledger.query(sql(32), [rid])
+                    guard let entry = decodePacketsWithTimestamps(rows).first else { return nil }
+                    if let expectedOid = explicitOutputId, entry.packet.outputId != expectedOid { return nil }
+                    return (entry, "revisionId")
+                }
+                if let oid = explicitOutputId {
+                    let rows = try ledger.query(sql(33), [oid])
+                    guard let entry = decodePacketsWithTimestamps(rows).last else { return nil }
+                    return (entry, "outputId")
+                }
+                if let tid = genericTraceId {
+                    if let entry = decodePacketsWithTimestamps(try ledger.query(sql(33), [tid])).last {
+                        return (entry, "outputId")
+                    }
+                    if let entry = decodePacketsWithTimestamps(try ledger.query(sql(39), [tid])).first {
+                        return (entry, "packetId")
+                    }
+                    if let entry = decodePacketsWithTimestamps(try ledger.query(sql(32), [tid])).first {
+                        return (entry, "revisionId")
+                    }
+                }
+                return nil
+            }
+        } catch {
+            if ledger.readOnly {
+                return .failure("notFound", "No review trace found for '\(queryId)'.")
+            }
+            throw error
+        }
+
+        guard let (focusEntry, matchedBy) = matched else {
+            return .failure("notFound", "No review trace found for '\(queryId)'.")
+        }
+
+        let pkt = focusEntry.packet
+        let (revisionRows, decisionRows, patchRows, scarRows) = try ledger.readOnlyQuery {
+            (
+                try ledger.query(sql(33), [pkt.outputId]),
+                try ledger.query(sql(34), [pkt.outputId]),
+                try ledger.query(sql(35), [pkt.outputId]),
+                try ledger.query(sql(36), [pkt.outputId])
+            )
+        }
+        let revisionsWithTs = decodePacketsWithTimestamps(revisionRows)
+        let revisions = revisionsWithTs.map(\.packet)
+        let anchors = try loadAnchors(outputId: pkt.outputId)
+        let decisions: [ReviewDecisionRecord] = decisionRows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewDecisionRecord.self, from: Data(s.utf8))
+        }
+        let patches: [ReviewPatchRecord] = patchRows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewPatchRecord.self, from: Data(s.utf8))
+        }
+        let scars: [ReviewScarRecord] = scarRows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewScarRecord.self, from: Data(s.utf8))
+        }
+        let findings = ReviewFindingV2.disambiguated(pkt.checkReceipts.flatMap(\.findings))
+
+        var timeline: [ReviewTraceEventV2] = [
+            ReviewTraceEventV2(
+                id: "packet:\(pkt.packetId)",
+                stage: "packet",
+                timestampMs: focusEntry.createdAtMs,
+                title: pkt.sourceTitle ?? pkt.packetId,
+                detail: "Output \(pkt.outputId) · Blade \(pkt.bladeId) · Round \(pkt.round)",
+                status: pkt.checkReceipts.first?.status.rawValue,
+                referenceId: pkt.packetId
+            ),
+        ]
+        for rev in revisionsWithTs {
+            timeline.append(ReviewTraceEventV2(
+                id: "revision:\(rev.packet.packetId)",
+                stage: "revision",
+                timestampMs: rev.createdAtMs,
+                title: "Revision \(rev.packet.revisionId) (#\(rev.packet.sequence))",
+                detail: "Source \(rev.packet.sourceRef.digest.prefix(12))… · \(rev.packet.sourceRef.mediaType)",
+                status: rev.packet.packetId == pkt.packetId ? "CURRENT" : nil,
+                referenceId: rev.packet.revisionId
+            ))
+        }
+        for (idx, receipt) in pkt.checkReceipts.enumerated() {
+            let summary = receipt.summary ?? "\(receipt.blocking) blocking, \(receipt.advisory) advisory"
+            timeline.append(ReviewTraceEventV2(
+                id: "check:\(pkt.packetId):\(idx)",
+                stage: "check",
+                timestampMs: focusEntry.createdAtMs,
+                title: "Check \(receipt.source)",
+                detail: summary,
+                status: receipt.status.rawValue,
+                referenceId: String(receipt.digest.prefix(12))
+            ))
+        }
+        for finding in findings {
+            timeline.append(ReviewTraceEventV2(
+                id: "finding:\(finding.id)",
+                stage: "finding",
+                timestampMs: focusEntry.createdAtMs,
+                title: finding.ruleId ?? finding.id,
+                detail: finding.anchor.map { "\(finding.message) [\($0)]" } ?? finding.message,
+                status: finding.severity.uppercased(),
+                referenceId: finding.anchor ?? finding.id
+            ))
+        }
+        for anchor in anchors {
+            timeline.append(ReviewTraceEventV2(
+                id: "anchor:\(anchor.anchorId)",
+                stage: "anchor",
+                timestampMs: anchor.createdAtMs,
+                title: "Anchor (\(anchor.scheme))",
+                detail: "\(anchor.note) [\(anchor.uri)]",
+                status: anchor.status.uppercased(),
+                referenceId: anchor.anchorId
+            ))
+        }
+        for patch in patches {
+            timeline.append(ReviewTraceEventV2(
+                id: "patch:\(patch.patchId)",
+                stage: "patch",
+                timestampMs: nil,
+                title: "Patch \(patch.opName)",
+                detail: patch.previewSummary,
+                status: patch.committed ? "COMMITTED" : "DRY_RUN",
+                referenceId: patch.patchId
+            ))
+        }
+        for decision in decisions {
+            timeline.append(ReviewTraceEventV2(
+                id: "decision:\(decision.decisionId)",
+                stage: "decision",
+                timestampMs: decision.createdAtMs,
+                title: "Decision \(decision.action)",
+                detail: decision.note.isEmpty ? "Actor \(decision.actor) · Round \(decision.round)" : "\(decision.note) (\(decision.actor))",
+                status: decision.action.uppercased(),
+                referenceId: decision.decisionId
+            ))
+        }
+        for scar in scars {
+            timeline.append(ReviewTraceEventV2(
+                id: "scar:\(scar.scarId)",
+                stage: "scar",
+                timestampMs: nil,
+                title: "Scar \(scar.ruleId)",
+                detail: scar.appliedTo.map { "\(scar.ruleTier) → \($0)" } ?? scar.detail,
+                status: scar.status.uppercased(),
+                referenceId: scar.scarId
+            ))
+        }
+
+        let trace = ReviewTraceV2(
+            queryId: queryId,
+            matchedBy: matchedBy,
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            sourceTitle: pkt.sourceTitle,
+            packet: pkt,
+            revisions: revisions,
+            checkReceipts: pkt.checkReceipts,
+            findings: findings,
+            anchors: anchors,
+            patches: patches,
+            decisions: decisions,
+            scars: scars,
+            timeline: timeline
+        )
+        return ReviewV2Receipt(
+            message: "Resolved trace for '\(queryId)' via \(matchedBy).",
+            packet: pkt,
+            anchors: anchors,
+            decisions: decisions,
+            patches: patches,
+            scars: scars,
+            trace: trace
+        )
     }
 
     private func markAnchor(_ request: ReviewV2Request) throws -> ReviewV2Receipt {

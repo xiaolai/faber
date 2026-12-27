@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "84404e3d9e931a9e73b982acb25ffef6ab388990dbaed218a6e49e2f6ece9984"
+    "sha256": "db125e0eb16071de7e8a777870417da9736ca041ad97aea707324e51ce6ee7ae"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -172,7 +172,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes 20-registered / 19-enabled MCP schemas (faber_design_source staged) including review.v2 read/run schema parity while keeping accessClass==0 ops local-only (#3286).",
     "role": "contract",
-    "sha256": "a31d071d1c1ca3e1c324d9a1ab365d570845bfae38668ae9c30319f79cf05ecb"
+    "sha256": "819b234e55362d736b0a25998b9bd340b7101b575a3a1dcc2ff55b7b219470f2"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -232,7 +232,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "5670724480d707bcd1006a29feb6dce085e749c7dae76b969c3d3100f306912a"
+    "sha256": "8851a1eb892f686665d01602cdc7784e2487236a08bb507b845385f8258108c8"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",
@@ -677,7 +677,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "f43a583ad3cdacc265ec49bb60a5120c44208dc29bc8acca8ea72f088ad62677"
+    "sha256": "380b1b6ceedc91af39dcfdc5abeec31cca130a512cb334dce62ac852baa4820f"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -907,7 +907,7 @@
   "Sources/FaberPluginHostUI/FaberHostMetrics.swift": {
     "reason": "Stores visual note measurements.",
     "role": "presentation",
-    "sha256": "18d17bc1d8636d307858c745ee4588f677f1a8a564b639f85494daee4d984d6e"
+    "sha256": "669735518bfbcb35b3be9c576cea4aa3f57dddbd391e63ef444135b9a63a908a"
   },
   "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": {
     "reason": "Native macOS bookmark, system permission and settings integrations.",
@@ -1567,7 +1567,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "d48778981dbe33b22a98eb15100a10dcb608f998cb97d910500952b751191be1"
+    "sha256": "c2284f369296f9e1c2a994aefaaa2c5d984ee1020e96073327b37b42e6d247c7"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",

@@ -26,6 +26,8 @@ enum ReviewCommands {
           faber review open /absolute/path/to/artwork.png --json
           faber review open /absolute/path/to/artifact.{md,pdf,diff,icon,musicxml,score.json,otio,wav} --json
           faber review blades --json
+          faber review attention [--json]
+          faber review trace <id> [--json]
           faber review packet --request '{"outputId":"OUT"}' --json
           faber review blade new <name> [--template python|rust|swift] [--dir <path>] [--name <label>] [--json]
           faber review blade init <id> --dir <path> [--name <label>]
@@ -106,6 +108,8 @@ enum ReviewCommands {
                 throw Failure.invalid("Request op must match the review subcommand.")
             }
             fields = object
+        } else if args.count == 1, first == "trace", !args[0].hasPrefix("--") {
+            fields = ["schema": "review.v2", "traceId": args[0]]
         } else if args.count == 1, first == "open", args[0].hasPrefix("/") {
             let ext = URL(fileURLWithPath: args[0]).pathExtension.lowercased()
             if ext == "png" {
@@ -229,9 +233,22 @@ enum ReviewCommands {
             do {
                 let paths = DaemonPaths.standard
                 guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
-                    return outputV2(request.op == .list
-                        ? ReviewV2Receipt(packets: [])
-                        : .failure("gap", "No review database found at \(paths.databaseURL.path). Start faberd first."))
+                    switch request.op {
+                    case .list:
+                        return outputV2(ReviewV2Receipt(packets: []))
+                    case .attention:
+                        return outputV2(ReviewV2Receipt(attention: ReviewAttentionQueueV2(
+                            totalPackets: 0,
+                            attentionCount: 0,
+                            blockingTotal: 0,
+                            openIssuesTotal: 0,
+                            items: []
+                        )))
+                    case .trace:
+                        return outputV2(.failure("notFound", "No review database found at \(paths.databaseURL.path). Start faberd first."))
+                    default:
+                        return outputV2(.failure("gap", "No review database found at \(paths.databaseURL.path). Start faberd first."))
+                    }
                 }
                 let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
                 let artifacts = ArtifactStore(root: paths.artifactsURL)

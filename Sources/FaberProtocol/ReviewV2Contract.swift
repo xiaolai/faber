@@ -182,6 +182,8 @@ public enum ReviewV2Op: String, Codable, CaseIterable, Sendable {
     case mark
     case list
     case context
+    case attention
+    case trace
 
     public var tag: UInt8 {
         switch self {
@@ -197,6 +199,8 @@ public enum ReviewV2Op: String, Codable, CaseIterable, Sendable {
         case .prefer: 25
         case .patch: 26
         case .promoteScar: 27
+        case .attention: 28
+        case .trace: 29
         }
     }
 
@@ -945,6 +949,146 @@ public struct MochieAnchorChip: Codable, Equatable, Sendable {
     }
 }
 
+public struct ReviewAttentionItemV2: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { packet.packetId }
+    public var packet: ReviewPacketV2
+    public var blockingCount: Int
+    public var advisoryCount: Int
+    public var checkStatus: ReviewCheckStatus
+    public var checkFailed: Bool
+    public var approved: Bool
+    public var openIssuesCount: Int
+    public var reasons: [String]
+    public var createdAtMs: Int64
+
+    public init(
+        packet: ReviewPacketV2,
+        blockingCount: Int,
+        advisoryCount: Int,
+        checkStatus: ReviewCheckStatus,
+        checkFailed: Bool,
+        approved: Bool,
+        openIssuesCount: Int,
+        reasons: [String],
+        createdAtMs: Int64
+    ) {
+        self.packet = packet
+        self.blockingCount = blockingCount
+        self.advisoryCount = advisoryCount
+        self.checkStatus = checkStatus
+        self.checkFailed = checkFailed
+        self.approved = approved
+        self.openIssuesCount = openIssuesCount
+        self.reasons = reasons
+        self.createdAtMs = createdAtMs
+    }
+}
+
+public struct ReviewAttentionQueueV2: Codable, Equatable, Sendable {
+    public var totalPackets: Int
+    public var attentionCount: Int
+    public var blockingTotal: Int
+    public var openIssuesTotal: Int
+    public var items: [ReviewAttentionItemV2]
+
+    public init(
+        totalPackets: Int,
+        attentionCount: Int,
+        blockingTotal: Int,
+        openIssuesTotal: Int,
+        items: [ReviewAttentionItemV2]
+    ) {
+        self.totalPackets = totalPackets
+        self.attentionCount = attentionCount
+        self.blockingTotal = blockingTotal
+        self.openIssuesTotal = openIssuesTotal
+        self.items = items
+    }
+}
+
+public struct ReviewTraceEventV2: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var stage: String // "packet" | "revision" | "check" | "finding" | "anchor" | "patch" | "decision" | "scar"
+    public var timestampMs: Int64?
+    public var title: String
+    public var detail: String?
+    public var status: String?
+    public var referenceId: String?
+
+    public init(
+        id: String,
+        stage: String,
+        timestampMs: Int64? = nil,
+        title: String,
+        detail: String? = nil,
+        status: String? = nil,
+        referenceId: String? = nil
+    ) {
+        self.id = id
+        self.stage = stage
+        self.timestampMs = timestampMs
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.referenceId = referenceId
+    }
+}
+
+public struct ReviewTraceV2: Codable, Equatable, Sendable {
+    public var queryId: String
+    public var matchedBy: String // "outputId" | "packetId" | "revisionId"
+    public var outputId: String
+    public var packetId: String
+    public var revisionId: String
+    public var bladeId: String
+    public var sourceTitle: String?
+    public var packet: ReviewPacketV2
+    public var revisions: [ReviewPacketV2]
+    public var checkReceipts: [ReviewCheckReceiptV2]
+    public var findings: [ReviewFindingV2]
+    public var anchors: [ReviewAnchorRecord]
+    public var patches: [ReviewPatchRecord]
+    public var decisions: [ReviewDecisionRecord]
+    public var scars: [ReviewScarRecord]
+    public var timeline: [ReviewTraceEventV2]
+
+    public init(
+        queryId: String,
+        matchedBy: String,
+        outputId: String,
+        packetId: String,
+        revisionId: String,
+        bladeId: String,
+        sourceTitle: String? = nil,
+        packet: ReviewPacketV2,
+        revisions: [ReviewPacketV2] = [],
+        checkReceipts: [ReviewCheckReceiptV2] = [],
+        findings: [ReviewFindingV2] = [],
+        anchors: [ReviewAnchorRecord] = [],
+        patches: [ReviewPatchRecord] = [],
+        decisions: [ReviewDecisionRecord] = [],
+        scars: [ReviewScarRecord] = [],
+        timeline: [ReviewTraceEventV2] = []
+    ) {
+        self.queryId = queryId
+        self.matchedBy = matchedBy
+        self.outputId = outputId
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.bladeId = bladeId
+        self.sourceTitle = sourceTitle
+        self.packet = packet
+        self.revisions = revisions
+        self.checkReceipts = checkReceipts
+        self.findings = findings
+        self.anchors = anchors
+        self.patches = patches
+        self.decisions = decisions
+        self.scars = scars
+        self.timeline = timeline
+    }
+}
+
 public struct ReviewV2Request: Codable, Equatable, Sendable {
     public var schema: String? = "review.v2"
     public var op: ReviewV2Op
@@ -952,6 +1096,7 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
     public var outputId: String?
     public var packetId: String?
     public var revisionId: String?
+    public var traceId: String?
     public var issueId: String?
     public var bladeId: String?
     public var path: String?
@@ -984,6 +1129,7 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
         outputId: String? = nil,
         packetId: String? = nil,
         revisionId: String? = nil,
+        traceId: String? = nil,
         issueId: String? = nil,
         bladeId: String? = nil,
         path: String? = nil,
@@ -1016,6 +1162,7 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
         self.outputId = outputId
         self.packetId = packetId
         self.revisionId = revisionId
+        self.traceId = traceId
         self.issueId = issueId
         self.bladeId = bladeId
         self.path = path
@@ -1063,6 +1210,8 @@ public struct ReviewV2Receipt: Codable, Equatable, Sendable {
     public var scars: [ReviewScarRecord]
     public var anchorChip: MochieAnchorChip?
     public var repairHint: String?
+    public var attention: ReviewAttentionQueueV2?
+    public var trace: ReviewTraceV2?
 
     public init(
         ok: Bool = true,
@@ -1081,7 +1230,9 @@ public struct ReviewV2Receipt: Codable, Equatable, Sendable {
         scar: ReviewScarRecord? = nil,
         scars: [ReviewScarRecord] = [],
         anchorChip: MochieAnchorChip? = nil,
-        repairHint: String? = nil
+        repairHint: String? = nil,
+        attention: ReviewAttentionQueueV2? = nil,
+        trace: ReviewTraceV2? = nil
     ) {
         self.schema = "review.v2"
         self.ok = ok
@@ -1101,6 +1252,8 @@ public struct ReviewV2Receipt: Codable, Equatable, Sendable {
         self.scars = scars
         self.anchorChip = anchorChip
         self.repairHint = repairHint
+        self.attention = attention
+        self.trace = trace
     }
 
     public static func failure(_ code: String, _ message: String, retry: Bool = false, recovery: String = "") -> Self {
