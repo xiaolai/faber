@@ -604,7 +604,7 @@ struct VirtualizationAndMailboxTests {
             .appendingPathComponent("faber-macos-retry-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: tmpOut) }
 
-        let cap = try adapter.capture(outputPath: tmpOut.path, session: session)
+        let cap = try adapter.capture(outputPath: tmpOut.path, allowHostWindow: true, session: session)
         #expect(cap.ok)
         #expect(cap.bytes == fakePNG.count)
         #expect(state.resolveAttempts == 2)
@@ -634,7 +634,7 @@ struct VirtualizationAndMailboxTests {
             }
         )
         #expect(throws: LiveRuntimeError.self) {
-            _ = try failingAdapter.capture(outputPath: tmpOut.path, session: session)
+            _ = try failingAdapter.capture(outputPath: tmpOut.path, allowHostWindow: true, session: session)
         }
         #expect(emptyState.resolveAttempts == 2)
     }

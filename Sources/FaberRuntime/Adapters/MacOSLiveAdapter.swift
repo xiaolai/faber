@@ -269,6 +269,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public let executor: any RuntimeCommandExecutor
     public let activationSettleMilliseconds: Int
     public let localWindowIDResolver: (@Sendable (String) -> Int?)?
+    let tartLauncher: (@Sendable (RuntimeCommandSpec) throws -> TartLaunchHandle)?
+    let tartLaunchTimeout: TimeInterval
+    let tartLaunchPollInterval: TimeInterval
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -278,6 +281,25 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         self.executor = executor
         self.activationSettleMilliseconds = max(0, activationSettleMilliseconds)
         self.localWindowIDResolver = localWindowIDResolver
+        self.tartLauncher = nil
+        self.tartLaunchTimeout = 60
+        self.tartLaunchPollInterval = 0.2
+    }
+
+    package init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        activationSettleMilliseconds: Int = 600,
+        localWindowIDResolver: (@Sendable (String) -> Int?)? = nil,
+        tartLauncher: (@Sendable (RuntimeCommandSpec) throws -> TartLaunchHandle)?,
+        tartLaunchTimeout: TimeInterval = 60,
+        tartLaunchPollInterval: TimeInterval = 0.2
+    ) {
+        self.executor = executor
+        self.activationSettleMilliseconds = max(0, activationSettleMilliseconds)
+        self.localWindowIDResolver = localWindowIDResolver
+        self.tartLauncher = tartLauncher
+        self.tartLaunchTimeout = max(0, tartLaunchTimeout)
+        self.tartLaunchPollInterval = max(0.005, tartLaunchPollInterval)
     }
 
     // MARK: - Probe
@@ -422,15 +444,20 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let isAlreadyRunning = isTartVMRunning(vmName: vmName, host: nil)
         if !isAlreadyRunning {
             let startSpec = try buildStartCommand(vmName: vmName, host: nil)
-            if executor is ProcessCommandExecutor {
+            if executor is ProcessCommandExecutor || tartLauncher != nil {
                 // Tart stays attached for the VM lifetime. Return only when
-                // the named headless guest is observed running.
-                let alive = try ProcessCommandExecutor.launchTart(startSpec)
-                let deadline = ContinuousClock.now + .seconds(60)
-                while alive() && !isTartVMRunning(vmName: vmName, host: nil) && ContinuousClock.now < deadline {
-                    Thread.sleep(forTimeInterval: 0.2)
+                // the named headless guest is observed running; terminate and
+                // reap our launched child if confirmation fails or times out.
+                let launch = tartLauncher ?? ProcessCommandExecutor.launchTartHandle
+                let handle = try launch(startSpec)
+                let deadline = ContinuousClock.now + .milliseconds(Int((tartLaunchTimeout * 1000).rounded()))
+                var confirmedRunning = isTartVMRunning(vmName: vmName, host: nil)
+                while handle.isRunning() && !confirmedRunning && ContinuousClock.now < deadline {
+                    Thread.sleep(forTimeInterval: tartLaunchPollInterval)
+                    confirmedRunning = isTartVMRunning(vmName: vmName, host: nil)
                 }
-                guard alive(), isTartVMRunning(vmName: vmName, host: nil) else {
+                guard handle.isRunning(), confirmedRunning else {
+                    _ = handle.stop()
                     throw LiveRuntimeError.ioFailed("Tart did not confirm the guest launch.")
                 }
             } else {
@@ -457,6 +484,83 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    public func stop(session: LiveSession) throws -> LiveActionReceipt {
+        let cleanHost = try sessionHost(session).map(RuntimeInputSanitizer.validateRemoteHost)
+        if let cleanHost {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: session.sessionId,
+                action: "stop",
+                detail: "Detached remote macOS session '\(session.sessionId)' on host '\(cleanHost)'.",
+                commands: []
+            )
+        }
+
+        let mode = session.metadata["mode"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if mode == "local-window" {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: session.sessionId,
+                action: "stop",
+                detail: "Stopped local macOS window capture session '\(session.sessionId)' without invoking tart.",
+                commands: []
+            )
+        }
+
+        guard mode == "vz-vm" else {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: session.sessionId,
+                action: "stop",
+                detail: "Detached local macOS session '\(session.sessionId)' (mode=\(mode ?? "unknown")); no VM stopped.",
+                commands: []
+            )
+        }
+
+        let rawVMName = [session.metadata["vmName"], session.device]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        guard let rawVMName else {
+            throw LiveRuntimeError.invalidInput(
+                "Cannot stop macOS vz-vm session '\(session.sessionId)': missing vmName."
+            )
+        }
+        let vmName = try RuntimeInputSanitizer.validateDeviceIdentifier(rawVMName)
+
+        let prober = ToolProber(executor: executor)
+        guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: session.sessionId,
+                action: "stop",
+                detail: "Detached macOS VM session '\(session.sessionId)' ('\(vmName)'); tart is unavailable.",
+                commands: []
+            )
+        }
+
+        let stopSpec = try buildStopCommand(vmName: vmName, host: nil)
+        let out = try executor.execute(stopSpec)
+        if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("not running") {
+            throw LiveRuntimeError.commandFailed(
+                command: stopSpec.displayString,
+                exitCode: out.exitCode,
+                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        return LiveActionReceipt(
+            ok: true,
+            platform: .macos,
+            sessionId: session.sessionId,
+            action: "stop",
+            detail: "Stopped macOS VM session '\(session.sessionId)' ('\(vmName)').",
+            commands: [stopSpec.displayString]
+        )
+    }
+
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
         if let cleanHost {
@@ -469,35 +573,13 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 commands: []
             )
         }
-
-        let prober = ToolProber(executor: executor)
-        guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
-            return LiveActionReceipt(
-                ok: true,
-                platform: .macos,
-                sessionId: sessionId,
-                action: "stop",
-                detail: "Stopped local macOS window capture session '\(sessionId)'.",
-                commands: []
-            )
-        }
-
-        let stopSpec = try buildStopCommand(vmName: Self.defaultVMName, host: nil)
-        let out = try executor.execute(stopSpec)
-        if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("not running") {
-            throw LiveRuntimeError.commandFailed(
-                command: stopSpec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
         return LiveActionReceipt(
             ok: true,
             platform: .macos,
             sessionId: sessionId,
             action: "stop",
-            detail: "Stopped macOS VM session '\(sessionId)'.",
-            commands: [stopSpec.displayString]
+            detail: "Detached local macOS session '\(sessionId)' without stopping any VM (use stop(session:) with mode='vz-vm' and vmName to stop a specific VM).",
+            commands: []
         )
     }
 
@@ -508,6 +590,24 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         deepLink: String,
         fixture: String?,
         theme: LiveTheme?,
+        session: LiveSession?
+    ) throws -> LiveActionReceipt {
+        try navigate(
+            route: route,
+            deepLink: deepLink,
+            fixture: fixture,
+            theme: theme,
+            allowHostWindow: false,
+            session: session
+        )
+    }
+
+    public func navigate(
+        route: RouteDefinition,
+        deepLink: String,
+        fixture: String?,
+        theme: LiveTheme?,
+        allowHostWindow: Bool,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
         var executed: [String] = []
@@ -533,7 +633,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session)
+        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session, allowHostWindow: allowHostWindow)
 
         if let theme {
             let themeSpec = try buildThemeCommand(
@@ -564,6 +664,14 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Input
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+        try input(action: action, allowHostWindow: false, session: session)
+    }
+
+    public func input(
+        action: LiveInputAction,
+        allowHostWindow: Bool,
+        session: LiveSession?
+    ) throws -> LiveActionReceipt {
         if case .wait(let ms) = action {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "macOS live surface")
         }
@@ -595,7 +703,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session)
+        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session, allowHostWindow: allowHostWindow)
         let spec = try buildInputCommand(action: action, host: effectiveTargetHost)
         try executor.executeChecked(spec)
 
@@ -615,6 +723,22 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         bundleId: String? = nil,
         title: String? = nil,
         maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        try axTree(
+            bundleId: bundleId,
+            title: title,
+            maxDepth: maxDepth,
+            allowHostWindow: false,
+            session: session
+        )
+    }
+
+    public func axTree(
+        bundleId: String? = nil,
+        title: String? = nil,
+        maxDepth: Int? = nil,
+        allowHostWindow: Bool,
         session: LiveSession?
     ) throws -> LiveAXTreeReceipt {
         let clampedDepth = max(1, min(16, maxDepth ?? 8))
@@ -653,7 +777,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        let targetHost = try resolveIsolatedTargetHost(session: session)
+        let targetHost = try resolveIsolatedTargetHost(session: session, allowHostWindow: allowHostWindow)
         if targetHost == nil {
             guard let localTree = Self.nativeLocalAXTree(bundleId: resolvedBundleId, title: title, maxDepth: clampedDepth) else {
                 throw LiveRuntimeError.invalidInput(
@@ -693,7 +817,15 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Capture
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let targetHost = try resolveIsolatedTargetHost(session: session)
+        try capture(outputPath: outputPath, allowHostWindow: false, session: session)
+    }
+
+    public func capture(
+        outputPath: String,
+        allowHostWindow: Bool,
+        session: LiveSession?
+    ) throws -> LiveCaptureReceipt {
+        let targetHost = try resolveIsolatedTargetHost(session: session, allowHostWindow: allowHostWindow)
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -1377,16 +1509,17 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
     }
 
-    /// Ensures non-remote macOS actions never touch the host desktop unless `--allow-host-window` is enabled.
+    /// Ensures non-remote macOS actions never touch the host desktop unless explicit per-request `allowHostWindow` is enabled.
+    /// Sticky `session.metadata["allowHostWindow"]` is NEVER conflated with explicit per-request consent.
     /// Returns the SSH target host (`remoteHost` or isolated Tart guest IP) or `nil` ONLY when explicit `allowHostWindow` opt-in is set.
-    private func resolveIsolatedTargetHost(session: LiveSession?) throws -> String? {
+    func resolveIsolatedTargetHost(session: LiveSession?, allowHostWindow: Bool = false) throws -> String? {
         let remoteHost = sessionHost(session)
         let hasSessionAllowHost = session?.metadata["allowHostWindow"] == "1"
         let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
             opMutates: false,
-            targetKind: remoteHost != nil ? .remote : (hasSessionAllowHost ? .hostBound : .guest),
+            targetKind: remoteHost != nil ? .remote : (allowHostWindow ? .hostBound : .guest),
             sessionMetaAllowHost: hasSessionAllowHost,
-            reqExplicitHostConsent: InteractionPolicy.allowsHost(optedIn: hasSessionAllowHost)
+            reqExplicitHostConsent: InteractionPolicy.allowsHost(optedIn: allowHostWindow)
         )
         switch AdapterWorkflow.macTarget(
             remote: hostDecision == .remote,

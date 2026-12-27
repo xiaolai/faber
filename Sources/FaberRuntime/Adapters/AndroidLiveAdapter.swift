@@ -652,7 +652,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
         case .type(let text, _):
             let clean = try RuntimeInputSanitizer.validateTextInput(text)
-            let escaped = RuntimeInputSanitizer.escapeForADBInputText(clean)
+            let escaped = try RuntimeInputSanitizer.escapeForADBInputText(clean)
             return try buildADBCommand(
                 device: device,
                 args: ["shell", "input", "text", escaped],

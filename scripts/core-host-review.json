@@ -1645,14 +1645,14 @@
     "sha256": "669233932448a44c53df2a5e95f3913ada57863f3dfd1869efb3ec177391dc80"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232).",
+    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232). Propagate throwing escapeForADBInputText control-char rejections (#3409).",
     "role": "adapter",
-    "sha256": "93e3a403cb095095b301af7239c774fbc055a29ad376a0af5ebaae2682f7f887"
+    "sha256": "c222f458982de948d5bc13294abd55ae185add64dbb9c88cdc8bbda28550e839"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
+    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232). Single-quote inputText and reject CR/LF, and append/parse fail-closed __FABER_RC__ exit marker on posture shell commands (#3409).",
     "role": "adapter",
-    "sha256": "124fbdca5ea39210b83a47d2707935b619ce239fa75623be3983850cabaff330"
+    "sha256": "4ca7cc885b53c518121f54fb8cc48acde61f68522c58759cf230add51ccfdbd7"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
@@ -1675,9 +1675,9 @@
     "sha256": "53c0501fc20175b953c620e10a3eaeab4a7b23d8f88521f795603706fb4fc899"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
-    "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects.",
+    "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects. Terminate/reap Tart launch handle on timeout/failure, scope stop(session:) strictly to vz-vm vmName without default fallback, and require explicit per-request allowHostWindow (#3409).",
     "role": "adapter",
-    "sha256": "dd8ebe64bcdd5f1724853b390536ecf07231ba604880aa0ea5a4d55807ad2e34"
+    "sha256": "058e624b78f7111a50d8b584899691306e4cf7683e7b050abf09490b27e2b20f"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
@@ -1695,9 +1695,9 @@
     "sha256": "e81322c6e14e277a8145700fb52e6d2d66d06be70dfd6b084af12d1c28b81f0a"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
-    "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
+    "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes. Threads explicit per-request allowHostWindow into MacOSLiveAdapter.capture (#3409).",
     "role": "adapter",
-    "sha256": "d482f009e2f57913e3e4e1b14935eb6dec7655c0507b414bf2efdd7949e52f28"
+    "sha256": "d6ea3e0682d8c4469c4bb3b5fede54947ac06a506885ecdfbbab52c12d3e4871"
   },
   "Sources/FaberRuntime/Discovery/BonjourPeerBrowser.swift": {
     "reason": "Read-only Network.framework NWBrowser wrapper discovering _ssh._tcp and _rfb._tcp LAN peers with mockable protocol and zero auto-connects.",
@@ -1795,19 +1795,19 @@
     "sha256": "1dcee59ef5cb862f4869fa7545518ffab4303e9da40fb59a3ed54819af8ca6c7"
   },
   "Sources/FaberRuntime/LiveFlowRunner.swift": {
-    "reason": "Executes native input and capture steps, requiring real UI observation (observedLayout/layout) instead of posture-table lookup for layout assertions.",
+    "reason": "Executes native input and capture steps, requiring real UI observation (observedLayout/layout) instead of posture-table lookup for layout assertions. Threads explicit per-request allowHostWindow into MacOSLiveAdapter.capture (#3409).",
     "role": "adapter",
-    "sha256": "c096b12044c90944e2016e69f3f47d20a700769f084711230322b12043a250fb"
+    "sha256": "f25f7c8a2a497b33c04c1427e2d8499fef1042b18255c121db0dd1f4331eacb1"
   },
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
-    "reason": "Adapter registry; detaches bare_metal_ssh and physical mobile sessions (including sole physical iPhones) without invoking shutdown/stop commands (#3182).",
+    "reason": "Adapter registry; detaches bare_metal_ssh and physical mobile sessions (including sole physical iPhones) without invoking shutdown/stop commands (#3182). Threads explicit per-request allowHostWindow into MacOSLiveAdapter.axTree and navigate (#3409).",
     "role": "adapter",
-    "sha256": "f68803b4a32eda7a107d24a218e250bfd139f563a37bfcf3fd5743b3dcca3dfa"
+    "sha256": "0ffef6171f59655da4354bcc5281525df69e197113c48132b614aedc70ed8603"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
-    "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182).",
+    "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182). Threads explicit per-request allowHostWindow into MacOSLiveAdapter.input (#3409).",
     "role": "adapter",
-    "sha256": "b25f33aa91939efc8710dbad0e024c93fc9734281a66fda6164cb1d74753747d"
+    "sha256": "2837f8ac2c0865afb019df0578c2d80c33eb8a68afa9e849d77092a3835471ec"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and enforces T2-3 non-sticky `allowHostWindow` reset (op 0, 1) and wall projection commit state (op 5).",
@@ -1940,9 +1940,9 @@
     "sha256": "810bdb9b7f926dad05f17e9b3f4a8ee03580c214c14694d0ca16d8c1141ab5d8"
   },
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
-    "reason": "Command/SSH runner with optional timeout and sub-second formatting (#3182).",
+    "reason": "Command/SSH runner with optional timeout and sub-second formatting (#3182). Add TartLaunchHandle terminate/reap handle and reject control chars (incl. CR/LF/TAB) while escaping braces in escapeForADBInputText (#3409).",
     "role": "adapter",
-    "sha256": "9be43fd5d102c08b007f6bed123d5f3269eecf38571ceb46b2ab9a6eea05c68b"
+    "sha256": "3f9df3a5f8cfd0a698194bc94b6e0279984789ae77274779b0bd44bdfd2d200e"
   },
   "Sources/FaberRuntime/Serve/LoopbackServeManager.swift": {
     "reason": "Pure POSIX 127.0.0.1 static file HTTP server and managed argv subprocess lifecycle helper with realpath containment and deterministic teardown.",

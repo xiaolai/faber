@@ -243,7 +243,14 @@ public struct CaptureMatrixRunner: Sendable {
                         allowHostWindow: allowHostWindow
                     )
                     let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
-                    let receipt = try adapter.capture(outputPath: outFile.path, session: session)
+                    let receipt: LiveCaptureReceipt
+                    if let macAdapter = adapter as? MacOSLiveAdapter {
+                        receipt = try macAdapter.capture(
+                            outputPath: outFile.path, allowHostWindow: allowHostWindow, session: session
+                        )
+                    } else {
+                        receipt = try adapter.capture(outputPath: outFile.path, session: session)
+                    }
                     guard LiveWorkflow.accepted(receipt, on: platform, at: outFile) else {
                         throw LiveRuntimeError.ioFailed("Missing, invalid or mismatched matrix frame.")
                     }
@@ -418,7 +425,14 @@ public struct CaptureMatrixRunner: Sendable {
         )
 
         do {
-            let rawReceipt = try adapter.capture(outputPath: outputPath, session: captureSession)
+            let rawReceipt: LiveCaptureReceipt
+            if let macAdapter = adapter as? MacOSLiveAdapter {
+                rawReceipt = try macAdapter.capture(
+                    outputPath: outputPath, allowHostWindow: allowHostWindow, session: captureSession
+                )
+            } else {
+                rawReceipt = try adapter.capture(outputPath: outputPath, session: captureSession)
+            }
             guard faber_observe_capture_valid_v1(rawReceipt.ok, rawReceipt.bytes > 0) else {
                 throw LiveRuntimeError.ioFailed("Snapshot on '\(platform.rawValue)' produced an empty frame at '\(outputPath)'.")
             }

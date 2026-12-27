@@ -410,7 +410,10 @@ public struct LiveRunnerRegistry: Sendable {
             guard let macAdapter = adapters[.macos] as? MacOSLiveAdapter else {
                 throw LiveRuntimeError.adapterNotImplemented(platform: .macos, note: "Registered macOS adapter does not support axTree.")
             }
-            return try macAdapter.axTree(bundleId: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth, session: session)
+            return try macAdapter.axTree(
+                bundleId: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth,
+                allowHostWindow: allowHostWindow, session: session
+            )
         case .harmony:
             guard let harmonyAdapter = adapters[.harmony] as? HarmonyOSLiveAdapter else {
                 throw LiveRuntimeError.adapterNotImplemented(platform: .harmony, note: "Registered HarmonyOS adapter does not support axTree.")
@@ -468,9 +471,17 @@ public struct LiveRunnerRegistry: Sendable {
         }
 
         do {
-            let rawReceipt = try adapter.navigate(
-                route: route, deepLink: deepLink, fixture: fixture, theme: theme, session: effectiveSessionForNav
-            )
+            let rawReceipt: LiveActionReceipt
+            if let macAdapter = adapter as? MacOSLiveAdapter {
+                rawReceipt = try macAdapter.navigate(
+                    route: route, deepLink: deepLink, fixture: fixture, theme: theme,
+                    allowHostWindow: allowHostWindow, session: effectiveSessionForNav
+                )
+            } else {
+                rawReceipt = try adapter.navigate(
+                    route: route, deepLink: deepLink, fixture: fixture, theme: theme, session: effectiveSessionForNav
+                )
+            }
             let receipt = try sessionStore.checkedReceipt(rawReceipt, for: session)
             let effect = try liveWallStateStore.acknowledge(receipt, source: source)
             guard effect == .publish || effect == .accept else { return receipt }

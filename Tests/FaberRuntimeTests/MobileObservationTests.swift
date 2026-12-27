@@ -243,6 +243,9 @@ extension MobileObservationTests {
                 if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "TestFold\nOK") }
                 if spec.arguments.last == "print-state" { return .init(exitCode: 0, stdoutString: state) }
                 if spec.arguments.last == "DisplayManagerService" { return .init(exitCode: 0, stdoutString: " -p |switch to fold status\n -z |switch to fold half status\n -y |switch to expand status") }
+                if spec.arguments.contains(where: { $0.contains(HarmonyOSLiveAdapter.postureExitStatusMarker) }) {
+                    return .init(exitCode: 0, stdoutString: "PhysicalFoldStatus: EXPAND\nDisplayFoldStatus: \(status)\n__FABER_RC__=0\n")
+                }
                 if spec.arguments.contains("hidumper") { return .init(exitCode: 0, stdoutString: "PhysicalFoldStatus: EXPAND\nDisplayFoldStatus: \(status)") }
                 return .init(exitCode: 0)
             }
@@ -252,7 +255,10 @@ extension MobileObservationTests {
             #expect(mock.executedSpecs[2].arguments.suffix(3) == ["device_state", "state", state])
             let h = HarmonyOSLiveAdapter(executor: mock)
             _ = try h.input(action: .posture(posture), session: harmony())
-            #expect(mock.executedSpecs[5].arguments == ["-t", "127.0.0.1:14800", "shell", "hidumper", "-s", "DisplayManagerService", "-a", mode])
+            #expect(mock.executedSpecs[5].arguments == [
+                "-t", "127.0.0.1:14800", "shell",
+                "hidumper -s DisplayManagerService -a \(mode); printf '\\n__FABER_RC__=%s\\n' $?",
+            ])
             #expect(mock.executedSpecs[6].arguments.suffix(2) == ["-a", "-a"])
             #expect(mock.executedSpecs.count == 7)
         }

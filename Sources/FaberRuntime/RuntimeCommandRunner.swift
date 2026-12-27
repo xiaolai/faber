@@ -105,6 +105,22 @@ public extension RuntimeCommandExecutor {
 
 // MARK: - Real Subprocess Executor
 
+package struct TartLaunchHandle: Sendable {
+    package let pid: pid_t?
+    package let isRunning: @Sendable () -> Bool
+    package let stop: @Sendable () -> Bool
+
+    package init(
+        pid: pid_t?,
+        isRunning: @escaping @Sendable () -> Bool,
+        stop: @escaping @Sendable () -> Bool
+    ) {
+        self.pid = pid
+        self.isRunning = isRunning
+        self.stop = stop
+    }
+}
+
 public struct ProcessCommandExecutor: RuntimeCommandExecutor {
     public init() {}
 
@@ -165,6 +181,10 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
     }
 
     package static func launchTart(_ spec: RuntimeCommandSpec) throws -> @Sendable () -> Bool {
+        try launchTartHandle(spec).isRunning
+    }
+
+    package static func launchTartHandle(_ spec: RuntimeCommandSpec) throws -> TartLaunchHandle {
         // 'tart run' stays attached for the guest's lifetime. Do not block the
         // daemon lane or retain unbounded stdout/stderr in a command runner.
         guard spec.executable == "tart", spec.arguments.first == "run", spec.arguments.contains("--no-graphics") else {
@@ -181,7 +201,17 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         try process.run()
-        return { process.isRunning }
+        let pid = process.processIdentifier
+        return TartLaunchHandle(
+            pid: pid,
+            isRunning: { process.isRunning },
+            stop: {
+                // Only terminate and reap the child process launched by this handle.
+                guard process.isRunning else { return false }
+                _ = SafeSubprocess.terminateAndReap(process, gracePeriod: 5.0)
+                return !process.isRunning
+            }
+        )
     }
 
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
@@ -341,13 +371,20 @@ public enum RuntimeInputSanitizer {
     }
 
     /// Escapes text for `adb shell input text <escaped>`.
-    public static func escapeForADBInputText(_ text: String) -> String {
+    /// Rejects control characters (including `\0`, `\n`, `\r`, `\r\n`, and `\t`) and escapes
+    /// shell metacharacters including `{` and `}` so `adb shell` cannot execute injected commands or split argv.
+    public static func escapeForADBInputText(_ text: String) throws -> String {
+        if let bad = text.unicodeScalars.first(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            throw LiveRuntimeError.invalidInput(
+                "ADB text input must not contain control characters (found U+\(String(format: "%04X", bad.value)))."
+            )
+        }
         var out = ""
         for ch in text {
             switch ch {
             case " ":
                 out.append("%s")
-            case "\\", "\"", "'", ";", "|", "&", "$", "`", "(", ")", "<", ">", "*", "?", "[", "]", "~", "#", "!":
+            case "\\", "\"", "'", ";", "|", "&", "$", "`", "(", ")", "<", ">", "*", "?", "[", "]", "{", "}", "~", "#", "!":
                 out.append("\\")
                 out.append(ch)
             default:

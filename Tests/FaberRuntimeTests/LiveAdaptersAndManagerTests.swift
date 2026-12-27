@@ -248,6 +248,9 @@ struct LiveAdaptersAndManagerTests {
             if spec.executable == "/bin/sh", let script = spec.arguments.last,
                let port = script.firstMatch(of: /-hdcPort ([0-9]+)/) { boot.port = String(port.1) }
             if spec.arguments.last == "DisplayManagerService" { return .init(exitCode: 0, stdoutString: " -y  |switch to expand status") }
+            if spec.arguments.contains(where: { $0.contains("__FABER_RC__=") }) {
+                return .init(exitCode: 0, stdoutString: "FoldStatus: EXPAND\n__FABER_RC__=0\n")
+            }
             if spec.arguments.contains("hidumper") { return .init(exitCode: 0, stdoutString: "FoldStatus: EXPAND") }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
@@ -297,7 +300,7 @@ struct LiveAdaptersAndManagerTests {
 
         let textCmd = try adapter.buildInputCommand(target: nil, action: .type(text: "Hello Harmony", target: nil), host: "build-mini")
         #expect(textCmd.executable == "/usr/bin/ssh")
-        #expect(textCmd.arguments.last?.contains("'uitest' 'uiInput' 'inputText' '0' '0' 'Hello Harmony'") == true)
+        #expect(textCmd.arguments.last?.contains("'uitest' 'uiInput' 'inputText' '0' '0' ''\\''Hello Harmony'\\'''") == true)
 
         let darkCmd = try adapter.buildThemeCommand(target: nil, theme: .dark, host: nil)
         #expect(darkCmd.arguments == ["shell", "param", "set", "persist.sys.darkmode", "dark"])
@@ -2002,7 +2005,7 @@ struct LiveAdaptersAndManagerTests {
         let typeReceipt = try adapter.input(action: .type(text: "faber", target: "search_box"), session: session)
         #expect(typeReceipt.ok)
         #expect(typeReceipt.commands.contains { $0.contains("uitest uiInput click 360 170") })
-        #expect(typeReceipt.commands.contains { $0.contains("uitest uiInput inputText 360 170 faber") })
+        #expect(typeReceipt.commands.contains { $0.contains("uitest uiInput inputText 360 170 'faber'") })
     }
 
     @Test("HarmonyOSLiveAdapter filters [W]/[E]/[I]/[D]/Fail/[Empty] log lines from hdc list targets and snapshot stdout")

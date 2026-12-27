@@ -512,6 +512,12 @@ public final class LiveSessionManager: Sendable {
                 for: platform, sessionId: sessionId, host: host, device: device,
                 port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
             )
+            let dispatchInput: (LiveInputAction) throws -> LiveActionReceipt = { act in
+                if let macAdapter = adapter as? MacOSLiveAdapter {
+                    return try macAdapter.input(action: act, allowHostWindow: allowHostWindow, session: session)
+                }
+                return try adapter.input(action: act, session: session)
+            }
             let effectiveAction: LiveInputAction
             var prefixCommands: [String] = []
             let target: String?
@@ -548,7 +554,7 @@ public final class LiveSessionManager: Sendable {
                 let center = matched.bounds.centerPoint
                 let tap = LiveInputAction.tap(x: center.x, y: center.y, target: nil)
                 if path == .focus, let text {
-                    let focusReceipt = try sessionStore.checkedReceipt(adapter.input(action: tap, session: session), for: session)
+                    let focusReceipt = try sessionStore.checkedReceipt(dispatchInput(tap), for: session)
                     let focus = try liveWallStateStore.acknowledge(focusReceipt, source: source)
                     guard focus == .accept || focus == .publish else { return focusReceipt }
                     prefixCommands.append(contentsOf: focusReceipt.commands)
@@ -559,7 +565,7 @@ public final class LiveSessionManager: Sendable {
             }
 
             let receipt = try sessionStore.checkedReceipt(
-                adapter.input(action: effectiveAction, session: session), for: session, prefixCommands: prefixCommands
+                dispatchInput(effectiveAction), for: session, prefixCommands: prefixCommands
             )
             let effect = try liveWallStateStore.acknowledge(receipt, source: source)
             guard effect == .accept || effect == .publish else { return receipt }

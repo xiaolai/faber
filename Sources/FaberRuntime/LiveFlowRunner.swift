@@ -234,7 +234,14 @@ public struct LiveFlowRunner: Sendable {
                     port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
                 )
                 let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
-                let cap = try adapter.capture(outputPath: shotURL.path, session: session)
+                let cap: LiveCaptureReceipt
+                if let macAdapter = adapter as? MacOSLiveAdapter {
+                    cap = try macAdapter.capture(
+                        outputPath: shotURL.path, allowHostWindow: allowHostWindow, session: session
+                    )
+                } else {
+                    cap = try adapter.capture(outputPath: shotURL.path, session: session)
+                }
                 commands.append(contentsOf: cap.commands)
                 phase = phase?.next(success: LiveWorkflow.accepted(cap, on: platform, at: shotURL))
                 guard phase == .verify else {

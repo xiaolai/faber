@@ -333,8 +333,8 @@ struct RouteAndActionFixesTests {
 
         // 2. Guest rejecting posture command with "not supported" -> UNSUPPORTED (distinguish -y from -a query).
         let rejected = HarmonyOSLiveAdapter(executor: StubExecutor { spec in
-            if spec.arguments.contains("-y") {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Fold posture is not supported on this device")
+            if spec.arguments.contains(where: { $0.contains(" -a -y") }) {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Fold posture is not supported on this device\n__FABER_RC__=1\n")
             }
             if spec.arguments.suffix(2) == ["-a", "-a"] {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "FoldStatus: 2")

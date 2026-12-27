@@ -407,11 +407,12 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             guard let name = session?.metadata["emulatorName"], let target, Self.isLocalEmulatorTarget(target) else {
                 throw LiveRuntimeError.invalidInput("A bound DevEco emulator is required to change posture.")
             }
+            let usesShellExitMarker = session?.metadata["foldControl"] != "emulator"
             let command: RuntimeCommandSpec
-            if session?.metadata["foldControl"] == "emulator" {
-                command = try buildFoldCommand(emulatorName: name, posture: posture, host: host)
-            } else {
+            if usesShellExitMarker {
                 command = try displayFoldCommand(target: target, posture: posture, host: host)
+            } else {
+                command = try buildFoldCommand(emulatorName: name, posture: posture, host: host)
             }
             let result = try executor.executeChecked(command)
             let output = (result.stdoutString + "\n" + result.stderrString).lowercased()
@@ -422,6 +423,20 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             guard !["denied", "failed", "error:"].contains(where: output.contains)
             else { throw LiveRuntimeError.ioFailed("The guest rejected the HarmonyOS posture change.") }
+            if usesShellExitMarker {
+                guard let guestRC = Self.parseShellExitStatusMarker(result.stdoutString) else {
+                    throw LiveRuntimeError.ioFailed(
+                        "HarmonyOS posture command did not report an exit status marker (\(Self.postureExitStatusMarker)<rc>)."
+                    )
+                }
+                guard guestRC == 0 else {
+                    throw LiveRuntimeError.commandFailed(
+                        command: command.displayString,
+                        exitCode: guestRC,
+                        stderr: result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                }
+            }
             try verifyPosture(posture, target: target, host: host)
             return LiveActionReceipt(ok: true, platform: .harmony, sessionId: session?.sessionId,
                 action: action.actionName, detail: "Confirmed \(posture.rawValue).", commands: [command.displayString])
@@ -443,10 +458,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
             commands.append(focusSpec.displayString)
             try executor.executeChecked(focusSpec)
-            let clean = try RuntimeInputSanitizer.validateTextInput(text)
+            let clean = try Self.validateHarmonyInputText(text)
+            let quoted = SSHCommandBuilder.shellQuote(clean)
             let typeSpec = try buildHDCCommand(
                 target: target,
-                args: ["shell", "uitest", "uiInput", "inputText", "\(Int(pt.x.rounded()))", "\(Int(pt.y.rounded()))", clean],
+                args: ["shell", "uitest", "uiInput", "inputText", "\(Int(pt.x.rounded()))", "\(Int(pt.y.rounded()))", quoted],
                 host: host
             )
             commands.append(typeSpec.displayString)
@@ -731,10 +747,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 host: host
             )
         case .type(let text, _):
-            let clean = try RuntimeInputSanitizer.validateTextInput(text)
+            let clean = try Self.validateHarmonyInputText(text)
+            let quoted = SSHCommandBuilder.shellQuote(clean)
             return try buildHDCCommand(
                 target: target,
-                args: ["shell", "uitest", "uiInput", "inputText", "0", "0", clean],
+                args: ["shell", "uitest", "uiInput", "inputText", "0", "0", quoted],
                 host: host
             )
         case .key(let name):
@@ -763,7 +780,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             return try buildHDCCommand(
                 target: target,
-                args: ["shell", "hidumper", "-s", "DisplayManagerService", "-a", "-foldmode", foldMode],
+                args: ["shell", Self.appendShellExitStatusMarker("hidumper -s DisplayManagerService -a -foldmode \(foldMode)")],
                 host: host
             )
         case .wait:
@@ -933,6 +950,41 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             arguments: ["-instance", name, "-foldedState", value]), host: host)
     }
 
+    static let postureExitStatusMarker = "__FABER_RC__="
+
+    private static func validateHarmonyInputText(_ text: String) throws -> String {
+        let clean = try RuntimeInputSanitizer.validateTextInput(text)
+        guard !clean.unicodeScalars.contains(where: { $0.value == 0x0A || $0.value == 0x0D }) else {
+            throw LiveRuntimeError.invalidInput("HarmonyOS text input must not contain newline or carriage return characters.")
+        }
+        return clean
+    }
+
+    static func appendShellExitStatusMarker(_ command: String) -> String {
+        "\(command); printf '\\n\(postureExitStatusMarker)%s\\n' $?"
+    }
+
+    /// Parses the exit code emitted by `; printf '\n__FABER_RC__=%s\n' $?` at the end of a guest shell command.
+    /// Fails closed (`nil`) if the marker is missing, malformed, or duplicated with conflicting values.
+    static func parseShellExitStatusMarker(_ output: String) -> Int32? {
+        var parsed: Int32?
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix(postureExitStatusMarker) else { continue }
+            let codeText = String(line.dropFirst(postureExitStatusMarker.count))
+            guard !codeText.isEmpty,
+                  codeText.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let code = Int32(codeText) else {
+                return nil
+            }
+            if let existing = parsed, existing != code {
+                return nil
+            }
+            parsed = code
+        }
+        return parsed
+    }
+
     /// Older DevEco builds expose fold simulation through the guest's display
     /// service. Only dispatch a switch advertised by this guest, never an
     /// adjacent option such as -yy (expand both axes of a tri-fold).
@@ -951,7 +1003,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 "Unsupported foldable posture '\(posture.rawValue)': this HarmonyOS guest does not advertise the requested fold control (\(flag))."
             )
         }
-        return try buildHDCCommand(target: target, args: args + ["-a", flag], host: host)
+        let shellCommand = Self.appendShellExitStatusMarker("hidumper -s DisplayManagerService -a \(flag)")
+        return try buildHDCCommand(target: target, args: ["shell", shellCommand], host: host)
     }
 
     static func hasFoldStateField(_ output: String) -> Bool {
