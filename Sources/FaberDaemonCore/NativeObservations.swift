@@ -262,6 +262,7 @@ final class NativeObservations: Sendable {
         let bracketed: Bool
         let skewMs: UInt
         let stable: Bool
+        let ticking: Bool
         let routeObserved: String?
         let evidence: NativeObservationMetadata?
     }
@@ -305,9 +306,9 @@ final class NativeObservations: Sendable {
         guard !old.interactive, !now.interactive,
               old.children.isEmpty, now.children.isEmpty,
               !protectedIDs.contains(old.nativeId ?? ""),
+              !protectedIDs.contains(now.nativeId ?? ""),
               !containerRoles.contains(normalizedRole),
               old.role == now.role,
-              old.nativeId == now.nativeId,
               old.x == now.x, old.y == now.y, old.width == now.width, old.height == now.height,
               old.hitX == now.hitX, old.hitY == now.hitY, old.hitWidth == now.hitWidth, old.hitHeight == now.hitHeight,
               old.enabled == now.enabled,
@@ -320,6 +321,14 @@ final class NativeObservations: Sendable {
               old.overflowX == now.overflowX, old.overflowY == now.overflowY,
               old.isInline == now.isInline else {
             return false
+        }
+        // WDA falls back to element name as automationId when identifier is absent.
+        if old.nativeId != now.nativeId {
+            guard let oldID = old.nativeId, let newID = now.nativeId,
+                  oldID == old.name, newID == now.name,
+                  isDynamicTickText(oldID, newID) else {
+                return false
+            }
         }
         var sawTick = false
         if old.name != now.name {
@@ -377,7 +386,7 @@ final class NativeObservations: Sendable {
             let normalizedNodes = try AXNormalizer.normalize(rawTree)
             let routeObserved = AXNormalizer.extractObservedRoute(from: normalizedNodes)
             return Sample(frame: frame, px: px, nodes: normalizedNodes, bracketed: false,
-                          skewMs: UInt((skew + 999_999) / 1_000_000), stable: true,
+                          skewMs: UInt((skew + 999_999) / 1_000_000), stable: true, ticking: false,
                           routeObserved: routeObserved, evidence: nil)
         }
         let clock = ContinuousClock()
@@ -426,7 +435,7 @@ final class NativeObservations: Sendable {
                 let captured = live.platform == .linux && settled && last.captureKind == .sampledPreview
                     ? NativeFrame(png: last.png, scale: last.scale, captureKind: .settledStill) : last
                 return Sample(frame: captured, px: px, nodes: normalizedNodes, bracketed: exact,
-                              skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable,
+                              skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable, ticking: tickingOnly,
                               routeObserved: routeObserved, evidence: evidence)
             }
             began = beforeFrame
@@ -472,7 +481,7 @@ final class NativeObservations: Sendable {
         let snapshotId = "p\(revision)"
         let consistency: InspectObservation.Consistency = sample.bracketed
             ? .bracketed
-            : ((request.mode == "fast" || sample.stable) ? .instrumented : .unstable)
+            : ((request.mode == "fast" || (sample.stable && sample.ticking)) ? .instrumented : .unstable)
         let expected = Self.expectedApp(from: live)
         let extractedFG = Self.extractForeground(from: sample.nodes, evidence: sample.evidence, platform: platform)
         let fgApp = extractedFG.app ?? Self.nonEmpty(live.metadata["foregroundApp"])
@@ -749,9 +758,13 @@ final class NativeObservations: Sendable {
                         && sample.routeObserved.map { !$0.isEmpty && $0 != previous.routeObserved } ?? false
                     func isClockTick(_ old: InspectNode, _ now: InspectNode) -> Bool {
                         guard !old.interactive, !now.interactive,
-                              old.role == now.role, old.nativeId == now.nativeId,
+                              old.role == now.role,
                               old.enabled == now.enabled, old.visible == now.visible, old.toggleState == now.toggleState,
                               old.bounds == now.bounds, old.name != now.name else { return false }
+                        if old.nativeId != now.nativeId {
+                            guard let oldID = old.nativeId, let newID = now.nativeId,
+                                  oldID == old.name, newID == now.name else { return false }
+                        }
                         return NativeObservations.isDynamicTickText(old.name, now.name)
                     }
                     func meaningfulDiff(_ old: InspectNode, _ now: InspectNode) -> Bool {

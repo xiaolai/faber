@@ -1189,17 +1189,22 @@ extension MobileObservationTests {
             host: "local",
             status: "running",
             startedAt: "",
-            metadata: ["wdaURL": "http://127.0.0.1:8100"]
+            metadata: ["wdaURL": "http://127.0.0.1:8100", "wdaUDID": "11111111-1111-1111-1111-111111111111"]
         )
 
-        // 1. Matching "Open in 'Claviger'?" alert is auto-accepted via POST /alert/accept.
+        // 1. Matching "Open in 'Claviger'?" alert (even delayed 1 poll) is auto-accepted via POST /alert/accept.
         let callsOK = Mutex<[String]>([])
-        let wdaOK = IOSLiveAdapter(executor: exec) { method, url, _ in
+        let textPolls = Mutex(0)
+        let wdaOK = IOSLiveAdapter(executor: exec, alertPollAttempts: 3, alertPollIntervalMilliseconds: 5) { method, url, _ in
             callsOK.withLock { $0.append("\(method) \(url.path)") }
             if method == "POST" && url.path == "/session" {
                 return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
             }
             if method == "GET" && url.path == "/session/abc123/alert/text" {
+                let n = textPolls.withLock { c -> Int in c += 1; return c }
+                if n == 1 {
+                    return (404, Data(#"{"value":{"error":"no such alert"}}"#.utf8))
+                }
                 return (200, Data(#"{"value":"Open in \"Claviger\"?"}"#.utf8))
             }
             if method == "POST" && url.path == "/session/abc123/alert/accept" {
@@ -1214,7 +1219,7 @@ extension MobileObservationTests {
 
         // 2. Non-matching alert (e.g. Delete Vault?) must NOT be auto-accepted.
         let callsIgnore = Mutex<[String]>([])
-        let wdaIgnore = IOSLiveAdapter(executor: exec) { method, url, _ in
+        let wdaIgnore = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { method, url, _ in
             callsIgnore.withLock { $0.append("\(method) \(url.path)") }
             if method == "POST" && url.path == "/session" {
                 return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
@@ -1229,7 +1234,7 @@ extension MobileObservationTests {
         #expect(!callsIgnore.withLock { $0.contains("POST /session/abc123/alert/accept") })
 
         // 3. Acceptance failure MUST fail honestly (throw LiveRuntimeError.ioFailed).
-        let wdaFail = IOSLiveAdapter(executor: exec) { method, url, _ in
+        let wdaFail = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { method, url, _ in
             if method == "POST" && url.path == "/session" {
                 return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
             }
@@ -1244,5 +1249,66 @@ extension MobileObservationTests {
         #expect(throws: LiveRuntimeError.self) {
             try wdaFail.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
         }
+
+        // 4. Stale WDA session HTTP 404 (invalid session id) MUST fail honestly, NOT pretend no alert exists.
+        let wdaStale = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { method, url, _ in
+            if method == "POST" && url.path == "/session" {
+                return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
+            }
+            if method == "GET" && url.path == "/session/abc123/alert/text" {
+                return (404, Data(#"{"value":{"error":"invalid session id"}}"#.utf8))
+            }
+            return (404, Data())
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try wdaStale.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
+        }
+
+        // 5. Mismatched wdaUDID MUST NEVER invoke WDA against another simulator.
+        let mismatchedSession = LiveSession(
+            sessionId: "ios-alert-mismatch",
+            platform: .ios,
+            device: "11111111-1111-1111-1111-111111111111",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["wdaURL": "http://127.0.0.1:8100", "wdaUDID": "22222222-2222-2222-2222-222222222222"]
+        )
+        let mismatchedCalls = Mutex(0)
+        let wdaMismatch = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { _, _, _ in
+            mismatchedCalls.withLock { $0 += 1 }
+            return (200, Data(#"{"sessionId":"abc123"}"#.utf8))
+        }
+        let mismatchReceipt = try wdaMismatch.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: mismatchedSession)
+        #expect(mismatchReceipt.ok)
+        #expect(mismatchedCalls.withLock { $0 } == 0)
+
+        // 6. idb fallback ignores unrelated Open button outside an Alert container, taps only scoped Alert Open button.
+        let flatAX = #"[{"type":"Button","AXLabel":"Open","enabled":true,"frame":{"x":10,"y":10,"width":60,"height":30}},{"type":"StaticText","AXLabel":"Open in \"Claviger\"?","enabled":true,"frame":{"x":50,"y":200,"width":200,"height":40}}]"#
+        let idbFlatExec = MockCommandExecutor { spec in
+            if spec.arguments.contains("list") { return .init(exitCode: 0, stdoutString: bootedJSON) }
+            if spec.executable == "which" { return .init(exitCode: 0, stdoutString: "/usr/local/bin/idb\n") }
+            if spec.arguments.contains("describe-all") { return .init(exitCode: 0, stdoutString: flatAX) }
+            return .init(exitCode: 0)
+        }
+        let noWDA = LiveSession(sessionId: "ios-idb-flat", platform: .ios, device: "11111111-1111-1111-1111-111111111111", posture: .phone, host: "local", status: "running", startedAt: "")
+        let flatReceipt = try IOSLiveAdapter(executor: idbFlatExec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0)
+            .navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: noWDA)
+        #expect(flatReceipt.ok)
+        #expect(!idbFlatExec.executedSpecs.contains { $0.arguments.contains("tap") })
+
+        let scopedAX = #"[{"type":"Button","AXLabel":"Open","enabled":true,"frame":{"x":10,"y":10,"width":60,"height":30}},{"type":"Alert","AXLabel":"Alert","enabled":true,"frame":{"x":40,"y":200,"width":300,"height":160},"children":[{"type":"StaticText","AXLabel":"Open in \"Claviger\"?","enabled":true,"frame":{"x":50,"y":210,"width":280,"height":40}},{"type":"Button","AXLabel":"Open","enabled":true,"frame":{"x":200,"y":300,"width":100,"height":40}}]}]"#
+        let idbScopedExec = MockCommandExecutor { spec in
+            if spec.arguments.contains("list") { return .init(exitCode: 0, stdoutString: bootedJSON) }
+            if spec.executable == "which" { return .init(exitCode: 0, stdoutString: "/usr/local/bin/idb\n") }
+            if spec.arguments.contains("describe-all") { return .init(exitCode: 0, stdoutString: scopedAX) }
+            return .init(exitCode: 0)
+        }
+        let scopedReceipt = try IOSLiveAdapter(executor: idbScopedExec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0)
+            .navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: noWDA)
+        #expect(scopedReceipt.ok)
+        #expect(scopedReceipt.detail.contains("SpringBoard confirmation alert"))
+        #expect(idbScopedExec.executedSpecs.contains { $0.arguments.contains("tap") && $0.arguments.contains("250") && $0.arguments.contains("320") })
     }
 }

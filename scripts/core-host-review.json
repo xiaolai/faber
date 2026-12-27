@@ -457,7 +457,7 @@
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "3563dbe9b163005327325b9cc8b829404d69d013dab2c57a864a6a7bdbdcd5dc"
+    "sha256": "a952f549e35cd77e04d1c71eea0703b76db32d899bbcb53fb736237d1856d875"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
@@ -577,7 +577,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "8f3cd3ebf30e299cd4e708fbb42bfca2cc3f1ead5ba50bcf8f2d99cd97868522"
+    "sha256": "a506bf557a01be723874015770d42ca14a34c83b313b6b6dbc8a6000f75550fc"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1642,12 +1642,12 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
     "role": "adapter",
-    "sha256": "e1e2df9b0e829f584ef1e3d2425a36bedff504515c290102b99bb666ee9dad57"
+    "sha256": "124fbdca5ea39210b83a47d2707935b619ce239fa75623be3983850cabaff330"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
     "role": "adapter",
-    "sha256": "649bcfe032891d389ee9178d1da62a07be41609c40b8739a568c353c6d1080b1"
+    "sha256": "f94e4e255c402bada876afc5c59931f13f1282e3cbfdee58c8926fbc92ed7f8b"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",

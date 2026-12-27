@@ -954,6 +954,12 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try buildHDCCommand(target: target, args: args + ["-a", flag], host: host)
     }
 
+    static func hasFoldStateField(_ output: String) -> Bool {
+        output.lowercased().split(whereSeparator: \.isNewline).contains { line in
+            line.wholeMatch(of: /\s*(?:display)?fold\s*status\s*[:=].*/) != nil
+        }
+    }
+
     static func observedPosture(_ output: String) -> DevicePosture? {
         var observed: DevicePosture?
         for line in output.lowercased().split(whereSeparator: \.isNewline) {
@@ -989,8 +995,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
         }
         guard let current = Self.observedPosture(output.stdoutString) else {
+            if !Self.hasFoldStateField(output.stdoutString) {
+                throw LiveRuntimeError.unavailable(
+                    "Unsupported foldable posture '\(posture.rawValue)': physical HarmonyOS device '\(target)' did not report foldable posture state via hidumper."
+                )
+            }
             throw LiveRuntimeError.unavailable(
-                "Unsupported foldable posture '\(posture.rawValue)': physical HarmonyOS device '\(target)' did not report foldable posture state via hidumper."
+                "Physical HarmonyOS device '\(target)' reported an ambiguous or unknown foldable posture state via hidumper (requested '\(posture.rawValue)')."
             )
         }
         guard current == posture else {
@@ -1006,8 +1017,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         repeat {
             let text = try executor.executeChecked(spec).stdoutString
             guard let current = Self.observedPosture(text) else {
-                throw LiveRuntimeError.unavailable(
-                    "Unsupported foldable posture '\(posture.rawValue)': DevEco guest did not report foldable posture state."
+                if !Self.hasFoldStateField(text) {
+                    throw LiveRuntimeError.unavailable(
+                        "Unsupported foldable posture '\(posture.rawValue)': DevEco guest did not report foldable posture state."
+                    )
+                }
+                throw LiveRuntimeError.ioFailed(
+                    "DevEco guest reported an ambiguous or unknown foldable posture state."
                 )
             }
             if current == posture { return }

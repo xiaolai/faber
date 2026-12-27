@@ -471,8 +471,9 @@ struct WaveATrustAndSandboxTests {
             config: config,
             resolvedExe: "/opt/homebrew/Cellar/node/26.13.0_2/bin/node"
         )
-        #expect(armProfile.contains("(allow file-read* (subpath \"/opt/homebrew/opt\"))"))
-        #expect(armProfile.contains("(allow file-read* (subpath \"/opt/homebrew/Cellar\"))"))
+        #expect(armProfile.contains("(allow file-read* (regex #\"^/opt/homebrew/opt/[^/]+/lib(/|$)\"))"))
+        #expect(armProfile.contains("(allow file-read* (regex #\"^/opt/homebrew/Cellar/[^/]+/[^/]+/lib(/|$)\"))"))
+        #expect(!armProfile.contains("(allow file-read* (subpath \"/opt/homebrew/Cellar\"))"))
         #expect(!armProfile.contains("file-write* (subpath \"/opt/homebrew"))
         #expect(!armProfile.contains("process-exec (subpath \"/opt/homebrew"))
         #expect(armProfile.contains("(deny file-read* (literal \"/etc/passwd\"))"))
@@ -483,8 +484,8 @@ struct WaveATrustAndSandboxTests {
             config: config,
             resolvedExe: "/usr/local/Cellar/node/22.0.0/bin/node"
         )
-        #expect(intelProfile.contains("(allow file-read* (subpath \"/usr/local/opt\"))"))
-        #expect(intelProfile.contains("(allow file-read* (subpath \"/usr/local/Cellar\"))"))
+        #expect(intelProfile.contains("(allow file-read* (regex #\"^/usr/local/opt/[^/]+/lib(/|$)\"))"))
+        #expect(intelProfile.contains("(allow file-read* (regex #\"^/usr/local/Cellar/[^/]+/[^/]+/lib(/|$)\"))"))
         #expect(!intelProfile.contains("/opt/homebrew/Cellar"))
 
         let sysProfile = try SeatbeltSandboxRunner.buildProfile(
@@ -615,6 +616,7 @@ struct WaveATrustAndSandboxTests {
           const res = {
             passwd: checkSync(() => fs.readFileSync('/etc/passwd', 'utf8').slice(0, 8)),
             trust: checkSync(() => fs.readFileSync(p.trustPath, 'utf8').slice(0, 8)),
+            siblingReceipt: p.siblingReceiptPath ? checkSync(() => fs.readFileSync(p.siblingReceiptPath, 'utf8').slice(0, 8)) : { ok: false, code: 'SKIP' },
             write: checkSync(() => fs.writeFileSync(p.writePath, 'nope')),
             exec: checkSync(() => cp.execFileSync('/bin/echo', ['escape']).toString()),
             net: await checkNet(p.port),
@@ -636,9 +638,26 @@ struct WaveATrustAndSandboxTests {
         defer { pool.shutdownAll() }
         let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
         let blade = try #require(registry.discover(projectRoot: proj).first { $0.manifest.id == "acme.sandbox.node" })
+        // Pick an unrelated Homebrew formula INSTALL_RECEIPT.json (if present) to verify Cellar non-lib stays denied.
+        var siblingReceiptPath = ""
+        if let formulae = try? FileManager.default.contentsOfDirectory(atPath: "/opt/homebrew/Cellar") {
+            outer: for pkg in formulae.sorted() where pkg != "node" {
+                let pkgDir = "/opt/homebrew/Cellar/\(pkg)"
+                if let versions = try? FileManager.default.contentsOfDirectory(atPath: pkgDir) {
+                    for ver in versions.sorted() {
+                        let cand = "\(pkgDir)/\(ver)/INSTALL_RECEIPT.json"
+                        if FileManager.default.fileExists(atPath: cand) {
+                            siblingReceiptPath = cand
+                            break outer
+                        }
+                    }
+                }
+            }
+        }
         let res = try registry.invoke(blade: blade, method: "probe", params: [
             "sourcePath": .string(packetURL.path),
             "trustPath": .string(trustURL.path),
+            "siblingReceiptPath": .string(siblingReceiptPath),
             "writePath": .string(writeProbeURL.path),
             "port": .integer(Int64(listenPort)),
         ])
@@ -647,7 +666,9 @@ struct WaveATrustAndSandboxTests {
             if case .object(let d) = res[key] { return d }
             return [:]
         }
-        for deniedKey in ["passwd", "trust", "write", "exec", "net"] {
+        var deniedKeys = ["passwd", "trust", "write", "exec", "net"]
+        if !siblingReceiptPath.isEmpty { deniedKeys.append("siblingReceipt") }
+        for deniedKey in deniedKeys {
             let f = field(deniedKey)
             #expect(f["ok"] == .bool(false), "node \(deniedKey) must fail closed, got \(f)")
             #expect(f["code"] == .string("EPERM"), "node \(deniedKey) must return EPERM, got \(f)")

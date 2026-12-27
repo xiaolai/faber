@@ -30,6 +30,7 @@ struct NativeObservationTests {
             var failInspectAfterSend = false
             var shiftOnSend: Double = 0.0
             var tickValues: [String]? = nil
+            var tickNativeIDMatchesName = false
             var tickInteractive = false
             var tickFrameToggle = false
             var tail: [WebConsoleLine] = []
@@ -106,7 +107,7 @@ struct NativeObservationTests {
             if let ticks = s.tickValues, !ticks.isEmpty {
                 let value = ticks[readIndex % ticks.count]
                 children.append(RawAccessibilityNode(
-                    role: "StaticText", name: value, nativeId: "totp_countdown",
+                    role: "StaticText", name: value, nativeId: s.tickNativeIDMatchesName ? value : "totp_countdown",
                     x: 10, y: 80, width: 80, height: 20,
                     interactive: s.tickInteractive, enabled: true, visible: true
                 ))
@@ -536,6 +537,30 @@ struct NativeObservationTests {
             #expect(res.observation?.consistency == .unstable)
             #expect(res.observation?.isGradable == false)
         }
+
+        // 3. WDA fallback countdown where nativeId equals name ("29s" -> "28s") still settles cleanly.
+        h.driver.update(session.session) {
+            $0.tickValues = ["29s", "28s"]
+            $0.tickNativeIDMatchesName = true
+            $0.tickInteractive = false
+            $0.tickFrameToggle = true
+        }
+        let wdaBefore = try h.inspect(session)
+        let wdaReceipt = try h.tap(wdaBefore, id: "wda-tick-tap", thenInspect: true)
+        #expect(wdaReceipt.settle == .stable)
+        #expect(wdaReceipt.effect == .unverified)
+        #expect(wdaReceipt.observation?.consistency == .instrumented)
+
+        // 4. Non-ticking unbracketed frame drift (identical AX, SSIM-similar moving pixels) MUST stay .unstable / ungradable.
+        h.driver.update(session.session) {
+            $0.tickValues = nil
+            $0.tickNativeIDMatchesName = false
+            $0.tickFrameToggle = true
+        }
+        let driftReq = try InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 120)
+        let driftObs = try h.router.handle("inspect", JSONValue(encoding: driftReq)).decode(InspectObservation.self)
+        #expect(driftObs.consistency == .unstable)
+        #expect(!driftObs.isGradable)
     }
 
     @Test("Cleanly dispatched tap whose post-action capture throws returns dispatch=.sent unverified instead of OUTCOME_UNKNOWN")

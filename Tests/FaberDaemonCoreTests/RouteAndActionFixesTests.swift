@@ -331,10 +331,13 @@ struct RouteAndActionFixesTests {
             }
         }
 
-        // 2. Guest rejecting posture command with "not supported" -> UNSUPPORTED.
+        // 2. Guest rejecting posture command with "not supported" -> UNSUPPORTED (distinguish -y from -a query).
         let rejected = HarmonyOSLiveAdapter(executor: StubExecutor { spec in
-            if spec.arguments.contains("-a") {
+            if spec.arguments.contains("-y") {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "Fold posture is not supported on this device")
+            }
+            if spec.arguments.suffix(2) == ["-a", "-a"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "FoldStatus: 2")
             }
             return RuntimeCommandOutput(exitCode: 0, stdoutString: " -y |expand")
         })
@@ -372,6 +375,26 @@ struct RouteAndActionFixesTests {
                 #expect(data["retryable"] == .bool(false))
             } else {
                 Issue.record("Expected UNSUPPORTED error data")
+            }
+        }
+
+        // 4. Ambiguous FoldStatus reading MUST remain retryable INFRA_UNAVAILABLE (not UNSUPPORTED).
+        let physicalAmbiguous = HarmonyOSLiveAdapter(executor: StubExecutor { spec in
+            if spec.arguments.contains("list") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "FMR0224101000123\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "FoldStatus: UNKNOWN")
+        })
+        do {
+            _ = try physicalAmbiguous.start(options: LiveStartOptions(device: "physical:FMR0224101000123", posture: .unfolded))
+            Issue.record("Expected ambiguous FoldStatus to fail")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            #expect(classified.code == -32003)
+            if case .object(let data)? = classified.data {
+                #expect(data["exitCode"] == .integer(3))
+            } else {
+                Issue.record("Expected retryable exitCode=3 error data")
             }
         }
     }

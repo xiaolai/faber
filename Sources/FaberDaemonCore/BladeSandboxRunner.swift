@@ -235,10 +235,12 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
         // Homebrew Cellar executables (e.g. /opt/homebrew/bin/node) dynamically link sibling formulae
         // under <brewPrefix>/opt/*/lib/*.dylib -> <brewPrefix>/Cellar/*/*/lib/ outside their own Cellar dir,
         // and OpenSSL initialization reads <brewPrefix>/etc/openssl*/openssl.cnf.
+        // Scope strictly to formula lib/ trees (never unrelated Cellar receipts or files).
         for brewPrefix in ["/opt/homebrew", "/usr/local"] {
             if resolvedExe.hasPrefix("\(brewPrefix)/Cellar/") || resolvedExe.hasPrefix("\(brewPrefix)/opt/") {
-                lines.append("(allow file-read* (subpath \"\(brewPrefix)/opt\"))")
-                lines.append("(allow file-read* (subpath \"\(brewPrefix)/Cellar\"))")
+                let escBrew = try escapeSBPL(brewPrefix)
+                lines.append("(allow file-read* (regex #\"^\(escBrew)/opt/[^/]+/lib(/|$)\"))")
+                lines.append("(allow file-read* (regex #\"^\(escBrew)/Cellar/[^/]+/[^/]+/lib(/|$)\"))")
                 let etcDir = "\(brewPrefix)/etc"
                 if let entries = try? FileManager.default.contentsOfDirectory(atPath: etcDir) {
                     for entry in entries.sorted() where entry == "openssl" || entry.hasPrefix("openssl@") {

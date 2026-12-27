@@ -16,12 +16,18 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
     public let wdaTransport: WDATransport?
+    public let alertPollAttempts: Int
+    public let alertPollIntervalMilliseconds: Int
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        alertPollAttempts: Int = 3,
+        alertPollIntervalMilliseconds: Int = 200,
         wdaTransport: WDATransport? = nil
     ) {
         self.executor = executor
+        self.alertPollAttempts = max(1, alertPollAttempts)
+        self.alertPollIntervalMilliseconds = max(0, alertPollIntervalMilliseconds)
         self.wdaTransport = wdaTransport
     }
 
@@ -258,13 +264,34 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         ) != nil
     }
 
+    private func resolvedBoundWDAURL(device: String, session: LiveSession?, host: String?) -> URL? {
+        guard let url = resolvedWDAURL(session: session, host: host) else { return nil }
+        let boundUDID = (session?.metadata["wdaUDID"] ?? ProcessInfo.processInfo.environment["FABER_IOS_WDA_UDID"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let boundUDID, !boundUDID.isEmpty,
+              boundUDID.caseInsensitiveCompare(device) == .orderedSame else {
+            return nil
+        }
+        return url
+    }
+
+    private static func isNoSuchAlertResponse(statusCode: Int32, stderr: String) -> Bool {
+        guard statusCode == 404 else { return false }
+        if let obj = try? JSONSerialization.jsonObject(with: Data(stderr.utf8)) as? [String: Any],
+           let value = obj["value"] as? [String: Any],
+           let err = value["error"] as? String {
+            return err.caseInsensitiveCompare("no such alert") == .orderedSame
+        }
+        return stderr.localizedCaseInsensitiveContains("no such alert")
+    }
+
     private func dismissSpringBoardOpenInAlertIfPresent(
         device: String,
         host: String?,
         session: LiveSession?,
         commands: inout [String]
     ) throws -> Bool {
-        if let wdaBaseURL = resolvedWDAURL(session: session, host: host),
+        if let wdaBaseURL = resolvedBoundWDAURL(device: device, session: session, host: host),
            wdaTransport != nil || checkWDAStatus(baseURL: wdaBaseURL) {
             let sessionBase: URL
             do {
@@ -275,21 +302,27 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 )
             }
             let textURL = sessionBase.appendingPathComponent("alert/text")
-            let alertData: Data
-            do {
-                alertData = try performWDARequest(method: "GET", url: textURL)
-            } catch LiveRuntimeError.commandFailed(_, 404, _) {
-                return false
-            } catch LiveRuntimeError.commandFailed(_, _, let stderr)
-                where stderr.localizedCaseInsensitiveContains("no such alert") {
-                return false
-            } catch {
-                throw LiveRuntimeError.ioFailed(
-                    "Failed querying iOS SpringBoard alert text via WDA: \(error.localizedDescription)"
-                )
+            var alertText: String?
+            for attempt in 0..<alertPollAttempts {
+                let alertData: Data
+                do {
+                    alertData = try performWDARequest(method: "GET", url: textURL)
+                } catch LiveRuntimeError.commandFailed(_, let statusCode, let stderr)
+                    where Self.isNoSuchAlertResponse(statusCode: statusCode, stderr: stderr) {
+                    if attempt + 1 < alertPollAttempts && alertPollIntervalMilliseconds > 0 {
+                        Thread.sleep(forTimeInterval: Double(alertPollIntervalMilliseconds) / 1000.0)
+                    }
+                    continue
+                } catch {
+                    throw LiveRuntimeError.ioFailed(
+                        "Failed querying iOS SpringBoard alert text via WDA: \(error.localizedDescription)"
+                    )
+                }
+                let text = ((try? JSONSerialization.jsonObject(with: alertData) as? [String: Any])?["value"] as? String) ?? ""
+                alertText = text
+                break
             }
-            let alertText = ((try? JSONSerialization.jsonObject(with: alertData) as? [String: Any])?["value"] as? String) ?? ""
-            guard Self.isSpringBoardOpenInAlert(alertText) else { return false }
+            guard let alertText, Self.isSpringBoardOpenInAlert(alertText) else { return false }
             let acceptURL = sessionBase.appendingPathComponent("alert/accept")
             commands.append("POST \(acceptURL.absoluteString)")
             do {
@@ -304,15 +337,23 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         let prober = ToolProber(executor: executor)
         guard prober.probeTool("idb", versionArgs: ["--version"], host: host).available,
-              let axSpec = try? buildIDBAXTreeCommand(device: device, host: host),
-              let axOut = try? executor.execute(axSpec),
-              axOut.exitCode == 0,
-              let tree = try? Self.parseIDBAXJSON(axOut.stdout, maxDepth: 8) else {
+              let axSpec = try? buildIDBAXTreeCommand(device: device, host: host) else {
             return false
         }
-        guard let openButton = Self.findSpringBoardOpenButton(in: tree) else {
-            return false
+        var openButton: LiveAXNode?
+        for attempt in 0..<alertPollAttempts {
+            if let axOut = try? executor.execute(axSpec),
+               axOut.exitCode == 0,
+               let tree = try? Self.parseIDBAXJSON(axOut.stdout, maxDepth: 8),
+               let matched = Self.findSpringBoardOpenButton(in: tree) {
+                openButton = matched
+                break
+            }
+            if attempt + 1 < alertPollAttempts && alertPollIntervalMilliseconds > 0 {
+                Thread.sleep(forTimeInterval: Double(alertPollIntervalMilliseconds) / 1000.0)
+            }
         }
+        guard let openButton else { return false }
         commands.append(axSpec.displayString)
         let center = openButton.bounds.centerPoint
         let tapSpec = try buildIDBInputCommand(
@@ -348,7 +389,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             return nil
         }
-        // Prefer locating both prompt text and button inside the same alert container.
+        // Strictly scope prompt text + Open button to the same alert container.
         func findInAlert(_ node: LiveAXNode) -> LiveAXNode? {
             if node.controlType.lowercased().contains("alert"),
                hasOpenInText(node),
@@ -360,9 +401,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             return nil
         }
-        if let scoped = findInAlert(root) { return scoped }
-        guard hasOpenInText(root) else { return nil }
-        return findOpenButton(root)
+        return findInAlert(root)
     }
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
