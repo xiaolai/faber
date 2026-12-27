@@ -57,43 +57,44 @@ struct HIGImmunityCLITests {
 
     @Test("brief stays within 40 lines, asset gate fails an empty tree, and radar stays report-only")
     func runsImmunityTools() throws {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-        let briefArgs = ["hig", "brief", "--platform", "macos", "--surface", "dock-icon,tray-icon", "--json"]
-        let brief = CLIRunner.run(arguments: briefArgs)
-        #expect(brief.exitCode == 0, "stderr: \(brief.stderr)")
-        let card = try #require(JSONSerialization.jsonObject(with: Data(brief.stdout.utf8)) as? [String: Any])
-        let lineCount = try #require(card["lineCount"] as? Int)
-        #expect(lineCount <= 40)
-        #expect(lineCount > 0)
-        #expect((card["text"] as? String)?.contains("72-86%") == true)
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-hig-immunity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try TestFaberEnvironment.withIsolated(root: tmp, controlMode: "local") { _ in
+            let briefArgs = ["hig", "brief", "--platform", "macos", "--surface", "dock-icon,tray-icon", "--json"]
+            let brief = CLIRunner.run(arguments: briefArgs)
+            #expect(brief.exitCode == 0, "stderr: \(brief.stderr)")
+            let card = try #require(JSONSerialization.jsonObject(with: Data(brief.stdout.utf8)) as? [String: Any])
+            let lineCount = try #require(card["lineCount"] as? Int)
+            #expect(lineCount <= 40)
+            #expect(lineCount > 0)
+            #expect((card["text"] as? String)?.contains("72-86%") == true)
 
-        let empty = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-assets-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: empty) }
-        let audit = CLIRunner.run(arguments: ["audit", "--assets", "--path", empty.path, "--json"])
-        #expect(audit.exitCode == 1)
-        #expect(audit.stdout.contains("ASSETS-NONE"))
+            let empty = tmp.appendingPathComponent("empty-assets", isDirectory: true)
+            try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+            let audit = CLIRunner.run(arguments: ["audit", "--assets", "--path", empty.path, "--json"])
+            #expect(audit.exitCode == 1)
+            #expect(audit.stdout.contains("ASSETS-NONE"))
 
-        let assetTool = try call("faber_audit", ["assets": true, "path": empty.path])
-        #expect(assetTool.contains("ASSETS-NONE"))
-        #expect(!assetTool.contains("\"platform\": \"web\""))
+            let assetTool = try call("faber_audit", ["assets": true, "path": empty.path])
+            #expect(assetTool.contains("ASSETS-NONE"))
+            #expect(!assetTool.contains("\"platform\": \"web\""))
 
-        let higTool = try call("faber_hig", ["op": "brief", "platform": "windows", "surface": "tray-icon"])
-        #expect(higTool.contains("lineCount"))
-        #expect(!higTool.contains("Unknown hig verb"))
+            let higTool = try call("faber_hig", ["op": "brief", "platform": "windows", "surface": "tray-icon"])
+            #expect(higTool.contains("lineCount"))
+            #expect(!higTool.contains("Unknown hig verb"))
 
-        let radar = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-radar-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: radar, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: radar) }
-        let refresh = CLIRunner.run(arguments: [
-            "spec", "refresh", "--due", "--auto-promote-safe", "--json",
-            "--state", radar.appendingPathComponent("state.json").path,
-        ])
-        #expect(refresh.exitCode == 0, "stderr: \(refresh.stderr) stdout: \(refresh.stdout)")
-        #expect(refresh.stdout.contains("report-only"))
-        #expect(refresh.stdout.contains("\"autoPromoted\": []"))
+            let radar = tmp.appendingPathComponent("radar", isDirectory: true)
+            try FileManager.default.createDirectory(at: radar, withIntermediateDirectories: true)
+            let refresh = CLIRunner.run(arguments: [
+                "spec", "refresh", "--due", "--auto-promote-safe", "--json",
+                "--state", radar.appendingPathComponent("state.json").path,
+            ])
+            #expect(refresh.exitCode == 0, "stderr: \(refresh.stderr) stdout: \(refresh.stdout)")
+            #expect(refresh.stdout.contains("report-only"))
+            #expect(refresh.stdout.contains("\"autoPromoted\": []"))
+        }
     }
 
     private func call(_ name: String, _ arguments: [String: Any]) throws -> String {

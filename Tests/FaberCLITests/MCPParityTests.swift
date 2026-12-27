@@ -227,75 +227,68 @@ struct MCPParityTests {
 
     @Test("doctor, target, inspect, act, matrix, hig, and pins match across CLI and MCP")
     func cliAndMCPMatch() throws {
-        setenv("FABER_WEB_TRANSPORT", "memory", 1)
-        setenv("FABER_CONTROL_MODE", "local", 1)
-        let pins = FileManager.default.temporaryDirectory.appendingPathComponent("pins-\(UUID().uuidString).json")
-        setenv("FABER_PINS_PATH", pins.path, 1)
-        defer { unsetenv("FABER_PINS_PATH") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-mcp-parity-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pins = root.appendingPathComponent("pins.json")
+        try TestFaberEnvironment.withIsolated(root: root, controlMode: "local", webTransport: "memory", pinsURL: pins) { _ in
+            let doctor = CLIRunner.run(arguments: ["doctor", "--platform", "web", "--deep", "--json"])
+            #expect(doctor.exitCode == 3)
+            let doctorTool = try call("faber_doctor", ["platform": "web", "deep": true])
+            #expect(doctorTool.contains("UNKNOWN") && doctorTool.contains("transport"))
+            #expect(doctor.stdout.contains("fingerprint") && doctor.stdout.contains("cache"))
+            #expect(CLIRunner.run(arguments: ["doctor", "--platform", "wrong", "--json"]).exitCode == 2)
 
-        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        setenv("FABER_HOME", home.path, 1)
-        defer {
-            unsetenv("FABER_HOME")
-            try? FileManager.default.removeItem(at: home)
+            let up = CLIRunner.run(arguments: ["target", "up", "--id", "webDesktop", "--url", "http://fixture.test/desktop", "--width", "200", "--height", "120", "--json"])
+            #expect(up.exitCode == 0)
+            let edit = ["target", "set", "--id", "webDesktop", "--json"]
+            for options in [[], ["--route", "prefs"], ["--posture", "desktop"],
+                            ["--theme", "dark", "--route", "prefs"], ["--theme", " "],
+                            ["--width", "600", "--height", "400"], ["--url", "ignored"]] {
+                #expect(CLIRunner.run(arguments: edit + options).exitCode == 2)
+            }
+            #expect(CLIRunner.run(arguments: edit + ["--theme", "light"]).exitCode == 0)
+            let inspected = CLIRunner.run(arguments: ["inspect", "--target", "webDesktop", "--logs", "--som", "--json"])
+            #expect(inspected.exitCode == 0)
+            #expect(inspected.stdout.contains("@e1"))
+            #expect(inspected.stdout.contains("[REDACTED]"))
+            let stale = CLIRunner.run(arguments: ["act", "--target", "webDesktop", "--snapshot", "p999", "tap", "--ref", "@e1", "--action-id", "stale-cli", "--json"])
+            #expect(stale.exitCode == 1)
+            #expect(stale.stdout.contains("STALE_REF"))
+            #expect(stale.stdout.contains("inspect"))
+
+            let manifest = root.appendingPathComponent("faber.yaml")
+            try Data(Self.manifest.utf8).write(to: manifest)
+            let matrix = CLIRunner.run(arguments: ["matrix", "--manifest", manifest.path, "--json"])
+            #expect(matrix.exitCode == 0)
+            #expect(matrix.stdout.contains("deskLight"))
+            #expect(matrix.stdout.contains("phoneDark"))
+            let matrixTool = try call("faber_matrix", ["manifest": manifest.path, "scenarios": ["deskLight"]])
+            #expect(matrixTool.contains("deskLight"))
+            #expect(!matrixTool.contains("phoneDark"))
+
+            let hig = CLIRunner.run(arguments: ["hig", "list", "--platform", "web", "--json"])
+            #expect(hig.exitCode == 0)
+            let higTool = try call("faber_hig", ["op": "list", "platform": "web"])
+            #expect(higTool.contains("web."))
+
+            let added = CLIRunner.run(arguments: ["pins", "add", "--project", "demo", "--session", "s1", "--target", "webDesktop", "--screen", "inbox", "--nx", "0.2", "--ny", "0.4", "--note", "tight", "--json"])
+            #expect(added.exitCode == 0)
+            let pinObject = try #require(JSONSerialization.jsonObject(with: Data(added.stdout.utf8)) as? [String: Any])
+            let pinID = try #require(pinObject["pinId"] as? String)
+            let verified = CLIRunner.run(arguments: ["pins", "verify", "--id", pinID, "--state", "still-failing", "--json"])
+            #expect(verified.exitCode == 0)
+            #expect(verified.stdout.contains("stillFailing"))
+            let brief = CLIRunner.run(arguments: ["pins", "export", "--format", "agent-brief"])
+            #expect(brief.exitCode == 0)
+            #expect(brief.stdout.contains("do not restyle unpinned elements"))
+            #expect(brief.stdout.contains("faber inspect --target webDesktop"))
+
+            let deferred = CLIRunner.run(arguments: ["target", "suspend", "--id", "webDesktop", "--json"])
+            #expect(deferred.exitCode == 3)
+            let appSeed = CLIRunner.run(arguments: ["app", "seed", "--manifest", manifest.path, "--target", "webDesktop", "--json"])
+            #expect(appSeed.exitCode == 2)
+            #expect(appSeed.stdout.contains("\"code\" : \"USAGE_ERROR\""))
         }
-        let doctor = CLIRunner.run(arguments: ["doctor", "--platform", "web", "--deep", "--json"])
-        #expect(doctor.exitCode == 3)
-        let doctorTool = try call("faber_doctor", ["platform": "web", "deep": true])
-        #expect(doctorTool.contains("UNKNOWN") && doctorTool.contains("transport"))
-        #expect(doctor.stdout.contains("fingerprint") && doctor.stdout.contains("cache"))
-        #expect(CLIRunner.run(arguments: ["doctor", "--platform", "wrong", "--json"]).exitCode == 2)
-
-        let up = CLIRunner.run(arguments: ["target", "up", "--id", "webDesktop", "--url", "http://fixture.test/desktop", "--width", "200", "--height", "120", "--json"])
-        #expect(up.exitCode == 0)
-        let edit = ["target", "set", "--id", "webDesktop", "--json"]
-        for options in [[], ["--route", "prefs"], ["--posture", "desktop"],
-                        ["--theme", "dark", "--route", "prefs"], ["--theme", " "],
-                        ["--width", "600", "--height", "400"], ["--url", "ignored"]] {
-            #expect(CLIRunner.run(arguments: edit + options).exitCode == 2)
-        }
-        #expect(CLIRunner.run(arguments: edit + ["--theme", "light"]).exitCode == 0)
-        let inspected = CLIRunner.run(arguments: ["inspect", "--target", "webDesktop", "--logs", "--som", "--json"])
-        #expect(inspected.exitCode == 0)
-        #expect(inspected.stdout.contains("@e1"))
-        #expect(inspected.stdout.contains("[REDACTED]"))
-        let stale = CLIRunner.run(arguments: ["act", "--target", "webDesktop", "--snapshot", "p999", "tap", "--ref", "@e1", "--action-id", "stale-cli", "--json"])
-        #expect(stale.exitCode == 1)
-        #expect(stale.stdout.contains("STALE_REF"))
-        #expect(stale.stdout.contains("inspect"))
-
-        let manifest = FileManager.default.temporaryDirectory.appendingPathComponent("faber-\(UUID().uuidString).yaml")
-        try Data(Self.manifest.utf8).write(to: manifest)
-        let matrix = CLIRunner.run(arguments: ["matrix", "--manifest", manifest.path, "--json"])
-        #expect(matrix.exitCode == 0)
-        #expect(matrix.stdout.contains("deskLight"))
-        #expect(matrix.stdout.contains("phoneDark"))
-        let matrixTool = try call("faber_matrix", ["manifest": manifest.path, "scenarios": ["deskLight"]])
-        #expect(matrixTool.contains("deskLight"))
-        #expect(!matrixTool.contains("phoneDark"))
-
-        let hig = CLIRunner.run(arguments: ["hig", "list", "--platform", "web", "--json"])
-        #expect(hig.exitCode == 0)
-        let higTool = try call("faber_hig", ["op": "list", "platform": "web"])
-        #expect(higTool.contains("web."))
-
-        let added = CLIRunner.run(arguments: ["pins", "add", "--project", "demo", "--session", "s1", "--target", "webDesktop", "--screen", "inbox", "--nx", "0.2", "--ny", "0.4", "--note", "tight", "--json"])
-        #expect(added.exitCode == 0)
-        let pinObject = try #require(JSONSerialization.jsonObject(with: Data(added.stdout.utf8)) as? [String: Any])
-        let pinID = try #require(pinObject["pinId"] as? String)
-        let verified = CLIRunner.run(arguments: ["pins", "verify", "--id", pinID, "--state", "still-failing", "--json"])
-        #expect(verified.exitCode == 0)
-        #expect(verified.stdout.contains("stillFailing"))
-        let brief = CLIRunner.run(arguments: ["pins", "export", "--format", "agent-brief"])
-        #expect(brief.exitCode == 0)
-        #expect(brief.stdout.contains("do not restyle unpinned elements"))
-        #expect(brief.stdout.contains("faber inspect --target webDesktop"))
-
-        let deferred = CLIRunner.run(arguments: ["target", "suspend", "--id", "webDesktop", "--json"])
-        #expect(deferred.exitCode == 3)
-        let appSeed = CLIRunner.run(arguments: ["app", "seed", "--manifest", manifest.path, "--target", "webDesktop", "--json"])
-        #expect(appSeed.exitCode == 2)
-        #expect(appSeed.stdout.contains("\"code\" : \"USAGE_ERROR\""))
     }
 
     @Test("control.sock frames a JSON-RPC body and returns it without a local replay")

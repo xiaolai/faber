@@ -5,13 +5,18 @@ import Foundation
 /// (`FABER_PINS_PATH` override or `<root>/pins.json`). Daemon-owned sessions
 /// persist pins exclusively in `SQLiteLedger`.
 public enum PinRecordStore {
+    @TaskLocal public static var pathOverride: URL?
+
     public static func fileURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
+        if let override = pathOverride {
+            return override.standardizedFileURL
+        }
         if let raw = environment["FABER_PINS_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             return URL(fileURLWithPath: raw).standardizedFileURL
         }
-        return DaemonPaths.standard.rootURL.appendingPathComponent("pins.json").standardizedFileURL
+        return FaberEnvironment.current.pinsURL
     }
 
     private static func store(environment: [String: String]) -> AtomicLockedJSONStore<[PinRecord]> {
@@ -24,6 +29,7 @@ public enum PinRecordStore {
     }
 
     private static func assertDaemonDoesNotOwnPins(environment: [String: String]) throws {
+        if pathOverride != nil { return }
         if let raw = environment["FABER_PINS_PATH"], !raw.isEmpty { return }
         let lockURL = FaberProcessLeases.writerLockURL(forDataRoot: DaemonPaths.standard.rootURL)
         if FaberProcessLeases.isLeaseHeld(at: lockURL) {

@@ -66,5 +66,39 @@ class AntiToyGateB1Tests(unittest.TestCase):
         self.assertEqual(violations, [])
 
 
+class AntiToyGateB11Tests(unittest.TestCase):
+    def _run_b11(self, swift_source: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "Tests" / "FaberCLITests" / "SampleTests.swift"
+            target.parent.mkdir(parents=True)
+            target.write_text(swift_source, encoding="utf-8")
+            return MOD.check_b11_no_test_setenv(root)
+
+    def test_rejects_setenv_and_unsetenv_in_tests(self) -> None:
+        violations = self._run_b11(
+            """
+            import Darwin
+            func testRace() {
+                setenv("FABER_HOME", "/tmp/x", 1)
+                unsetenv("FABER_HOME")
+            }
+            """
+        )
+        self.assertEqual(len(violations), 2)
+        self.assertIn("setenv", violations[0])
+        self.assertIn("unsetenv", violations[1])
+
+    def test_ignores_comments_and_string_literals(self) -> None:
+        violations = self._run_b11(
+            """
+            // setenv("FABER_HOME", "/tmp/x", 1)
+            /* unsetenv("FABER_HOME") */
+            let snippet = "setenv(\\"FABER_HOME\\", \\"/tmp/x\\", 1)"
+            """
+        )
+        self.assertEqual(violations, [])
+
+
 if __name__ == "__main__":
     unittest.main()

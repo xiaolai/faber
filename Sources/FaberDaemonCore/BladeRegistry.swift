@@ -956,15 +956,18 @@ public struct BladeRegistry: Sendable {
 
     public let repoRoot: URL?
     public let trustStoreURL: URL
+    public let userBladesDir: URL?
     public let pool: BladeWorkerPool
 
     public init(
         repoRoot: URL? = nil,
         trustStoreURL: URL? = nil,
+        userBladesDir: URL? = nil,
         pool: BladeWorkerPool = .shared
     ) {
         self.repoRoot = repoRoot ?? Self.detectBuiltInRepoRoot()
         self.trustStoreURL = trustStoreURL ?? FaberEnvironment.current.trustedBladesURL
+        self.userBladesDir = userBladesDir
         self.pool = pool
     }
 
@@ -1016,8 +1019,8 @@ public struct BladeRegistry: Sendable {
             }
         }
 
-        // 2. User blades under FaberEnvironment.current.bladesDir
-        let userDir = FaberEnvironment.current.bladesDir
+        // 2. User blades under userBladesDir ?? FaberEnvironment.current.bladesDir
+        let userDir = userBladesDir ?? FaberEnvironment.current.bladesDir
         if let children = try? fm.contentsOfDirectory(at: userDir, includingPropertiesForKeys: nil) {
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let manifestURL = child.appendingPathComponent("blade.json")

@@ -72,7 +72,7 @@
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and runs unified 5-layer doctor reports, safe fixes, redacted bundles, and drift checks.",
     "role": "adapter",
-    "sha256": "7af84362bbcbca0baee5f2331180b13aff7177c30f2812fbc910c5038190a9dd"
+    "sha256": "5432571cf691bddaccafc9847a717b8a4e16c1beaf1335cecf6400e4f7c54cfa"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
@@ -277,7 +277,7 @@
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Target CLI dispatch; bare_metal_ssh host resolution and cold-daemon start (#3182). Allow --manifest on target set and forward manifestPath to target.set (#3232).",
     "role": "adapter",
-    "sha256": "75dc5b741bf263e7c141eeb300f20f8f1cfdaafad3ee2c240d8378d677c23928"
+    "sha256": "846f6a9c741ac346aae3fd73aecf1075243f81b97633b9cf12239983366767b2"
   },
   "Sources/FaberCLI/VMCommands.swift": {
     "reason": "Executes VM commands with Rust image selection, memory accounting and ISO decisions.",
@@ -462,7 +462,7 @@
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
     "role": "adapter",
-    "sha256": "efd407071d2fd3eb2f85760da9d80a752d15e91bae928a86f9cd452ed123e91a"
+    "sha256": "f71146a755e9ec9746c359f1ec11a5c1d34311aa87d94cbc7e54260b4a4b6ddf"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
@@ -557,7 +557,7 @@
   "Sources/FaberDaemonCore/LocalRuntimeCanary.swift": {
     "reason": "Local probes; strict Android 4-part and HarmonyOS device/OS-matched system.img verification without unconditional shared root/system.img fallback (#3182).",
     "role": "adapter",
-    "sha256": "7465da21feda739eafbcc55779b0d5a5722f70420eb19e3df6abc560ce157f08"
+    "sha256": "e54f33a053df06d068d74762458f45a86d57689699c4a2bab694477a09884460"
   },
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks.",
@@ -627,7 +627,7 @@
   "Sources/FaberDaemonCore/PinRecordStore.swift": {
     "reason": "Loads and saves local pin JSON and applies caller-supplied record edits.",
     "role": "adapter",
-    "sha256": "615b5909cda5ac3c210ceade2a306c68a007c11d1f34761cd27b544234997b0a"
+    "sha256": "750e3db3301fd5f93cd90a0c5abb3f218755e1623524a7c25799754b053ad1ef"
   },
   "Sources/FaberDaemonCore/QMPCheckpoint.swift": {
     "reason": "Implements QMP handshake, tagged monitor requests, peer checks and snapshot response validation. Exchanges ID-bound monitor messages for snapshots, running state and expiring sharing-display credentials.",
@@ -1782,7 +1782,7 @@
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
     "role": "adapter",
-    "sha256": "e999440775c7387bbca58c54615ca13574413fe5016da09971a7c79dbadfb636"
+    "sha256": "628111c56d6d93886a3ad5c6dabc96439c92be34265137382249834bc0b0712b"
   },
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter. Compare act --then-inspect against unfiltered baseline nodes when no expected route is given (#3232).",

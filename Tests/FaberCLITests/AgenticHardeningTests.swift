@@ -103,33 +103,34 @@ struct AgenticHardeningTests {
 
     @Test("P1-1: Bounded compact outputs on hig list and spec refresh")
     func boundedCompactOutputs() throws {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-        let higList = CLIRunner.run(arguments: ["hig", "list", "--json"])
-        #expect(higList.exitCode == 0)
-        #expect(higList.stdout.utf8.count < 20_000, "hig list --json should be compact by default, got \(higList.stdout.utf8.count) bytes")
-        let hlJSON = try #require(JSONSerialization.jsonObject(with: Data(higList.stdout.utf8)) as? [String: Any])
-        #expect(hlJSON["ok"] as? Bool == true)
-        #expect(hlJSON["compact"] as? Bool == true)
-        #expect((hlJSON["limit"] as? Int) == 50)
-        #expect((hlJSON["count"] as? Int ?? 0) <= 50)
-
-        let paged = CLIRunner.run(arguments: ["hig", "list", "--platform", "web", "--limit", "3", "--offset", "1", "--json"])
-        #expect(paged.exitCode == 0)
-        let pagedJSON = try #require(JSONSerialization.jsonObject(with: Data(paged.stdout.utf8)) as? [String: Any])
-        #expect((pagedJSON["count"] as? Int ?? 99) <= 3)
-        #expect((pagedJSON["offset"] as? Int) == 1)
-
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-radar-compact-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let refresh = CLIRunner.run(arguments: [
-            "spec", "refresh", "--due", "--json",
-            "--state", tmp.appendingPathComponent("state.json").path,
-        ])
-        #expect(refresh.exitCode == 0)
-        #expect(refresh.stdout.utf8.count < 12_000, "spec refresh --due --json should be compact by default, got \(refresh.stdout.utf8.count) bytes")
-        let refJSON = try #require(JSONSerialization.jsonObject(with: Data(refresh.stdout.utf8)) as? [String: Any])
-        #expect(refJSON["compact"] as? Bool == true)
+        try TestFaberEnvironment.withIsolated(root: tmp, controlMode: "local") { _ in
+            let higList = CLIRunner.run(arguments: ["hig", "list", "--json"])
+            #expect(higList.exitCode == 0)
+            #expect(higList.stdout.utf8.count < 20_000, "hig list --json should be compact by default, got \(higList.stdout.utf8.count) bytes")
+            let hlJSON = try #require(JSONSerialization.jsonObject(with: Data(higList.stdout.utf8)) as? [String: Any])
+            #expect(hlJSON["ok"] as? Bool == true)
+            #expect(hlJSON["compact"] as? Bool == true)
+            #expect((hlJSON["limit"] as? Int) == 50)
+            #expect((hlJSON["count"] as? Int ?? 0) <= 50)
+
+            let paged = CLIRunner.run(arguments: ["hig", "list", "--platform", "web", "--limit", "3", "--offset", "1", "--json"])
+            #expect(paged.exitCode == 0)
+            let pagedJSON = try #require(JSONSerialization.jsonObject(with: Data(paged.stdout.utf8)) as? [String: Any])
+            #expect((pagedJSON["count"] as? Int ?? 99) <= 3)
+            #expect((pagedJSON["offset"] as? Int) == 1)
+
+            let refresh = CLIRunner.run(arguments: [
+                "spec", "refresh", "--due", "--json",
+                "--state", tmp.appendingPathComponent("state.json").path,
+            ])
+            #expect(refresh.exitCode == 0)
+            #expect(refresh.stdout.utf8.count < 12_000, "spec refresh --due --json should be compact by default, got \(refresh.stdout.utf8.count) bytes")
+            let refJSON = try #require(JSONSerialization.jsonObject(with: Data(refresh.stdout.utf8)) as? [String: Any])
+            #expect(refJSON["compact"] as? Bool == true)
+        }
     }
 
     @Test("P1-2: Strict MCP JSON schemas with enums, bounds, additionalProperties: false, and annotations")
@@ -164,55 +165,56 @@ struct AgenticHardeningTests {
 
     @Test("P1-3 & P1-4: Unified error envelope, unified status/target schemas, and fail-closed platform")
     func unifiedErrorAndStatusParity() throws {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-        setenv("FABER_WEB_TRANSPORT", "memory", 1)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-unified-status-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try TestFaberEnvironment.withIsolated(root: tmp, controlMode: "local", webTransport: "memory") { _ in
+            // Unknown MCP tool returns structured JSON envelope, never plain text
+            let unknown = try callMCP("faber_nonexistent", [:])
+            #expect(unknown.isError == true)
+            let uJSON = try #require(unknown.json)
+            #expect(uJSON["ok"] as? Bool == false)
+            let uErr = try #require(uJSON["error"] as? [String: Any])
+            #expect(uErr["code"] as? String == "UNKNOWN_TOOL")
+            #expect((uErr["hint"] as? String)?.isEmpty == false)
 
-        // Unknown MCP tool returns structured JSON envelope, never plain text
-        let unknown = try callMCP("faber_nonexistent", [:])
-        #expect(unknown.isError == true)
-        let uJSON = try #require(unknown.json)
-        #expect(uJSON["ok"] as? Bool == false)
-        let uErr = try #require(uJSON["error"] as? [String: Any])
-        #expect(uErr["code"] as? String == "UNKNOWN_TOOL")
-        #expect((uErr["hint"] as? String)?.isEmpty == false)
+            // faber status --json & faber_status share one unified schema
+            let cliStatus = CLIRunner.run(arguments: ["status", "--json"])
+            #expect(cliStatus.exitCode == 0)
+            let csJSON = try #require(JSONSerialization.jsonObject(with: Data(cliStatus.stdout.utf8)) as? [String: Any])
+            #expect(csJSON["inventoryAvailable"] as? Bool == true)
+            #expect((csJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
+            if (csJSON["sessions"] as? [Any])?.isEmpty == true {
+                #expect(csJSON["ok"] as? Bool == false)
+            }
+            #expect(csJSON["mode"] as? String == "local")
+            #expect(csJSON["sessions"] != nil && csJSON["targets"] != nil)
 
-        // faber status --json & faber_status share one unified schema
-        let cliStatus = CLIRunner.run(arguments: ["status", "--json"])
-        #expect(cliStatus.exitCode == 0)
-        let csJSON = try #require(JSONSerialization.jsonObject(with: Data(cliStatus.stdout.utf8)) as? [String: Any])
-        #expect(csJSON["inventoryAvailable"] as? Bool == true)
-        #expect((csJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
-        if (csJSON["sessions"] as? [Any])?.isEmpty == true {
-            #expect(csJSON["ok"] as? Bool == false)
+            let mcpStatus = try callMCP("faber_status", [:])
+            let msJSON = try #require(mcpStatus.json)
+            let inventoryOK = try #require(msJSON["ok"] as? Bool)
+            #expect(mcpStatus.isError == !inventoryOK)
+            #expect(msJSON["verified"] as? Bool == false)
+            #expect(msJSON["mode"] as? String == "local")
+            #expect(msJSON["inventoryAvailable"] as? Bool == true)
+            if (msJSON["sessions"] as? [Any])?.isEmpty == true {
+                #expect(msJSON["ok"] as? Bool == false)
+            }
+            #expect((msJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
+            #expect(msJSON["sessions"] != nil && msJSON["targets"] != nil)
+
+            // target list includes mode, sessions, targets
+            let targetList = CLIRunner.run(arguments: ["target", "list", "--json"])
+            #expect(targetList.exitCode == 0)
+            let tlJSON = try #require(JSONSerialization.jsonObject(with: Data(targetList.stdout.utf8)) as? [String: Any])
+            #expect(tlJSON["ok"] as? Bool == true)
+            #expect(tlJSON["mode"] as? String == "local")
+            #expect(tlJSON["sessions"] != nil && tlJSON["targets"] != nil)
+
+            // Unknown platform fails closed instead of falling back to web
+            let badPlatform = CLIRunner.run(arguments: ["hig", "list", "--platform", "bogusos", "--json"])
+            #expect(badPlatform.exitCode == 2)
         }
-        #expect(csJSON["mode"] as? String == "local")
-        #expect(csJSON["sessions"] != nil && csJSON["targets"] != nil)
-
-        let mcpStatus = try callMCP("faber_status", [:])
-        let msJSON = try #require(mcpStatus.json)
-        let inventoryOK = try #require(msJSON["ok"] as? Bool)
-        #expect(mcpStatus.isError == !inventoryOK)
-        #expect(msJSON["verified"] as? Bool == false)
-        #expect(msJSON["mode"] as? String == "local")
-        // Parallel tests may start a target in the shared plane between queries.
-        #expect(msJSON["inventoryAvailable"] as? Bool == true)
-        if (msJSON["sessions"] as? [Any])?.isEmpty == true {
-            #expect(msJSON["ok"] as? Bool == false)
-        }
-        #expect((msJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
-        #expect(msJSON["sessions"] != nil && msJSON["targets"] != nil)
-
-        // target list includes mode, sessions, targets
-        let targetList = CLIRunner.run(arguments: ["target", "list", "--json"])
-        #expect(targetList.exitCode == 0)
-        let tlJSON = try #require(JSONSerialization.jsonObject(with: Data(targetList.stdout.utf8)) as? [String: Any])
-        #expect(tlJSON["ok"] as? Bool == true)
-        #expect(tlJSON["mode"] as? String == "local")
-        #expect(tlJSON["sessions"] != nil && tlJSON["targets"] != nil)
-
-        // Unknown platform fails closed instead of falling back to web
-        let badPlatform = CLIRunner.run(arguments: ["hig", "list", "--platform", "bogusos", "--json"])
-        #expect(badPlatform.exitCode == 2)
     }
 
     @Test("P1-5: New faber_icon and faber_spec MCP tools work end-to-end")

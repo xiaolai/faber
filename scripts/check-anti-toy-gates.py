@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate B anti-toy static checks for Faber (B1-B10).
+"""Gate B anti-toy static checks for Faber (B1-B11).
 
 Blocks:
   B1: Dead / write-only @State variables in Sources/FaberApp & Sources/FaberPlugin*
@@ -13,6 +13,7 @@ Blocks:
   B8: Hardcoded promoteScar(..., apply: false) / ReviewV2Request.init(..., apply: false) regressions
   B9: Duplicate .keyboardShortcut(...) collisions across CommandGroups, lenses, and plugin shortcutHints
   B10: Sticky hostWindowOptIn persistence (including variable-bound mode) in Sources/
+  B11: Process-global setenv(/unsetenv( calls in Tests/**/*.swift (use @TaskLocal / TestFaberEnvironment)
 """
 from __future__ import annotations
 
@@ -61,6 +62,7 @@ STICKY_HOST_WINDOW_PERSIST_RE = re.compile(
     r"(?:@AppStorage[^\n]*hostWindowOptIn|\.set\([^\n]*hostWindowOptIn|\.activeMode\s*=\s*\.hostWindowOptIn)",
     re.I,
 )
+TEST_SETENV_RE = re.compile(r"\b(?:setenv|unsetenv)\s*\(")
 RUNNERS_JSON_IO_RE = re.compile(
     r"""(?:appendingPathComponent|contentsOf|FileManager|JSONDecoder|JSONEncoder|fileURLWithPath|String\s*\(\s*contentsOf|Data\s*\(\s*contentsOf)"""
 )
@@ -78,6 +80,13 @@ def strip_c_style_comments(text: str) -> str:
         if tok.startswith("//") or tok.startswith("/*"):
             return "\n" * tok.count("\n")
         return tok
+    return _COMMENT_OR_STRING_RE.sub(_repl, text)
+
+
+def strip_c_style_comments_and_strings(text: str) -> str:
+    """Strip Swift comments and string literals while preserving line count."""
+    def _repl(m: re.Match[str]) -> str:
+        return "\n" * m.group(0).count("\n")
     return _COMMENT_OR_STRING_RE.sub(_repl, text)
 
 
@@ -493,6 +502,25 @@ def check_b10_no_sticky_host_window_opt_in(root: Path, cache: list[tuple[str, st
     return violations
 
 
+def check_b11_no_test_setenv(root: Path) -> list[str]:
+    violations: list[str] = []
+    tests_dir = root / "Tests"
+    if not tests_dir.is_dir():
+        return violations
+    for path in sorted(tests_dir.rglob("*.swift")):
+        rel = path.relative_to(root).as_posix()
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        cleaned = strip_c_style_comments_and_strings(raw)
+        for idx, line in enumerate(cleaned.splitlines(), 1):
+            m = TEST_SETENV_RE.search(line)
+            if m:
+                fn_name = m.group(0).rstrip("( \t")
+                violations.append(
+                    f"[B11] {rel}:{idx} process-global {fn_name}(...) call forbidden in Tests/; use @TaskLocal overrides or TestFaberEnvironment.isolated"
+                )
+    return violations
+
+
 def run_all_checks(root: Path, baseline_path: Path) -> list[str]:
     cache = _load_swift_cache(root)
     violations: list[str] = []
@@ -506,6 +534,7 @@ def run_all_checks(root: Path, baseline_path: Path) -> list[str]:
     violations.extend(check_b8_no_hardcoded_promote_scar_apply_false(root, cache))
     violations.extend(check_b9_duplicate_keyboard_shortcuts(root, cache))
     violations.extend(check_b10_no_sticky_host_window_opt_in(root, cache))
+    violations.extend(check_b11_no_test_setenv(root))
     return violations
 
 
@@ -533,7 +562,7 @@ def main() -> int:
             print(v, file=sys.stderr)
         print(f"Anti-toy Gate B FAILED ({len(violations)} violation(s))", file=sys.stderr)
         return 1
-    print("Anti-toy Gate B (B1-B10) passed")
+    print("Anti-toy Gate B (B1-B11) passed")
     return 0
 
 

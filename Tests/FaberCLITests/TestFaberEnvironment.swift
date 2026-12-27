@@ -1,6 +1,9 @@
+import FaberDaemonCore
+import FaberProtocol
+import FaberRuntime
 import Foundation
 
-/// Isolates CLI subprocess tests completely from the user's real `~/.faber` directory.
+/// Isolates CLI subprocess and in-process tests completely from the user's real `~/.faber` directory.
 enum TestFaberEnvironment {
     static func isolated(
         root: URL,
@@ -26,5 +29,47 @@ enum TestFaberEnvironment {
             env[key] = value
         }
         return env
+    }
+
+    static func withIsolated<T>(
+        root: URL,
+        controlMode: String = "local",
+        webTransport: String = "memory",
+        pinsURL: URL? = nil,
+        overrides: [String: String] = [:],
+        _ body: (FaberEnvironment) throws -> T
+    ) throws -> T {
+        var merged = overrides
+        merged["FABER_CONTROL_MODE"] = controlMode
+        merged["FABER_WEB_TRANSPORT"] = webTransport
+        if let pinsURL {
+            merged["FABER_PINS_PATH"] = pinsURL.path
+        }
+        let envMap = try isolated(root: root, overrides: merged)
+        let resolved = FaberEnvironment.resolve(environment: envMap)
+        let artifacts = root.appendingPathComponent("artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        let plane: WebControlPlane
+        switch webTransport.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "playwright":
+            plane = WebControlPlane(transport: try PlaywrightBridge(), artifacts: artifacts)
+        default:
+            plane = WebControlPlane(transport: InMemoryWebTransport(), artifacts: artifacts)
+        }
+        return try FaberRuntimeProfile.$currentOverride.withValue(resolved.profile) {
+            try FaberEnvironment.$currentOverride.withValue(resolved) {
+                try FaberDaemonClient.$controlModeOverride.withValue(controlMode) {
+                    try FaberErrorLog.$directoryOverride.withValue(resolved.logsDir) {
+                        try WebControlPlane.$transportOverride.withValue(webTransport) {
+                            try SharedWebControl.$planeOverride.withValue(plane) {
+                                try PinRecordStore.$pathOverride.withValue(pinsURL ?? resolved.pinsURL) {
+                                    try body(resolved)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

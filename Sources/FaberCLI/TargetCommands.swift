@@ -69,7 +69,7 @@ extension OrthogonalCommands {
             let receipt = TargetListReceipt(
                 ok: true,
                 mode: "local",
-                transport: ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory",
+                transport: WebControlPlane.webTransportMode(),
                 browserLaunches: launches,
                 sessions: rows,
                 targets: rows

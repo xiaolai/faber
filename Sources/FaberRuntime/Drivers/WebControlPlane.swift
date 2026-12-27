@@ -54,10 +54,22 @@ public actor WebControlPlane {
         faults = transport as? any WebFaultInjection
     }
 
+    @TaskLocal public static var transportOverride: String?
+
+    public static func webTransportMode(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let override = transportOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override.lowercased()
+        }
+        if let raw = environment["FABER_WEB_TRANSPORT"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw.lowercased()
+        }
+        return "memory"
+    }
+
     public static func makeFromEnvironment() throws -> WebControlPlane {
-        let mode = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased() ?? "memory"
+        let mode = webTransportMode()
         let artifacts = artifactRoot()
         switch mode {
         case "playwright":
@@ -348,10 +360,14 @@ public actor WebControlPlane {
 }
 
 public enum SharedWebControl {
+    @TaskLocal public static var planeOverride: WebControlPlane?
     private static let store = OSAllocatedUnfairLock<WebControlPlane?>(initialState: nil)
 
     public static func plane() throws -> WebControlPlane {
-        try store.withLock { current in
+        if let override = planeOverride {
+            return override
+        }
+        return try store.withLock { current in
             if let current { return current }
             let made = try WebControlPlane.makeFromEnvironment()
             current = made

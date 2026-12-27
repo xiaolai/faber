@@ -182,7 +182,7 @@ enum OrthogonalCommands {
         let plane = try SharedWebControl.plane()
         let slots = try SyncBridge.wait { await plane.list() }
         let launches = try SyncBridge.wait { await plane.launches() }
-        let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory"
+        let transport = WebControlPlane.webTransportMode()
         let rows = slots.map {
             TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
         }
