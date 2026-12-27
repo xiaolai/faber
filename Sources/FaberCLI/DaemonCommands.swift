@@ -230,9 +230,7 @@ enum OrthogonalCommands {
         if options.cached {
             return try doctorCached(platform: options.platform, json: options.json)
         }
-        let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
-            $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
-        } ?? .standard
+        let paths = DaemonPaths.standard
         // Run deep probes via running daemon for writer-lease exclusivity when available.
         // Fast read-only 5-layer reports and --bundle/--layer/--dir execute directly in-process so they
         // stay identical even when faberd is offline or version-drifted.
@@ -311,9 +309,7 @@ enum OrthogonalCommands {
             let decoded = try JSONDecoder().decode(CapabilitiesEnvelope.self, from: result.data)
             rawMap = decoded.capabilities
         } else {
-            let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
-                $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
-            } ?? .standard
+            let paths = DaemonPaths.standard
             rawMap = try SQLiteLedger.cachedRuntimeCapabilities(paths: paths)
         }
         let filtered: [String: DaemonRuntimeCapability]

@@ -5,6 +5,26 @@ import Foundation
 
 /// Isolates CLI subprocess and in-process tests completely from the user's real `~/.faber` directory.
 enum TestFaberEnvironment {
+    private static let inheritedOverrideKeys = [
+        "FABER_HOME",
+        "FABER_CONFIG_HOME",
+        "XDG_CONFIG_HOME",
+        "FABER_DAEMON_DIR",
+        "FABER_CONTROL_SOCK",
+        "FABER_PINS_PATH",
+        "FABER_MACHINES_CONFIG_PATH",
+        "FABER_RUNNERS_CONFIG_PATH",
+        "FABER_AI_PROVIDERS_CONFIG_PATH",
+        "FABER_ARTIFACTS_DIR",
+        "FABER_WEB_DAEMON_DIR",
+        "FABER_STUDIO_SESSION_DIR",
+        "FABER_ICON_CACHE_DIR",
+        "FABER_LIVE_SESSIONS_PATH",
+        "FABER_LIVE_WALL_STATE_PATH",
+        "FABER_VM_ROOT",
+        "FABER_BASELINES_DIR",
+    ]
+
     static func isolated(
         root: URL,
         base: [String: String] = ProcessInfo.processInfo.environment,
@@ -17,6 +37,9 @@ enum TestFaberEnvironment {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         var env = base
+        for key in inheritedOverrideKeys {
+            env.removeValue(forKey: key)
+        }
         env["FABER_HOME"] = home.path
         env["FABER_LIVE_SESSIONS_PATH"] = home.appendingPathComponent("sessions.json").path
         env["FABER_LIVE_WALL_STATE_PATH"] = home.appendingPathComponent("live-wall-state.json").path

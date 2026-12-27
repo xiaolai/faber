@@ -72,7 +72,7 @@
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and runs unified 5-layer doctor reports, safe fixes, redacted bundles, and drift checks.",
     "role": "adapter",
-    "sha256": "5432571cf691bddaccafc9847a717b8a4e16c1beaf1335cecf6400e4f7c54cfa"
+    "sha256": "edd6e15694f55bba54e0d7621b3f07cbb2328e14360a3be24262ad29e327ff34"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
@@ -557,7 +557,7 @@
   "Sources/FaberDaemonCore/LocalRuntimeCanary.swift": {
     "reason": "Local probes; strict Android 4-part and HarmonyOS device/OS-matched system.img verification without unconditional shared root/system.img fallback (#3182).",
     "role": "adapter",
-    "sha256": "e54f33a053df06d068d74762458f45a86d57689699c4a2bab694477a09884460"
+    "sha256": "6e938b8517eb35f94ba33cebd24c65b7d51bbe5edb272338a99ad38b1bffed9f"
   },
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks.",
@@ -1782,7 +1782,7 @@
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
     "role": "adapter",
-    "sha256": "628111c56d6d93886a3ad5c6dabc96439c92be34265137382249834bc0b0712b"
+    "sha256": "6e267751fa63f8fa613d15ffdb39149aadf7c126d7a4c9dd3f9d9baeea5267e8"
   },
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter. Compare act --then-inspect against unfiltered baseline nodes when no expected route is given (#3232).",

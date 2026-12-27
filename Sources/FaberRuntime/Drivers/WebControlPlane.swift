@@ -56,16 +56,22 @@ public actor WebControlPlane {
 
     @TaskLocal public static var transportOverride: String?
 
-    public static func webTransportMode(
+    public static func explicitWebTransportMode(
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String {
+    ) -> String? {
         if let override = transportOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return override.lowercased()
         }
         if let raw = environment["FABER_WEB_TRANSPORT"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             return raw.lowercased()
         }
-        return "memory"
+        return nil
+    }
+
+    public static func webTransportMode(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        explicitWebTransportMode(environment: environment) ?? "memory"
     }
 
     public static func makeFromEnvironment() throws -> WebControlPlane {

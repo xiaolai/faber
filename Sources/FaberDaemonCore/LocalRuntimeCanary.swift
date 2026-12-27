@@ -579,7 +579,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     private func webInputs() throws -> RuntimeInputs {
         let environment = ProcessInfo.processInfo.environment
         let missing = DoctorFailure.unavailable("Install Playwright, its matching Chromium and axe-core, then run faber doctor --platform web --deep.")
-        guard !faber_resource_canary_memory_v1(true, WebControlPlane.webTransportMode(environment: environment) == "memory") else {
+        guard !faber_resource_canary_memory_v1(true, WebControlPlane.explicitWebTransportMode(environment: environment) == "memory") else {
             throw DoctorFailure.unavailable("The in-memory transport cannot verify Chromium. Select Playwright to run the Web canary.")
         }
         guard let node = PlaywrightBridge.resolveNodeExecutable(installedOnly: true),
