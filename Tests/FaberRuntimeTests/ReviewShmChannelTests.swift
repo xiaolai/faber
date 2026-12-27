@@ -112,5 +112,20 @@ struct ReviewShmChannelTests {
         #expect(try Fbc2FrameCodec.validate(headerBytes: headerData, expectedSha256Bytes: otherSha, liveViewEpoch: 7) == .rejectStaleRevision)
         #expect(try Fbc2FrameCodec.validate(headerBytes: headerData, expectedSha256Bytes: sha, liveViewEpoch: 8) == .rejectStaleEpoch)
         #expect(try Fbc2FrameCodec.validate(headerBytes: headerData, expectedSha256Bytes: zeroSha, liveViewEpoch: 7) == .rejectZeroSha)
+
+        // Optional expectedSha256Bytes: checks non-zero header SHA and live epoch only.
+        #expect(try Fbc2FrameCodec.validate(headerBytes: headerData, liveViewEpoch: 7) == .accept)
+        #expect(try Fbc2FrameCodec.validate(headerBytes: headerData, expectedSha256Bytes: nil, liveViewEpoch: 8) == .rejectStaleEpoch)
+        let zeroHeaderData = try Fbc2FrameCodec.encode(
+            sha256Bytes: zeroSha,
+            viewEpoch: 7,
+            seekEpoch: 7,
+            payloadLength: 4096,
+            flags: 1
+        )
+        #expect(try Fbc2FrameCodec.validate(headerBytes: zeroHeaderData, expectedSha256Bytes: nil, liveViewEpoch: 7) == .rejectZeroSha)
+        #expect(throws: ReviewShmError.self) {
+            _ = try Fbc2FrameCodec.validate(headerBytes: headerData, expectedSha256Bytes: [0x01, 0x02], liveViewEpoch: 7)
+        }
     }
 }

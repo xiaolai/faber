@@ -294,13 +294,19 @@ pub unsafe extern "C" fn faber_sql_close_v1(db: Handle) {
 /// Connection must be live and locked. Copy the result before the next query.
 #[no_mangle]
 pub unsafe extern "C" fn faber_sql_error_v1(db: Handle) -> *const c_char {
-    unsafe { sqlite3_errmsg((*db.cast::<Connection>()).0) }
+    let Some(db) = (unsafe { db.cast::<Connection>().as_ref() }) else {
+        return null();
+    };
+    unsafe { sqlite3_errmsg(db.0) }
 }
 /// # Safety
 /// Connection must be live and locked.
 #[no_mangle]
 pub unsafe extern "C" fn faber_sql_changes_v1(db: Handle) -> i32 {
-    unsafe { sqlite3_changes((*db.cast::<Connection>()).0) }
+    let Some(db) = (unsafe { db.cast::<Connection>().as_ref() }) else {
+        return 0;
+    };
+    unsafe { sqlite3_changes(db.0) }
 }
 /// # Safety
 /// Hold the host lock across the transaction. The callback can query this
@@ -657,6 +663,12 @@ mod tests {
         );
         assert!(!reader.exec(c"INSERT INTO sessions(session_id,target_id,platform,status,capture_kind,epoch,created_at,updated_at) VALUES ('s2','t2','web','running','sampledPreview',1,2,2)"));
         drop(reader);
+    }
+
+    #[test]
+    fn null_handle_guards_for_error_and_changes() {
+        assert!(unsafe { faber_sql_error_v1(null_mut()) }.is_null());
+        assert_eq!(unsafe { faber_sql_changes_v1(null_mut()) }, 0);
     }
 }
 mod services;

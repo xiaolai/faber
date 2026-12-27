@@ -91,6 +91,11 @@ pub const FABER_SHM_COMMIT_FALLBACK_TIMEOUT: i32 = 2;
 pub const FABER_SHM_COMMIT_INVALID_TOPOLOGY: i32 = 3;
 pub const FABER_SHM_COMMIT_DENY_FUTURE_EPOCH: i32 = 4;
 
+#[inline]
+fn catch_ffi(f: impl FnOnce() -> i32) -> i32 {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(FABER_SHM_ERR_PANIC)
+}
+
 #[no_mangle]
 pub extern "C" fn faber_shm_b3t_leaf_bytes_v1() -> usize {
     B3T_LEAF_BYTES
@@ -272,6 +277,9 @@ pub unsafe extern "C" fn faber_shm_cas_publish_frame_v1(
     {
         return FABER_SHM_ERR_NULL;
     }
+    if len > isize::MAX as usize / std::mem::size_of::<u8>() {
+        return FABER_SHM_ERR_BOUNDS;
+    }
     catch_unwind(AssertUnwindSafe(|| {
         let data = if len == 0 {
             &[]
@@ -309,6 +317,9 @@ pub unsafe extern "C" fn faber_shm_cas_read_range_v1(
         let Ok(len_usize) = usize::try_from(len) else {
             return FABER_SHM_ERR_BOUNDS;
         };
+        if len_usize > isize::MAX as usize / std::mem::size_of::<u8>() {
+            return FABER_SHM_ERR_BOUNDS;
+        }
         let mut digest = [0u8; 32];
         digest.copy_from_slice(slice::from_raw_parts(sha256, 32));
         let data = match (&*cas).store.read_range(&digest, offset, len) {
@@ -341,6 +352,9 @@ pub unsafe extern "C" fn faber_shm_cas_verify_leaf_v1(
 ) -> i32 {
     if cas.is_null() || sha256.is_null() || (leaf_len > 0 && leaf_bytes.is_null()) {
         return FABER_SHM_ERR_NULL;
+    }
+    if leaf_len > isize::MAX as usize / std::mem::size_of::<u8>() {
+        return FABER_SHM_ERR_BOUNDS;
     }
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(idx) = usize::try_from(leaf_index) else {
@@ -379,11 +393,13 @@ pub unsafe extern "C" fn faber_shm_fbc2_encode_v1(
     if sha256.is_null() || out_bytes.is_null() {
         return FABER_SHM_ERR_NULL;
     }
-    let mut digest = [0u8; 32];
-    digest.copy_from_slice(slice::from_raw_parts(sha256, 32));
-    let header = Fbc2FrameHeader::new(digest, view_epoch, seek_epoch, payload_len, flags);
-    slice::from_raw_parts_mut(out_bytes, FBC2_HEADER_BYTES).copy_from_slice(&header.to_bytes());
-    0
+    catch_ffi(|| {
+        let mut digest = [0u8; 32];
+        digest.copy_from_slice(slice::from_raw_parts(sha256, 32));
+        let header = Fbc2FrameHeader::new(digest, view_epoch, seek_epoch, payload_len, flags);
+        slice::from_raw_parts_mut(out_bytes, FBC2_HEADER_BYTES).copy_from_slice(&header.to_bytes());
+        0
+    })
 }
 
 /// Decodes a 64-byte `FBC2` frame header from `bytes[0..len]` into `*out_header`.
@@ -400,20 +416,29 @@ pub unsafe extern "C" fn faber_shm_fbc2_decode_v1(
     if bytes.is_null() || out_header.is_null() {
         return FABER_SHM_ERR_NULL;
     }
-    let raw = slice::from_raw_parts(bytes, len);
-    let Ok(header) = Fbc2FrameHeader::from_bytes(raw) else {
-        return FABER_SHM_ERR_INVALID;
-    };
-    *out_header = FaberShmFbc2Header {
-        magic: header.magic,
-        version: header.version,
-        flags: header.flags,
-        view_epoch: header.view_epoch,
-        seek_epoch: header.seek_epoch,
-        payload_len: header.payload_len,
-        artifact_sha256: header.artifact_sha256,
-    };
-    0
+    if len > isize::MAX as usize / std::mem::size_of::<u8>() {
+        return FABER_SHM_ERR_BOUNDS;
+    }
+    catch_ffi(|| {
+        let raw = if len == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(bytes, len)
+        };
+        let Ok(header) = Fbc2FrameHeader::from_bytes(raw) else {
+            return FABER_SHM_ERR_INVALID;
+        };
+        *out_header = FaberShmFbc2Header {
+            magic: header.magic,
+            version: header.version,
+            flags: header.flags,
+            view_epoch: header.view_epoch,
+            seek_epoch: header.seek_epoch,
+            payload_len: header.payload_len,
+            artifact_sha256: header.artifact_sha256,
+        };
+        0
+    })
 }
 
 /// Evaluates `Fbc2FrameHeader::accept_for`.
@@ -430,22 +455,88 @@ pub unsafe extern "C" fn faber_shm_fbc2_validate_v1(
     if header.is_null() || expected_sha256.is_null() {
         return FABER_SHM_ERR_NULL;
     }
-    let h = &*header;
-    let mut expected = [0u8; 32];
-    expected.copy_from_slice(slice::from_raw_parts(expected_sha256, 32));
-    let rust_h = Fbc2FrameHeader {
-        magic: h.magic,
-        version: h.version,
-        flags: h.flags,
-        view_epoch: h.view_epoch,
-        seek_epoch: h.seek_epoch,
-        payload_len: h.payload_len,
-        artifact_sha256: h.artifact_sha256,
-    };
-    match rust_h.accept_for(&expected, live_view_epoch) {
-        FrameAcceptStatus::RejectZeroSha => 0,
-        FrameAcceptStatus::RejectStaleRevision => 1,
-        FrameAcceptStatus::RejectStaleEpoch => 2,
-        FrameAcceptStatus::AcceptFrame => 3,
+    catch_ffi(|| {
+        let h = &*header;
+        let mut expected = [0u8; 32];
+        expected.copy_from_slice(slice::from_raw_parts(expected_sha256, 32));
+        let rust_h = Fbc2FrameHeader {
+            magic: h.magic,
+            version: h.version,
+            flags: h.flags,
+            view_epoch: h.view_epoch,
+            seek_epoch: h.seek_epoch,
+            payload_len: h.payload_len,
+            artifact_sha256: h.artifact_sha256,
+        };
+        match rust_h.accept_for(&expected, live_view_epoch) {
+            FrameAcceptStatus::RejectZeroSha => 0,
+            FrameAcceptStatus::RejectStaleRevision => 1,
+            FrameAcceptStatus::RejectStaleEpoch => 2,
+            FrameAcceptStatus::AcceptFrame => 3,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn catch_ffi_converts_panic_to_error_code() {
+        assert_eq!(catch_ffi(|| 0), 0);
+        assert_eq!(catch_ffi(|| panic!("simulated panic")), FABER_SHM_ERR_PANIC);
+    }
+
+    #[test]
+    fn cas_ffi_rejects_oversized_lengths_before_slicing() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "faber-shm-ffi-bounds-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = CString::new(dir.to_str().unwrap()).unwrap();
+        let cas = unsafe { faber_shm_cas_open_v1(path.as_ptr()) };
+        assert!(!cas.is_null());
+
+        let sha = [0x11u8; 32];
+        let byte = [0u8; 1];
+        let mut out_sha = [0u8; 32];
+        let mut out_dedup = 0u8;
+        let mut out_buf = [0u8; 1];
+        let over = isize::MAX as usize + 1;
+
+        unsafe {
+            assert_eq!(
+                faber_shm_cas_publish_frame_v1(
+                    cas,
+                    byte.as_ptr(),
+                    over,
+                    false,
+                    out_sha.as_mut_ptr(),
+                    &mut out_dedup,
+                ),
+                FABER_SHM_ERR_BOUNDS
+            );
+            assert_eq!(
+                faber_shm_cas_read_range_v1(
+                    cas,
+                    sha.as_ptr(),
+                    0,
+                    over as u64,
+                    out_buf.as_mut_ptr(),
+                ),
+                FABER_SHM_ERR_BOUNDS
+            );
+            assert_eq!(
+                faber_shm_cas_verify_leaf_v1(cas, sha.as_ptr(), 0, byte.as_ptr(), over),
+                FABER_SHM_ERR_BOUNDS
+            );
+            faber_shm_cas_close_v1(cas);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

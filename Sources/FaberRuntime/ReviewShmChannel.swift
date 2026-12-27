@@ -162,12 +162,19 @@ public enum Fbc2FrameCodec {
         )
     }
 
+    /// Validates a 64-byte `FBC2` frame header against `liveViewEpoch` and, when supplied,
+    /// an external `expectedSha256Bytes` digest.
+    ///
+    /// When `expectedSha256Bytes` is `nil`, the header's embedded SHA-256 is forwarded solely
+    /// so `faber_shm_fbc2_validate_v1` enforces non-zero SHA and live-epoch checks without
+    /// implying digest authenticity; callers resolving a frame must still verify the CAS blob
+    /// bytes against `decoded.sha256Bytes` (see `ReviewShmFrameConsumer.resolve`).
     public static func validate(
         headerBytes: Data,
-        expectedSha256Bytes: [UInt8],
+        expectedSha256Bytes: [UInt8]? = nil,
         liveViewEpoch: UInt64
     ) throws -> Fbc2AcceptDecision {
-        guard expectedSha256Bytes.count == 32 else {
+        if let expectedSha256Bytes, expectedSha256Bytes.count != 32 {
             throw ReviewShmError.invalidHeader(Int32(FABER_SHM_ERR_INVALID))
         }
         var header = FaberShmFbc2Header()
@@ -179,7 +186,8 @@ public enum Fbc2FrameCodec {
             )
         }
         guard decodeRc == 0 else { throw ReviewShmError.invalidHeader(decodeRc) }
-        let verdict = expectedSha256Bytes.withUnsafeBufferPointer { expPtr in
+        let shaToCheck = expectedSha256Bytes ?? withUnsafeBytes(of: header.artifact_sha256) { Array($0) }
+        let verdict = shaToCheck.withUnsafeBufferPointer { expPtr in
             faber_shm_fbc2_validate_v1(&header, expPtr.baseAddress, liveViewEpoch)
         }
         return Fbc2AcceptDecision(rawValue: verdict) ?? .rejectZeroSha
@@ -465,9 +473,11 @@ public final class ReviewShmFrameConsumer: @unchecked Sendable {
         let decoded: Fbc2DecodedHeader
         do {
             decoded = try Fbc2FrameCodec.decode(frame.payload)
+            // Omit expectedSha256Bytes so validate checks zero-SHA and liveViewEpoch only;
+            // CAS blob SHA-256 verification runs against `decoded.sha256Bytes` below.
             let decision = try Fbc2FrameCodec.validate(
                 headerBytes: frame.payload,
-                expectedSha256Bytes: decoded.sha256Bytes,
+                expectedSha256Bytes: nil,
                 liveViewEpoch: liveViewEpoch
             )
             switch decision {

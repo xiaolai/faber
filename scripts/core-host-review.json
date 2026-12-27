@@ -1920,9 +1920,9 @@
     "sha256": "757779659aea52041d154a1f97664d26ccd4c279347c4e5c099ac51b82fcc008"
   },
   "Sources/FaberRuntime/ReviewShmChannel.swift": {
-    "reason": "Swift adapter wrapping FaberShm C-ABI for zero-copy >256 KiB frame publish, range reads, BLAKE3 leaf verification, and FBC2 header validation.",
+    "reason": "Swift adapter wrapping FaberShm C-ABI for zero-copy >256 KiB frame publish, range reads, BLAKE3 leaf verification, and FBC2 header validation (optional expectedSha256Bytes; CAS digest check kept in resolve).",
     "role": "adapter",
-    "sha256": "bfb07f181de505526150b227d3341e3f6877faa28201a92edfc18f3c28748f61"
+    "sha256": "78f66ce59c2b115ca19cf15c5310983ddd95ecd7bbf0c9e7dba7e8eef2245993"
   },
   "Sources/FaberRuntime/RouteManifest.swift": {
     "reason": "Decodes routes and templates and binds URL, deep link, identifier and graph edge checks to Rust. Deduplicate and replace existing fixture/theme query items in resolveDeepLink while preserving order and fragment (#3232).",

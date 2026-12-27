@@ -186,10 +186,16 @@ pub unsafe extern "C" fn faber_icon_grain_v1(
     len: usize,
 ) -> bool {
     let plan = faber_icon_material_v1(id, 2, size);
-    if out.is_null()
-        || plan.width == 0
-        || len != size.div_ceil(plan.width) * size.div_ceil(plan.height)
-    {
+    if out.is_null() || plan.width == 0 || plan.height == 0 {
+        return false;
+    }
+    let Some(expected) = size
+        .div_ceil(plan.width)
+        .checked_mul(size.div_ceil(plan.height))
+    else {
+        return false;
+    };
+    if len != expected {
         return false;
     }
     let mut state: u64 = if id == 1 {
@@ -245,6 +251,10 @@ fn material_order() {
     }
     let mut bytes = [0; 16];
     assert!(!unsafe { faber_icon_grain_v1(6, 16, bytes.as_mut_ptr(), 15) });
+    assert!(!unsafe { faber_icon_grain_v1(6, 16, std::ptr::null_mut(), 16) });
+    assert!(!unsafe { faber_icon_grain_v1(6, 0, bytes.as_mut_ptr(), 0) });
+    assert!(!unsafe { faber_icon_grain_v1(6, usize::MAX, bytes.as_mut_ptr(), 16) });
+    assert!(!unsafe { faber_icon_grain_v1(99, 16, bytes.as_mut_ptr(), 16) });
     assert!(unsafe { faber_icon_grain_v1(6, 16, bytes.as_mut_ptr(), 16) });
     assert_eq!(bytes, [0, 2, 2, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0]);
 }

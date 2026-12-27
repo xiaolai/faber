@@ -115,7 +115,8 @@ pub extern "C" fn faber_visual_grid_v1(
 }
 
 unsafe fn borrowed<'a, T>(p: *const T, n: usize) -> &'a [T] {
-    if n == 0 || p.is_null() {
+    let elem = std::mem::size_of::<T>();
+    if n == 0 || p.is_null() || (elem > 0 && n > isize::MAX as usize / elem) {
         &[]
     } else {
         unsafe { std::slice::from_raw_parts(p, n) }
@@ -276,4 +277,46 @@ pub unsafe extern "C" fn faber_visual_label_v1(
     parent: *const c_char,
 ) -> *mut c_char {
     owned(unsafe { label(string(path), string(parent)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_rejects_null_and_oversized_lengths() {
+        let data = [1u32, 2, 3];
+        assert_eq!(unsafe { borrowed(data.as_ptr(), data.len()) }, &data);
+        assert_eq!(unsafe { borrowed::<u32>(std::ptr::null(), 2) }, &[]);
+        assert_eq!(unsafe { borrowed(data.as_ptr(), 0) }, &[]);
+        let over_u32 = isize::MAX as usize / std::mem::size_of::<u32>() + 1;
+        assert_eq!(unsafe { borrowed(data.as_ptr(), over_u32) }, &[]);
+        assert_eq!(unsafe { borrowed(data.as_ptr(), usize::MAX) }, &[]);
+
+        // Entrypoints delegating to borrowed<T> treat oversized counts as empty slices.
+        let mut mask = [1u8; 4];
+        let region = Region {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        let over_region = isize::MAX as usize / std::mem::size_of::<Region>() + 1;
+        unsafe { faber_visual_mask_v1(mask.as_mut_ptr(), 2, 2, &region, over_region) };
+        assert_eq!(mask, [0; 4]);
+
+        let mut merged = [region; 1];
+        assert_eq!(
+            unsafe {
+                faber_visual_merge_v1(
+                    &region,
+                    over_region,
+                    std::ptr::null(),
+                    0,
+                    merged.as_mut_ptr(),
+                )
+            },
+            0
+        );
+    }
 }
