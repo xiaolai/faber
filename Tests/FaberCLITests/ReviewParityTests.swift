@@ -52,7 +52,7 @@ struct ReviewParityTests {
             let schema = try #require(tool["inputSchema"] as? [String: Any])
             let props = try #require(schema["properties"] as? [String: [String: Any]])
             if readOnly {
-                for key in ["traceId", "projectRoot", "viewMode", "path", "patchOp", "baseDigest", "patchParams"] {
+                for key in ["operationId", "traceId", "projectRoot", "viewMode", "path", "patchOp", "baseDigest", "patchParams"] {
                     #expect(props[key] != nil, "Missing faber_review_read property '\(key)'")
                 }
             } else {

@@ -717,6 +717,10 @@ public struct ReviewV2Engine: Sendable {
         return trimmed
     }
 
+    private static func isMissingTableError(_ error: Error) -> Bool {
+        error.localizedDescription.lowercased().contains("no such table")
+    }
+
     private func decodePacketsWithTimestamps(_ rows: [[String?]]) -> [(packet: ReviewPacketV2, createdAtMs: Int64)] {
         rows.compactMap { row in
             guard let json = row.first ?? nil,
@@ -740,7 +744,7 @@ public struct ReviewV2Engine: Sendable {
                 return (packets, openAnchors, approved)
             }
         } catch {
-            if ledger.readOnly {
+            if ledger.readOnly && Self.isMissingTableError(error) {
                 return ReviewV2Receipt(attention: ReviewAttentionQueueV2(
                     totalPackets: 0,
                     attentionCount: 0,
@@ -843,59 +847,157 @@ public struct ReviewV2Engine: Sendable {
         )
     }
 
+    private struct MatchedOperationInfo {
+        let operationId: String
+        let patchId: String?
+        let state: Int
+        let createdAtMs: Int64
+    }
+
+    private enum TraceLookupOutcome {
+        case found(entry: (packet: ReviewPacketV2, createdAtMs: Int64), matchedBy: String, opInfo: MatchedOperationInfo?)
+        case ambiguous(String)
+        case notFound
+    }
+
+    private func resolveRevisionEntries(
+        _ revisionId: String,
+        expectedOutputId: String?
+    ) throws -> TraceLookupOutcome {
+        let entries = decodePacketsWithTimestamps(try ledger.query(sql(32), [revisionId]))
+        let filtered = expectedOutputId.map { oid in entries.filter { $0.packet.outputId == oid } } ?? entries
+        guard !filtered.isEmpty else { return .notFound }
+        let distinctOutputs = Set(filtered.map(\.packet.outputId))
+        if distinctOutputs.count > 1 {
+            return .ambiguous("Ambiguous revisionId '\(revisionId)' matches multiple outputs; supply outputId or packetId.")
+        }
+        return .found(entry: filtered[0], matchedBy: "revisionId", opInfo: nil)
+    }
+
+    private func resolveOperationEntries(
+        _ operationId: String,
+        expectedOutputId: String?,
+        expectedPacketId: String?,
+        expectedRevisionId: String?
+    ) throws -> TraceLookupOutcome {
+        let rows = try ledger.query(sql(40), [operationId])
+        let filteredRows = expectedOutputId.map { oid in
+            rows.filter { ($0.first ?? nil) == oid }
+        } ?? rows
+        guard !filteredRows.isEmpty else { return .notFound }
+        let distinctOutputs = Set(filteredRows.compactMap { $0.first ?? nil })
+        if distinctOutputs.count > 1 {
+            return .ambiguous("Ambiguous operationId '\(operationId)' matches multiple outputs; supply outputId.")
+        }
+        guard let row = filteredRows.first, row.count >= 5,
+              let oid = row[0] else {
+            return .notFound
+        }
+        let patchId = row[1]
+        let state = row[2].flatMap(Int.init) ?? 0
+        let responseJSON = row[3]
+        let opTs = row[4].flatMap(Int64.init) ?? 0
+        let opInfo = MatchedOperationInfo(operationId: operationId, patchId: patchId, state: state, createdAtMs: opTs)
+
+        var targetPacketId = expectedPacketId
+        var targetRevisionId = expectedRevisionId
+        if let responseJSON,
+           let receipt = try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data(responseJSON.utf8)) {
+            if targetPacketId == nil { targetPacketId = receipt.packet?.packetId }
+            if targetRevisionId == nil { targetRevisionId = receipt.patch?.baseRevisionId ?? receipt.packet?.revisionId }
+        }
+        let entry: (packet: ReviewPacketV2, createdAtMs: Int64)?
+        if let pid = targetPacketId,
+           let exact = decodePacketsWithTimestamps(try ledger.query(sql(39), [pid])).first,
+           exact.packet.outputId == oid {
+            entry = exact
+        } else if let rid = targetRevisionId,
+                  let byRev = decodePacketsWithTimestamps(try ledger.query(sql(32), [rid])).first(where: { $0.packet.outputId == oid }) {
+            entry = byRev
+        } else {
+            entry = decodePacketsWithTimestamps(try ledger.query(sql(33), [oid])).last
+        }
+        guard let resolved = entry else { return .notFound }
+        if let expectedRev = expectedRevisionId, resolved.packet.revisionId != expectedRev {
+            return .notFound
+        }
+        if let expectedPid = expectedPacketId, resolved.packet.packetId != expectedPid {
+            return .notFound
+        }
+        return .found(entry: resolved, matchedBy: "operationId", opInfo: opInfo)
+    }
+
     private func getTrace(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        let explicitOperationId = Self.nonEmpty(request.operationId)
         let explicitPacketId = Self.nonEmpty(request.packetId)
         let explicitRevisionId = Self.nonEmpty(request.revisionId)
         let explicitOutputId = Self.nonEmpty(request.outputId)
         let genericTraceId = Self.nonEmpty(request.traceId)
-        guard explicitPacketId != nil || explicitRevisionId != nil || explicitOutputId != nil || genericTraceId != nil else {
-            return .failure("invalidRequest", "trace requires outputId, packetId, revisionId, or traceId.")
+        guard explicitOperationId != nil || explicitPacketId != nil || explicitRevisionId != nil || explicitOutputId != nil || genericTraceId != nil else {
+            return .failure("invalidRequest", "trace requires operationId, outputId, packetId, revisionId, or traceId.")
         }
 
-        let queryId = explicitPacketId ?? explicitRevisionId ?? explicitOutputId ?? genericTraceId!
-        let matched: (entry: (packet: ReviewPacketV2, createdAtMs: Int64), matchedBy: String)?
+        let queryId = explicitOperationId ?? explicitPacketId ?? explicitRevisionId ?? explicitOutputId ?? genericTraceId!
+        let outcome: TraceLookupOutcome
         do {
-            matched = try ledger.readOnlyQuery { () -> ((packet: ReviewPacketV2, createdAtMs: Int64), String)? in
+            outcome = try ledger.readOnlyQuery { () -> TraceLookupOutcome in
+                if let opId = explicitOperationId {
+                    return try resolveOperationEntries(
+                        opId,
+                        expectedOutputId: explicitOutputId,
+                        expectedPacketId: explicitPacketId,
+                        expectedRevisionId: explicitRevisionId
+                    )
+                }
                 if let pid = explicitPacketId {
                     let rows = try ledger.query(sql(39), [pid])
-                    guard let entry = decodePacketsWithTimestamps(rows).first else { return nil }
-                    if let expectedOid = explicitOutputId, entry.packet.outputId != expectedOid { return nil }
-                    if let expectedRev = explicitRevisionId, entry.packet.revisionId != expectedRev { return nil }
-                    return (entry, "packetId")
+                    guard let entry = decodePacketsWithTimestamps(rows).first else { return .notFound }
+                    if let expectedOid = explicitOutputId, entry.packet.outputId != expectedOid { return .notFound }
+                    if let expectedRev = explicitRevisionId, entry.packet.revisionId != expectedRev { return .notFound }
+                    return .found(entry: entry, matchedBy: "packetId", opInfo: nil)
                 }
                 if let rid = explicitRevisionId {
-                    let rows = try ledger.query(sql(32), [rid])
-                    guard let entry = decodePacketsWithTimestamps(rows).first else { return nil }
-                    if let expectedOid = explicitOutputId, entry.packet.outputId != expectedOid { return nil }
-                    return (entry, "revisionId")
+                    return try resolveRevisionEntries(rid, expectedOutputId: explicitOutputId)
                 }
                 if let oid = explicitOutputId {
                     let rows = try ledger.query(sql(33), [oid])
-                    guard let entry = decodePacketsWithTimestamps(rows).last else { return nil }
-                    return (entry, "outputId")
+                    guard let entry = decodePacketsWithTimestamps(rows).last else { return .notFound }
+                    return .found(entry: entry, matchedBy: "outputId", opInfo: nil)
                 }
                 if let tid = genericTraceId {
                     if let entry = decodePacketsWithTimestamps(try ledger.query(sql(33), [tid])).last {
-                        return (entry, "outputId")
+                        return .found(entry: entry, matchedBy: "outputId", opInfo: nil)
                     }
                     if let entry = decodePacketsWithTimestamps(try ledger.query(sql(39), [tid])).first {
-                        return (entry, "packetId")
+                        return .found(entry: entry, matchedBy: "packetId", opInfo: nil)
                     }
-                    if let entry = decodePacketsWithTimestamps(try ledger.query(sql(32), [tid])).first {
-                        return (entry, "revisionId")
+                    let revOutcome = try resolveRevisionEntries(tid, expectedOutputId: nil)
+                    if case .notFound = revOutcome {
+                        return try resolveOperationEntries(tid, expectedOutputId: nil, expectedPacketId: nil, expectedRevisionId: nil)
                     }
+                    return revOutcome
                 }
-                return nil
+                return .notFound
             }
         } catch {
-            if ledger.readOnly {
+            if ledger.readOnly && Self.isMissingTableError(error) {
                 return .failure("notFound", "No review trace found for '\(queryId)'.")
             }
             throw error
         }
 
-        guard let (focusEntry, matchedBy) = matched else {
+        let focusEntry: (packet: ReviewPacketV2, createdAtMs: Int64)
+        let matchedBy: String
+        let opInfo: MatchedOperationInfo?
+        switch outcome {
+        case .notFound:
             return .failure("notFound", "No review trace found for '\(queryId)'.")
+        case .ambiguous(let message):
+            return .failure("conflict", message)
+        case .found(let entry, let by, let info):
+            focusEntry = entry
+            matchedBy = by
+            opInfo = info
         }
 
         let pkt = focusEntry.packet
@@ -989,6 +1091,25 @@ public struct ReviewV2Engine: Sendable {
                 detail: patch.previewSummary,
                 status: patch.committed ? "COMMITTED" : "DRY_RUN",
                 referenceId: patch.patchId
+            ))
+        }
+        if let opInfo {
+            let stateLabel: String = {
+                switch opInfo.state {
+                case 2: "IN_FLIGHT"
+                case 3: "COMMITTED"
+                case 4: "FAILED"
+                default: "STATE_\(opInfo.state)"
+                }
+            }()
+            timeline.append(ReviewTraceEventV2(
+                id: "operation:\(opInfo.operationId)",
+                stage: "patch",
+                timestampMs: opInfo.createdAtMs,
+                title: "Operation \(opInfo.operationId)",
+                detail: opInfo.patchId.map { "Linked patch \($0)" } ?? "Recorded in review_v2_patch_ops",
+                status: stateLabel,
+                referenceId: opInfo.operationId
             ))
         }
         for decision in decisions {

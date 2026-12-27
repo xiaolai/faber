@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "db125e0eb16071de7e8a777870417da9736ca041ad97aea707324e51ce6ee7ae"
+    "sha256": "c131635aaf1bdf0a79f3ab09c98c257a7ee13555669c619f5351f230b6468563"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -172,7 +172,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes 20-registered / 19-enabled MCP schemas (faber_design_source staged) including review.v2 read/run schema parity while keeping accessClass==0 ops local-only (#3286).",
     "role": "contract",
-    "sha256": "819b234e55362d736b0a25998b9bd340b7101b575a3a1dcc2ff55b7b219470f2"
+    "sha256": "37948f40882a136e75895e9281e3dd768bda50279e8f47db4944a603b273bb9b"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -677,7 +677,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "380b1b6ceedc91af39dcfdc5abeec31cca130a512cb334dce62ac852baa4820f"
+    "sha256": "a5f4c91ca443b84623d784cdec616be9cf6c89194c87c975e21bfb5dc1e2a19d"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",

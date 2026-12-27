@@ -21,7 +21,7 @@ struct ReviewV2FounderSurfaceTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = String(decoding: try encoder.encode(packet), as: UTF8.self)
-        try ledger.reviewTransaction {
+        _ = try ledger.reviewTransaction {
             try ledger.query(
                 """
                 INSERT OR REPLACE INTO review_v2_packets
@@ -44,7 +44,7 @@ struct ReviewV2FounderSurfaceTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = String(decoding: try encoder.encode(decision), as: UTF8.self)
-        try ledger.reviewTransaction {
+        _ = try ledger.reviewTransaction {
             try ledger.query(
                 """
                 INSERT INTO review_v2_decisions
@@ -61,7 +61,7 @@ struct ReviewV2FounderSurfaceTests {
     }
 
     private func insertAnchor(_ ledger: SQLiteLedger, anchor: ReviewAnchorRecord) throws {
-        try ledger.reviewTransaction {
+        _ = try ledger.reviewTransaction {
             try ledger.query(
                 """
                 INSERT INTO review_v2_anchors
@@ -81,7 +81,7 @@ struct ReviewV2FounderSurfaceTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = String(decoding: try encoder.encode(patch), as: UTF8.self)
-        try ledger.reviewTransaction {
+        _ = try ledger.reviewTransaction {
             try ledger.query(
                 """
                 INSERT INTO review_v2_patches
@@ -101,7 +101,7 @@ struct ReviewV2FounderSurfaceTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = String(decoding: try encoder.encode(scar), as: UTF8.self)
-        try ledger.reviewTransaction {
+        _ = try ledger.reviewTransaction {
             try ledger.query(
                 """
                 INSERT INTO review_v2_scars
@@ -387,12 +387,62 @@ struct ReviewV2FounderSurfaceTests {
         #expect(tOut.decisions.map(\.decisionId) == ["dec_tr_1"])
         #expect(tOut.scars.map(\.scarId) == ["scar_tr_1"])
         #expect(tOut.anchors.map(\.anchorId) == ["anc_tr_1"])
-        #expect(tOut.timeline.map(\.stage).contains("packet"))
-        #expect(tOut.timeline.map(\.stage).contains("revision"))
-        #expect(tOut.timeline.map(\.stage).contains("check"))
-        #expect(tOut.timeline.map(\.stage).contains("patch"))
-        #expect(tOut.timeline.map(\.stage).contains("decision"))
-        #expect(tOut.timeline.map(\.stage).contains("scar"))
+        #expect(tOut.timeline.map(\.stage) == [
+            "packet",
+            "revision",
+            "revision",
+            "check",
+            "anchor",
+            "patch",
+            "decision",
+            "scar",
+        ])
+
+        // Resolve via generic traceId matching outputId
+        let byGenericOutput = engine.run(ReviewV2Request(op: .trace, traceId: "out_tr"))
+        #expect(byGenericOutput.ok)
+        #expect(byGenericOutput.trace?.matchedBy == "outputId")
+        #expect(byGenericOutput.trace?.packetId == "pkt_tr_2")
+
+        // Resolve by persisted operation_id in review_v2_patch_ops (both explicit operationId & generic traceId)
+        let opReceiptJSON = String(decoding: try JSONEncoder().encode(
+            ReviewV2Receipt(
+                message: "Committed patch",
+                packet: pkt1,
+                patch: ReviewPatchRecord(
+                    patchId: "ptc_tr_1",
+                    outputId: "out_tr",
+                    baseRevisionId: "rev_tr_1",
+                    baseDigest: sha1,
+                    candidateDigest: sha2,
+                    anchorUri: "doc.v1:sec-1#01",
+                    opName: "replaceNodeText",
+                    dryRun: false,
+                    committed: true,
+                    mutatedSource: false,
+                    previewSummary: "Inserted owner field"
+                )
+            )
+        ), as: UTF8.self)
+        _ = try ledger.reviewTransaction {
+            try ledger.query(
+                """
+                INSERT INTO review_v2_patch_ops
+                (operation_id, output_id, input_digest, state, patch_id, response_json, created_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                """,
+                ["op-commit-1", "out_tr", sha1, "3", "ptc_tr_1", opReceiptJSON, "15000"]
+            )
+        }
+        let byOpExplicit = engine.run(ReviewV2Request(op: .trace, operationId: "op-commit-1"))
+        #expect(byOpExplicit.ok)
+        #expect(byOpExplicit.trace?.matchedBy == "operationId")
+        #expect(byOpExplicit.trace?.packetId == "pkt_tr_1")
+        #expect(byOpExplicit.trace?.timeline.contains { $0.id == "operation:op-commit-1" && $0.status == "COMMITTED" } == true)
+        let byOpGeneric = engine.run(ReviewV2Request(op: .trace, traceId: "op-commit-1"))
+        #expect(byOpGeneric.ok)
+        #expect(byOpGeneric.trace?.matchedBy == "operationId")
+        #expect(byOpGeneric.trace?.packetId == "pkt_tr_1")
 
         // Resolve by packetId (targets pkt_tr_1 and exposes its finding!)
         let byPacket = engine.run(ReviewV2Request(op: .trace, traceId: "pkt_tr_1"))
@@ -401,7 +451,17 @@ struct ReviewV2FounderSurfaceTests {
         #expect(tPkt.matchedBy == "packetId")
         #expect(tPkt.revisionId == "rev_tr_1")
         #expect(tPkt.findings.map(\.id) == ["F-100"])
-        #expect(tPkt.timeline.map(\.stage).contains("finding"))
+        #expect(tPkt.timeline.map(\.stage) == [
+            "packet",
+            "revision",
+            "revision",
+            "check",
+            "finding",
+            "anchor",
+            "patch",
+            "decision",
+            "scar",
+        ])
 
         // Resolve by revisionId
         let byRevision = engine.run(ReviewV2Request(op: .trace, traceId: "rev_tr_1"))
@@ -410,6 +470,37 @@ struct ReviewV2FounderSurfaceTests {
         #expect(tRev.matchedBy == "revisionId")
         #expect(tRev.packetId == "pkt_tr_1")
         #expect(tRev.findings.map(\.id) == ["F-100"])
+
+        // Shared revisionId across two distinct outputs: explicit outputId disambiguates; bare revisionId fails with conflict.
+        let sharedRevA = ReviewPacketV2(
+            packetId: "pkt_shared_a",
+            outputId: "out_shared_a",
+            revisionId: "rev_collision_1",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha1, mediaType: "text/markdown", bytes: 10),
+            sourceTitle: "a.md"
+        )
+        let sharedRevB = ReviewPacketV2(
+            packetId: "pkt_shared_b",
+            outputId: "out_shared_b",
+            revisionId: "rev_collision_1",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha1, mediaType: "text/markdown", bytes: 10),
+            sourceTitle: "b.md"
+        )
+        try insertPacket(ledger, packet: sharedRevA, createdAtMs: 40_000)
+        try insertPacket(ledger, packet: sharedRevB, createdAtMs: 41_000)
+
+        let bareCollision = engine.run(ReviewV2Request(op: .trace, traceId: "rev_collision_1"))
+        #expect(!bareCollision.ok)
+        #expect(bareCollision.code == "conflict")
+
+        let scopedCollision = engine.run(ReviewV2Request(op: .trace, outputId: "out_shared_b", revisionId: "rev_collision_1"))
+        #expect(scopedCollision.ok)
+        #expect(scopedCollision.trace?.packetId == "pkt_shared_b")
+        #expect(scopedCollision.trace?.outputId == "out_shared_b")
 
         // Unknown ID fails honestly with notFound
         let missing = engine.run(ReviewV2Request(op: .trace, traceId: "does_not_exist"))
@@ -421,5 +512,42 @@ struct ReviewV2FounderSurfaceTests {
         let empty = engine.run(ReviewV2Request(op: .trace))
         #expect(!empty.ok)
         #expect(empty.code == "invalidRequest")
+    }
+
+    @Test("Read-only SQLite query errors stay failures instead of masquerading as empty queue or notFound")
+    func readOnlyQueryErrorsDoNotMasquerade() throws {
+        let dir = try makeTempDir("faber-track4-ro-err")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("corrupt.sqlite")
+        let rwLedger = try SQLiteLedger(url: dbURL)
+        // Intentionally create malformed review_v2_packets missing created_at_ms ("no such column" != "no such table").
+        _ = try rwLedger.reviewTransaction {
+            try rwLedger.query("CREATE TABLE review_v2_packets (packet_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)")
+        }
+        let roLedger = try SQLiteLedger(url: dbURL, readOnly: true)
+        let roEngine = ReviewV2Engine(ledger: roLedger, artifacts: ArtifactStore(root: dir.appendingPathComponent("artifacts")))
+
+        let att = roEngine.run(ReviewV2Request(op: .attention))
+        #expect(!att.ok)
+        #expect(att.code == "failed")
+        #expect(att.attention == nil)
+
+        let tr = roEngine.run(ReviewV2Request(op: .trace, traceId: "pkt_any"))
+        #expect(!tr.ok)
+        #expect(tr.code == "failed")
+        #expect(tr.trace == nil)
+
+        // Meanwhile a truly pre-v2 DB (no review_v2_* tables) returns honest empty queue / notFound.
+        let preV2URL = dir.appendingPathComponent("prev2.sqlite")
+        _ = try SQLiteLedger(url: preV2URL)
+        let preV2Ledger = try SQLiteLedger(url: preV2URL, readOnly: true)
+        let preV2Engine = ReviewV2Engine(ledger: preV2Ledger, artifacts: ArtifactStore(root: dir.appendingPathComponent("artifacts2")))
+        let preAtt = preV2Engine.run(ReviewV2Request(op: .attention))
+        #expect(preAtt.ok)
+        #expect(preAtt.attention?.totalPackets == 0)
+        let preTr = preV2Engine.run(ReviewV2Request(op: .trace, traceId: "pkt_any"))
+        #expect(!preTr.ok)
+        #expect(preTr.code == "notFound")
     }
 }

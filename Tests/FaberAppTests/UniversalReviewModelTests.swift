@@ -601,7 +601,8 @@ struct UniversalReviewModelTests {
             #expect(!order.contains(.surfaceItems))
         }
 
-        // 3. Attention Queue filter shows only exceptions in server severity order; trace loads timeline & handles errors.
+        // 3. Attention Queue filter preserves server severity order, supports selecting packets outside `packets`,
+        //    and trace handles both success and failure honestly.
         let sha = String(repeating: "f", count: 64)
         let cleanPkt = ReviewPacketV2(
             packetId: "pkt_clean",
@@ -623,12 +624,34 @@ struct UniversalReviewModelTests {
             sourceTitle: "blocked.md",
             checkReceipts: [ReviewCheckReceiptV2(source: "faber.doc-v1", status: .fail, blocking: 2, advisory: 0, digest: sha)]
         )
+        // Old packet present in attentionQueue (>50 cap) but omitted from `packets` list.
+        let overflowPkt = ReviewPacketV2(
+            packetId: "pkt_overflow_51",
+            outputId: "out_overflow_51",
+            revisionId: "rev_overflow_51",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "text/markdown", bytes: 30),
+            sourceTitle: "overflow.md",
+            checkReceipts: [ReviewCheckReceiptV2(source: "faber.doc-v1", status: .fail, blocking: 5, advisory: 0, digest: sha)]
+        )
         let queue = ReviewAttentionQueueV2(
-            totalPackets: 2,
-            attentionCount: 1,
-            blockingTotal: 2,
+            totalPackets: 3,
+            attentionCount: 2,
+            blockingTotal: 7,
             openIssuesTotal: 0,
             items: [
+                ReviewAttentionItemV2(
+                    packet: overflowPkt,
+                    blockingCount: 5,
+                    advisoryCount: 0,
+                    checkStatus: .fail,
+                    checkFailed: true,
+                    approved: false,
+                    openIssuesCount: 0,
+                    reasons: ["blocking", "check_failed", "unapproved"],
+                    createdAtMs: 1_000
+                ),
                 ReviewAttentionItemV2(
                     packet: blockPkt,
                     blockingCount: 2,
@@ -643,20 +666,22 @@ struct UniversalReviewModelTests {
             ]
         )
         let trace = ReviewTraceV2(
-            queryId: "pkt_block",
+            queryId: "pkt_overflow_51",
             matchedBy: "packetId",
-            outputId: "out_block",
-            packetId: "pkt_block",
-            revisionId: "rev_block",
+            outputId: "out_overflow_51",
+            packetId: "pkt_overflow_51",
+            revisionId: "rev_overflow_51",
             bladeId: "faber.doc-v1",
-            sourceTitle: "blocked.md",
-            packet: blockPkt,
-            revisions: [blockPkt],
+            sourceTitle: "overflow.md",
+            packet: overflowPkt,
+            revisions: [overflowPkt],
             timeline: [
-                ReviewTraceEventV2(id: "packet:pkt_block", stage: "packet", title: "blocked.md", referenceId: "pkt_block"),
+                ReviewTraceEventV2(id: "packet:pkt_overflow_51", stage: "packet", title: "overflow.md", referenceId: "pkt_overflow_51"),
                 ReviewTraceEventV2(id: "check:0", stage: "check", title: "Check faber.doc-v1", status: "FAIL"),
             ]
         )
+        var failTrace = false
+        var lastApprovedPacketId: String?
         let bridge = MockReviewV2Bridge { req in
             switch req.op {
             case .blades:
@@ -666,9 +691,23 @@ struct UniversalReviewModelTests {
             case .attention:
                 return ReviewV2Receipt(attention: queue)
             case .packet:
-                return ReviewV2Receipt(packet: req.packetId == "pkt_block" ? blockPkt : cleanPkt)
+                let matched: ReviewPacketV2
+                if req.packetId == "pkt_overflow_51" {
+                    matched = overflowPkt
+                } else if req.packetId == "pkt_block" {
+                    matched = blockPkt
+                } else {
+                    matched = cleanPkt
+                }
+                return ReviewV2Receipt(packet: matched)
             case .trace:
-                return ReviewV2Receipt(packet: blockPkt, trace: trace)
+                if failTrace {
+                    return .failure("notFound", "Trace missing")
+                }
+                return ReviewV2Receipt(packet: overflowPkt, trace: trace)
+            case .approve:
+                lastApprovedPacketId = req.packetId
+                return ReviewV2Receipt(message: "Approved", packet: overflowPkt)
             default:
                 return .failure("unexpected", "Unexpected \(req.op.rawValue)")
             }
@@ -676,21 +715,36 @@ struct UniversalReviewModelTests {
         let model = UniversalReviewModel(transport: bridge)
         await model.refreshAll()
         #expect(model.displayedPackets.map(\.packetId) == ["pkt_clean", "pkt_block"])
-        #expect(model.attentionCount == 1)
+        #expect(model.attentionCount == 2)
 
         model.sidebarFilter = .attention
-        #expect(model.displayedPackets.map(\.packetId) == ["pkt_block"])
+        #expect(model.displayedPackets.map(\.packetId) == ["pkt_overflow_51", "pkt_block"])
 
-        await model.openTrace(for: blockPkt)
+        // Select the overflow packet absent from `packets`; activePacket & approve MUST stay locked to it.
+        await model.selectPacket(overflowPkt)
+        #expect(model.activePacket?.packetId == "pkt_overflow_51")
+        await model.recordDecision(.approve)
+        #expect(lastApprovedPacketId == "pkt_overflow_51")
+
+        // Trace success path
+        await model.openTrace()
         #expect(model.showTracePopover == true)
         #expect(model.activeTrace?.matchedBy == "packetId")
+        #expect(model.activeTrace?.packetId == "pkt_overflow_51")
         #expect(model.activeTrace?.timeline.count == 2)
         #expect(model.traceError == nil)
+
+        // Trace failure path stays honest
+        failTrace = true
+        await model.openTrace()
+        #expect(model.activeTrace == nil)
+        #expect(model.traceError == "Trace missing")
 
         // Switching packets closes stale trace popover and clears active trace.
         await model.selectPacket(cleanPkt)
         #expect(model.showTracePopover == false)
         #expect(model.activeTrace == nil)
+        #expect(model.traceError == nil)
 
         // 4. Zero import FaberDaemonCore / import FaberRuntime anywhere in Sources/FaberApp.
         let repoRoot = URL(fileURLWithPath: #filePath)

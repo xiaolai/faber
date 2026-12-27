@@ -207,8 +207,15 @@ final class UniversalReviewModel {
     }
 
     var activePacket: ReviewPacketV2? {
-        guard let id = selectedPacketId else { return packets.first }
-        return packets.first { $0.packetId == id } ?? packets.first
+        if let id = selectedPacketId {
+            if let inList = packets.first(where: { $0.packetId == id }) {
+                return inList
+            }
+            if let inAttention = attentionQueue?.items.first(where: { $0.packet.packetId == id })?.packet {
+                return inAttention
+            }
+        }
+        return packets.first ?? attentionQueue?.items.first?.packet
     }
 
     var attentionCount: Int {
@@ -679,10 +686,12 @@ final class UniversalReviewModel {
             if listReceipt.ok {
                 packets = listReceipt.packets
                 await refreshAttention()
-                if let current = selectedPacketId, !packets.contains(where: { $0.packetId == current }) {
-                    selectedPacketId = packets.first?.packetId
+                if let current = selectedPacketId,
+                   !packets.contains(where: { $0.packetId == current }),
+                   !(attentionQueue?.items.contains(where: { $0.packet.packetId == current }) ?? false) {
+                    selectedPacketId = packets.first?.packetId ?? attentionQueue?.items.first?.packet.packetId
                 } else if selectedPacketId == nil {
-                    selectedPacketId = packets.first?.packetId
+                    selectedPacketId = packets.first?.packetId ?? attentionQueue?.items.first?.packet.packetId
                 }
                 if let active = activePacket {
                     await loadPacketDetails(for: active)
@@ -787,9 +796,15 @@ final class UniversalReviewModel {
                 return false
             }
             if receipt.ok {
-                if let updated = receipt.packet,
-                   let idx = packets.firstIndex(where: { $0.packetId == updated.packetId }) {
-                    packets[idx] = updated
+                if let updated = receipt.packet {
+                    if let idx = packets.firstIndex(where: { $0.packetId == updated.packetId }) {
+                        packets[idx] = updated
+                    }
+                    if var queue = attentionQueue,
+                       let aIdx = queue.items.firstIndex(where: { $0.packet.packetId == updated.packetId }) {
+                        queue.items[aIdx].packet = updated
+                        attentionQueue = queue
+                    }
                 }
                 activeView = receipt.view
                 anchors = receipt.anchors
