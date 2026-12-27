@@ -193,7 +193,18 @@ else
     STABLE_LABEL="review.faber.daemon"
     if [[ "${FORCE}" -ne 1 && -x "${CLI_INSTALL_DIR}/faber" ]]; then
         if STATUS_JSON="$("${CLI_INSTALL_DIR}/faber" status --json 2>/dev/null)"; then
-            ACTIVE_COUNT="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(len(d.get("sessions") or []))' "${STATUS_JSON}" 2>/dev/null || echo "0")"
+            if ! ACTIVE_COUNT="$(python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+if not isinstance(d, dict) or "sessions" not in d or not isinstance(d["sessions"], list):
+    sys.exit("missing or invalid sessions list")
+if d.get("sessionListAvailable") is False:
+    sys.exit("session list unavailable")
+print(len(d["sessions"]))
+' "${STATUS_JSON}")"; then
+                echo "ERROR: Could not determine active stable Faber sessions from 'faber status --json'; resolve or pass --force." >&2
+                exit 1
+            fi
             if [[ "${ACTIVE_COUNT}" -gt 0 ]]; then
                 echo "ERROR: Active stable Faber sessions detected (${ACTIVE_COUNT}); finish audit or pass --force." >&2
                 exit 1

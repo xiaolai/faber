@@ -10,8 +10,11 @@ import fcntl
 from hashlib import sha256
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
+
+PROFILE_DIRS = (".faber", ".faber-dev")
 
 WATCHED_RELATIVE_PATHS = (
     ".faber",
@@ -26,38 +29,43 @@ WATCHED_RELATIVE_PATHS = (
 )
 
 
-def live_faberd_active(home: Path) -> bool:
-    lock_path = home / ".faber" / "daemon" / "sockets.lock"
-    if not lock_path.is_file():
-        return False
+def live_faberd_active(home: Path, profile: str = ".faber") -> bool:
+    lock_path = home / profile / "daemon" / "sockets.lock"
     try:
-        fd = os.open(lock_path, os.O_RDONLY)
+        fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return False
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as exc:
-        return exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN)
-    else:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        return False
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            return exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN)
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            return False
     finally:
         os.close(fd)
 
 
-def snapshot(home: Path, *, skip_review_shm: bool = False) -> dict[str, tuple[str, int, int, str]]:
+def active_review_shm_profiles(home: Path) -> tuple[str, ...]:
+    return tuple(profile for profile in PROFILE_DIRS if live_faberd_active(home, profile))
+
+
+def snapshot(home: Path, *, skip_review_shm_profiles: tuple[str, ...] = ()) -> dict[str, tuple[str, int, int, str]]:
     state: dict[str, tuple[str, int, int, str]] = {}
-    faber_dir = home / ".faber"
+    skip_dirs = {home / profile for profile in skip_review_shm_profiles}
     for rel in WATCHED_RELATIVE_PATHS:
         root = home / rel
         if not root.exists() and not root.is_symlink():
             continue
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             dp = Path(dirpath)
-            if skip_review_shm and dp == faber_dir and "review-shm" in dirnames:
+            if dp in skip_dirs and "review-shm" in dirnames:
                 dirnames.remove("review-shm")
             dirnames.sort()
             filenames.sort()
@@ -90,18 +98,17 @@ def snapshot(home: Path, *, skip_review_shm: bool = False) -> dict[str, tuple[st
 def main() -> int:
     cmd = sys.argv[1:] if len(sys.argv) > 1 else ["swift", "test"]
     home = Path.home()
-    skip_review_shm = (
-        os.environ.get("FABER_ZERO_HOME_DRIFT_STRICT") != "1"
-        and live_faberd_active(home)
-    )
-    if skip_review_shm:
+    strict = os.environ.get("FABER_ZERO_HOME_DRIFT_STRICT") == "1"
+    skip_profiles = () if strict else active_review_shm_profiles(home)
+    if skip_profiles:
+        skipped = ", ".join(f"~/{profile}/review-shm/" for profile in skip_profiles)
         print(
-            "zero-home-drift: note: external live faberd holds sockets.lock; "
-            "skipping .faber/review-shm/ live stream dir"
+            f"zero-home-drift: note: external live faberd holds sockets.lock; "
+            f"skipping {skipped} live stream dir"
         )
-    before = snapshot(home, skip_review_shm=skip_review_shm)
+    before = snapshot(home, skip_review_shm_profiles=skip_profiles)
     proc = subprocess.run(cmd)
-    after = snapshot(home, skip_review_shm=skip_review_shm)
+    after = snapshot(home, skip_review_shm_profiles=skip_profiles)
 
     created = sorted(after.keys() - before.keys())
     deleted = sorted(before.keys() - after.keys())

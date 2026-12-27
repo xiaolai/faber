@@ -31,10 +31,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
     export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
     bash "$root/scripts/build-guest-policy.sh"
 fi
-target="$root/core/target"
 runtime_target="$root/runtime/target"
-cargo build --frozen --manifest-path core/Cargo.toml --target-dir "$target" \
-    -p faber-ffi --release >&2
 cargo build --frozen --offline --manifest-path runtime/Cargo.toml --target-dir "$runtime_target" \
     -p faber-host-bridge --release >&2
 link=$(stamp_archive_from "$runtime_target" faber_host_bridge)

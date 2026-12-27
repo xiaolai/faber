@@ -95,6 +95,11 @@ USAGE
     esac
 done
 
+if [[ -n "${NOTARIZE_PROFILE}" && "${SIGN_IDENTITY}" == "-" ]]; then
+    echo "ERROR: --notarize requires a real Developer ID --sign identity." >&2
+    exit 1
+fi
+
 cd "${REPO_ROOT}"
 
 # Keep the array populated even for stable builds under macOS Bash 3.2 with nounset.
@@ -369,6 +374,15 @@ done
 codesign "${CODESIGN_ARGS[@]}" --entitlements "${ENTITLEMENTS_FILE}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
 
+if [[ -n "${NOTARIZE_PROFILE}" ]]; then
+    NOTARY_ZIP="${TMP_DIR}/Faber-notarize.zip"
+    echo "==> Zipping and submitting ${STAGED_BUNDLE} for notarization (profile: ${NOTARIZE_PROFILE})..."
+    ditto -c -k --keepParent "${STAGED_BUNDLE}" "${NOTARY_ZIP}"
+    xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+    xcrun stapler staple "${STAGED_BUNDLE}"
+    codesign --verify --deep --strict "${STAGED_BUNDLE}"
+fi
+
 echo "==> Publishing ${APP_BUNDLE} atomically..."
 BACKUP_BUNDLE="${INSTALL_DIR}/.${APP_NAME}.backup.$$"
 HAS_BACKUP=0
@@ -407,18 +421,6 @@ fi
 
 # Touch bundle root so Finder and Dock invalidate cached icon metadata.
 touch "${APP_BUNDLE}"
-
-if [[ -n "${NOTARIZE_PROFILE}" ]]; then
-    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-        echo "ERROR: --notarize requires a real Developer ID --sign identity." >&2
-        exit 1
-    fi
-    NOTARY_ZIP="${TMP_DIR}/Faber-notarize.zip"
-    echo "==> Zipping and submitting ${APP_BUNDLE} for notarization (profile: ${NOTARIZE_PROFILE})..."
-    ditto -c -k --keepParent "${APP_BUNDLE}" "${NOTARY_ZIP}"
-    xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
-    xcrun stapler staple "${APP_BUNDLE}"
-fi
 
 if [[ -n "${DMG_OUTPUT}" ]]; then
     echo "==> Creating DMG at ${DMG_OUTPUT}..."
