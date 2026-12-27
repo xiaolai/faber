@@ -101,6 +101,96 @@ struct SmokeFaultMatrixTests {
         #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
     }
 
+    @Test("faber smoke --fault-matrix --behavioral-parity --json enforces real 10-fault empirical gate (5/5 FAIL, 5/5 INCONCLUSIVE)")
+    func empirical10FaultInjectionGate() throws {
+        let output = CLIRunner.run(arguments: ["smoke", "--fault-matrix", "--behavioral-parity", "--json"])
+        #expect(output.exitCode == 0, "Expected exit 0, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
+
+        let report = try JSONDecoder().decode(SmokeFaultMatrix.Report.self, from: Data(output.stdout.utf8))
+        #expect(report.ok == true)
+        #expect(report.verdict == .pass)
+        #expect(report.statusTaxonomyChecks.count == 6)
+        #expect(report.faultScenarios.count == 18)
+        #expect(report.runtimeFaultChecks.count == 14)
+
+        let gate = try #require(report.empiricalFaultGate)
+        #expect(gate.failExpected == 5)
+        #expect(gate.failObserved == 5)
+        #expect(gate.inconclusiveExpected == 5)
+        #expect(gate.inconclusiveObserved == 5)
+        #expect(gate.precisionRecallPass == true)
+        #expect(gate.cases.count == 10)
+
+        let failCases = gate.cases.filter { $0.expectedVerdict == .fail }
+        let incCases = gate.cases.filter { $0.expectedVerdict == .inconclusive }
+        #expect(failCases.count == 5)
+        #expect(incCases.count == 5)
+        for c in failCases {
+            #expect(c.verdict == .fail, "Expected FAIL for \(c.id), got \(c.verdict.rawValue): \(c.detail)")
+            #expect(c.ok == true)
+        }
+        for c in incCases {
+            #expect(c.verdict == .inconclusive, "Expected INCONCLUSIVE for \(c.id), got \(c.verdict.rawValue): \(c.detail)")
+            #expect(c.ok == true)
+        }
+
+        // Verify behavioralParity remains intact alongside empiricalFaultGate
+        let bp = try #require(report.behavioralParity)
+        #expect(bp.ok == true)
+        #expect(bp.pilotPassedCount == 10)
+        #expect(bp.appFaultFailCount == 5)
+        #expect(bp.infraFaultInconclusiveCount == 5)
+        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
+    }
+
+    @Test("Mutating or inverting any single empirical fault verdict flips precisionRecallPass and Report.ok to false")
+    func mutatedEmpiricalVerdictFailsReport() throws {
+        let baseGate = SmokeFaultMatrix.runEmpiricalFaultGate()
+        #expect(baseGate.precisionRecallPass == true)
+        #expect(baseGate.cases.count == 10)
+
+        // Invert every case in turn: FAIL->PASS, FAIL->INCONCLUSIVE, INCONCLUSIVE->FAIL, INCONCLUSIVE->PASS
+        for idx in baseGate.cases.indices {
+            let original = baseGate.cases[idx]
+            let mutatedVerdicts: [SmokeVerdict] = original.expectedVerdict == .fail
+                ? [.pass, .inconclusive]
+                : [.fail, .pass]
+            for wrong in mutatedVerdicts {
+                var cases = baseGate.cases
+                cases[idx] = SmokeFaultMatrix.EmpiricalCaseResult(
+                    index: original.index,
+                    id: original.id,
+                    name: original.name,
+                    category: original.category,
+                    expectedVerdict: original.expectedVerdict,
+                    verdict: wrong,
+                    ok: wrong == original.expectedVerdict,
+                    expectedFailureObserved: wrong == original.expectedVerdict,
+                    evaluator: original.evaluator,
+                    errorCode: original.errorCode,
+                    detail: "mutated from \(original.verdict.rawValue) to \(wrong.rawValue)"
+                )
+                let mutatedGate = SmokeFaultMatrix.EmpiricalFaultGate.evaluate(cases: cases)
+                #expect(mutatedGate.precisionRecallPass == false, "Expected false for \(original.id) mutated to \(wrong.rawValue)")
+
+                let report = SmokeFaultMatrix.assembleReport(
+                    parity: false,
+                    faultMatrix: true,
+                    behavioralParity: true,
+                    parityReport: nil,
+                    behavioralReport: nil,
+                    empiricalGate: mutatedGate,
+                    taxonomyChecks: [],
+                    scenarios: [],
+                    runtimeFaults: []
+                )
+                #expect(report.ok == false)
+                #expect(report.verdict == .fail)
+                #expect(report.errorCodes.contains("EMPIRICAL_FAULT_GATE_FAILED"))
+            }
+        }
+    }
+
     @Test("GUI runtime errors in LiveWallStateStore propagate to daemon.health and fail smoke verdict (zero fake-green)")
     func guiErrorsPropagateToDaemonHealthAndSmoke() throws {
         let dir = FileManager.default.temporaryDirectory

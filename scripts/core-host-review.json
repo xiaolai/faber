@@ -249,10 +249,20 @@
     "role": "adapter",
     "sha256": "cc2e1043eb71b45233c62d05858a32447d97400ca93db38cc88912d393b65d1b"
   },
-  "Sources/FaberCLI/SmokeFaultMatrix.swift": {
-    "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, and runtime fault checks backed by Rust C-ABI reducers. Updates Linux remediation assertion to match canonical FaberRemediation command.",
+  "Sources/FaberCLI/SmokeEmpiricalAppDefects.swift": {
+    "reason": "Executes 5 empirical real-evaluator app/contract defect injections (layout overlap/clip, WCAG contrast, hit target, ArtifactStore digest drift, ReviewV2Engine silent mutation) verifying genuine FAIL verdicts (#3329).",
     "role": "adapter",
-    "sha256": "3176bf2cee47f0b335b893ba783de06f1dfb887739667446e750592096da2ea2"
+    "sha256": "db4edd93374ddb4662975da9f822f380696359f639dee3cde70f0e5750c341f4"
+  },
+  "Sources/FaberCLI/SmokeEmpiricalInfraFaults.swift": {
+    "reason": "Executes 5 empirical real-transport/runtime infra fault injections (offline daemon ENOENT, missing toolchain exit 127, Unix socket timeout, live daemon STALE_REF epoch mismatch, unprovisioned target runtime) verifying genuine INCONCLUSIVE verdicts (#3329).",
+    "role": "adapter",
+    "sha256": "be8f7a71d0096d21572cdbe63cdc8403c86345ea94d0c79ec42d5828cdc35589"
+  },
+  "Sources/FaberCLI/SmokeFaultMatrix.swift": {
+    "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, runtime fault checks backed by Rust C-ABI reducers, and the empirical 10-fault gate rollup (#3329).",
+    "role": "adapter",
+    "sha256": "7024646b5427da6969eb9b38e7f4341e0c2ea21ec6bcb86c11b86e64897c2b0b"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",

@@ -1,8 +1,8 @@
-import FaberIconCore
 import CoreGraphics
 import Darwin
 import FaberCore
 import FaberDaemonCore
+import FaberIconCore
 import FaberProtocol
 import FaberRuntime
 import FaberRust
@@ -23,6 +23,55 @@ struct SmokeFaultMatrix {
         let detail: String
     }
 
+    struct EmpiricalCaseResult: Codable, Equatable, Sendable {
+        let index: Int
+        let id: String
+        let name: String
+        let category: String
+        let expectedVerdict: SmokeVerdict
+        let verdict: SmokeVerdict
+        let ok: Bool
+        let expectedFailureObserved: Bool
+        let evaluator: String
+        let errorCode: String?
+        let detail: String
+    }
+
+    struct EmpiricalFaultGate: Codable, Equatable, Sendable {
+        let failExpected: Int
+        let failObserved: Int
+        let inconclusiveExpected: Int
+        let inconclusiveObserved: Int
+        let precisionRecallPass: Bool
+        let cases: [EmpiricalCaseResult]
+
+        static func evaluate(
+            cases: [EmpiricalCaseResult],
+            failExpected: Int = 5,
+            inconclusiveExpected: Int = 5
+        ) -> EmpiricalFaultGate {
+            let failCases = cases.filter { $0.expectedVerdict == .fail }
+            let inconclusiveCases = cases.filter { $0.expectedVerdict == .inconclusive }
+            let failObserved = failCases.filter { $0.verdict == .fail }.count
+            let inconclusiveObserved = inconclusiveCases.filter { $0.verdict == .inconclusive }.count
+            let precisionRecallPass =
+                cases.count == failExpected + inconclusiveExpected
+                && failCases.count == failExpected
+                && inconclusiveCases.count == inconclusiveExpected
+                && failObserved == failExpected
+                && inconclusiveObserved == inconclusiveExpected
+                && cases.allSatisfy { $0.ok && $0.verdict == $0.expectedVerdict }
+            return EmpiricalFaultGate(
+                failExpected: failExpected,
+                failObserved: failObserved,
+                inconclusiveExpected: inconclusiveExpected,
+                inconclusiveObserved: inconclusiveObserved,
+                precisionRecallPass: precisionRecallPass,
+                cases: cases
+            )
+        }
+    }
+
     struct Report: Codable, Equatable, Sendable {
         let schemaVersion: Int
         let ok: Bool
@@ -33,6 +82,7 @@ struct SmokeFaultMatrix {
         let parityTransport: String?
         let parityHappyPath: WorkbenchSmoke.Report?
         let behavioralParity: BehavioralParityReport?
+        let empiricalFaultGate: EmpiricalFaultGate?
         let statusTaxonomyChecks: [CaseResult]
         let faultScenarios: [CaseResult]
         let runtimeFaultChecks: [CaseResult]
@@ -42,7 +92,7 @@ struct SmokeFaultMatrix {
         let errorCodes: [String]
     }
 
-    private static let samplePNG: Data = Data(
+    static let samplePNG: Data = Data(
         base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
     )!
 
@@ -66,8 +116,49 @@ struct SmokeFaultMatrix {
         let taxonomyChecks = runStatusTaxonomyChecks()
         let scenarios = faultMatrix ? runAll18FaultScenarios() : []
         let runtimeFaults = faultMatrix ? runExtendedRuntimeFaultChecks() : []
+        let empiricalGate: EmpiricalFaultGate? = (faultMatrix || behavioralParity) ? runEmpiricalFaultGate() : nil
+        return assembleReport(
+            parity: parity,
+            faultMatrix: faultMatrix,
+            behavioralParity: behavioralParity,
+            parityReport: parityReport,
+            behavioralReport: behavioralReport,
+            empiricalGate: empiricalGate,
+            taxonomyChecks: taxonomyChecks,
+            scenarios: scenarios,
+            runtimeFaults: runtimeFaults
+        )
+    }
 
+    static func assembleReport(
+        parity: Bool,
+        faultMatrix: Bool,
+        behavioralParity: Bool,
+        parityReport: WorkbenchSmoke.Report?,
+        behavioralReport: BehavioralParityReport?,
+        empiricalGate: EmpiricalFaultGate?,
+        taxonomyChecks: [CaseResult],
+        scenarios: [CaseResult],
+        runtimeFaults: [CaseResult]
+    ) -> Report {
         var allCases = taxonomyChecks + scenarios + runtimeFaults
+        if let empiricalGate {
+            let wrongCodes = empiricalGate.cases
+                .filter { $0.verdict != $0.expectedVerdict || !$0.ok }
+                .map { "\($0.id):\($0.verdict.rawValue)!=\($0.expectedVerdict.rawValue)" }
+            allCases.append(CaseResult(
+                index: allCases.count + 1,
+                id: "empirical_10_fault_injection_gate",
+                name: "Empirical 10-fault injection gate (5/5 real FAIL defects + 5/5 real INCONCLUSIVE infra faults)",
+                verdict: empiricalGate.precisionRecallPass ? .pass : .fail,
+                ok: empiricalGate.precisionRecallPass,
+                expectedFailureObserved: empiricalGate.failObserved == empiricalGate.failExpected
+                    && empiricalGate.inconclusiveObserved == empiricalGate.inconclusiveExpected,
+                errorCode: empiricalGate.precisionRecallPass ? nil : "EMPIRICAL_FAULT_GATE_FAILED",
+                detail: "fail=\(empiricalGate.failObserved)/\(empiricalGate.failExpected) inconclusive=\(empiricalGate.inconclusiveObserved)/\(empiricalGate.inconclusiveExpected) precisionRecallPass=\(empiricalGate.precisionRecallPass)"
+                    + (wrongCodes.isEmpty ? "" : " mismatches=\(wrongCodes.joined(separator: ","))")
+            ))
+        }
         if let behavioralReport {
             allCases.append(CaseResult(
                 index: allCases.count + 1,
@@ -109,6 +200,8 @@ struct SmokeFaultMatrix {
             verdict = parityReport?.verdict ?? .inconclusive
         } else if behavioralParity && behavioralReport?.ok != true {
             verdict = .fail
+        } else if let empiricalGate, !empiricalGate.precisionRecallPass {
+            verdict = .fail
         } else {
             verdict = .pass
         }
@@ -116,6 +209,7 @@ struct SmokeFaultMatrix {
         let codes = Array(Set(
             allCases.compactMap { $0.ok ? nil : ($0.errorCode ?? "SMOKE_\($0.id.uppercased())_FAILED") }
             + (parityReport?.errorCodes ?? [])
+            + (empiricalGate.flatMap { $0.precisionRecallPass ? nil : ["EMPIRICAL_FAULT_GATE_FAILED"] } ?? [])
         )).sorted()
 
         return Report(
@@ -128,6 +222,7 @@ struct SmokeFaultMatrix {
             parityTransport: parityTransport,
             parityHappyPath: parityReport,
             behavioralParity: behavioralReport,
+            empiricalFaultGate: empiricalGate,
             statusTaxonomyChecks: taxonomyChecks,
             faultScenarios: scenarios,
             runtimeFaultChecks: runtimeFaults,
@@ -348,7 +443,7 @@ struct SmokeFaultMatrix {
         ]
     }
 
-    private static func makeTempDir(_ tag: String) throws -> URL {
+    static func makeTempDir(_ tag: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-fault-\(tag)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1085,5 +1180,25 @@ struct SmokeFaultMatrix {
         add(14, "input_passthrough_block_during_annotation", "Input passthrough blocked while annotation overlay is frozen", inputBlockedDuringAnnotation, "blocked=\(inputBlockedDuringAnnotation)")
 
         return out
+    }
+
+    // MARK: - Empirical 10-Fault Injection Gate (5/5 FAIL + 5/5 INCONCLUSIVE)
+
+    static func runEmpiricalFaultGate() -> EmpiricalFaultGate {
+        let cases: [EmpiricalCaseResult] = [
+            // 5 real app/contract defects -> MUST execute real evaluators and return .fail
+            empFail01LayoutOverlapClip(),
+            empFail02InsufficientContrast(),
+            empFail03UndersizedHitTarget(),
+            empFail04BundleDigestDrift(),
+            empFail05SilentMutationAttempt(),
+            // 5 real infra/transport faults -> MUST execute real classifiers/paths and return .inconclusive
+            empInc01OfflineDaemonMissingSocket(),
+            empInc02MissingToolchainBinary(),
+            empInc03RPCTransportTimeout(),
+            empInc04StaleRefEpochMismatch(),
+            empInc05UnprovisionedTargetRuntime(),
+        ]
+        return EmpiricalFaultGate.evaluate(cases: cases)
     }
 }
