@@ -5,6 +5,8 @@ Snapshots file existence, size, mtime_ns, and SHA-256 across Faber's user direct
 before and after executing a command (default: `swift test`). Fails non-zero if any
 file or directory entry is created, modified, or deleted.
 """
+import errno
+import fcntl
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -24,14 +26,39 @@ WATCHED_RELATIVE_PATHS = (
 )
 
 
-def snapshot(home: Path) -> dict[str, tuple[str, int, int, str]]:
+def live_faberd_active(home: Path) -> bool:
+    lock_path = home / ".faber" / "daemon" / "sockets.lock"
+    if not lock_path.is_file():
+        return False
+    try:
+        fd = os.open(lock_path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        return exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN)
+    else:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        os.close(fd)
+
+
+def snapshot(home: Path, *, skip_review_shm: bool = False) -> dict[str, tuple[str, int, int, str]]:
     state: dict[str, tuple[str, int, int, str]] = {}
+    faber_dir = home / ".faber"
     for rel in WATCHED_RELATIVE_PATHS:
         root = home / rel
         if not root.exists() and not root.is_symlink():
             continue
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             dp = Path(dirpath)
+            if skip_review_shm and dp == faber_dir and "review-shm" in dirnames:
+                dirnames.remove("review-shm")
             dirnames.sort()
             filenames.sort()
             for name in filenames:
@@ -63,9 +90,18 @@ def snapshot(home: Path) -> dict[str, tuple[str, int, int, str]]:
 def main() -> int:
     cmd = sys.argv[1:] if len(sys.argv) > 1 else ["swift", "test"]
     home = Path.home()
-    before = snapshot(home)
+    skip_review_shm = (
+        os.environ.get("FABER_ZERO_HOME_DRIFT_STRICT") != "1"
+        and live_faberd_active(home)
+    )
+    if skip_review_shm:
+        print(
+            "zero-home-drift: note: external live faberd holds sockets.lock; "
+            "skipping .faber/review-shm/ live stream dir"
+        )
+    before = snapshot(home, skip_review_shm=skip_review_shm)
     proc = subprocess.run(cmd)
-    after = snapshot(home)
+    after = snapshot(home, skip_review_shm=skip_review_shm)
 
     created = sorted(after.keys() - before.keys())
     deleted = sorted(before.keys() - after.keys())
