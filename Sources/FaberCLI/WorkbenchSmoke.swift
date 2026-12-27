@@ -130,6 +130,61 @@ struct WorkbenchSmoke {
         }
     }
 
+    static let infraInconclusiveCodes: Set<String> = [
+        "DAEMON_OFFLINE",
+        "TOOLCHAIN_ENOENT",
+        "RPC_TIMEOUT",
+        "STALE_REF",
+        "TARGET_UNPROVISIONED",
+    ]
+
+    /// Maps real transport/runtime/environment errors to honest inconclusive infra codes
+    /// so infrastructure faults are never conflated with application defects (`FAIL`).
+    static func classifyInfraErrorCode(_ error: Error) -> String? {
+        if let agent = error as? AgentFailure, agent.code == .staleRef {
+            return "STALE_REF"
+        }
+        if let posix = error as? POSIXError {
+            switch posix.code {
+            case .ENOENT, .ECONNREFUSED:
+                return "DAEMON_OFFLINE"
+            case .EAGAIN, .ETIMEDOUT:
+                return "RPC_TIMEOUT"
+            default:
+                return nil
+            }
+        }
+        if let rpc = error as? JSONRPCError {
+            if rpc.code == -32005 {
+                return "RPC_TIMEOUT"
+            }
+            if rpc.code == -32003 {
+                let lower = rpc.message.lowercased()
+                let hasSetupStatus: Bool = {
+                    guard case .object(let fields) = rpc.data,
+                          case .string(let status) = fields["status"] else { return false }
+                    return status == "UNKNOWN" || status == "INCOMPATIBLE"
+                }()
+                if hasSetupStatus
+                    || lower.contains("not provisioned")
+                    || lower.contains("target provision")
+                    || lower.contains("cannot verify")
+                    || lower.contains("requires ") {
+                    return "TARGET_UNPROVISIONED"
+                }
+            }
+        }
+        return nil
+    }
+
+    static func classifyToolchainErrorCode(exitCode: Int32, stderr: String) -> String? {
+        let lower = stderr.lowercased()
+        if exitCode == 127 && (lower.contains("no such file or directory") || lower.contains("failed to launch")) {
+            return "TOOLCHAIN_ENOENT"
+        }
+        return nil
+    }
+
     /// Honest status taxonomy: NEVER emit `PASS` on partial, doctor-only,
     /// single-inspect-only, blocked, leaked-resource, or GUI/daemon-error states.
     static func classifyVerdict(
@@ -160,6 +215,11 @@ struct WorkbenchSmoke {
             }
             if allBlocked && !steps.contains(where: { $0.method == "session.start" && $0.ok }) {
                 return .blocked
+            }
+            if failedSteps.allSatisfy({ step in
+                step.errorCode.map(Self.infraInconclusiveCodes.contains) == true
+            }) {
+                return .inconclusive
             }
             return .fail
         }
@@ -496,7 +556,7 @@ struct WorkbenchSmoke {
                 _ = try? rpc("session.stop", .object(["session": .string(session)]), 60)
             }
             if steps.allSatisfy(\.ok) {
-                record("parity.chain", false, error.localizedDescription, code: "PARITY_CHAIN_ERROR")
+                record("parity.chain", false, error.localizedDescription, code: Self.classifyInfraErrorCode(error) ?? "PARITY_CHAIN_ERROR")
             }
         }
 

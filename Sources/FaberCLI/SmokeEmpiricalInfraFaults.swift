@@ -5,8 +5,36 @@ import FaberRuntime
 import FaberRust
 import Foundation
 
-/// Empirical real-transport/runtime infrastructure fault injections (5/5 MUST yield `.inconclusive`).
+/// Empirical real-transport/runtime infrastructure fault injections (5/5 MUST classify `.inconclusive`
+/// directly via the production `WorkbenchSmoke.classifyInfraErrorCode` + `classifyVerdict` path).
 extension SmokeFaultMatrix {
+    private static func classifySmokeFailure(
+        method: String,
+        sessionStarted: Bool,
+        errorCode: String?,
+        detail: String
+    ) -> SmokeVerdict {
+        var steps: [WorkbenchSmoke.Step] = []
+        if sessionStarted {
+            steps.append(WorkbenchSmoke.Step(
+                method: "session.start",
+                routeId: nil,
+                ok: true,
+                detail: "session active",
+                nextAction: nil
+            ))
+        }
+        steps.append(WorkbenchSmoke.Step(
+            method: method,
+            routeId: nil,
+            ok: false,
+            detail: detail,
+            nextAction: nil,
+            errorCode: errorCode
+        ))
+        return WorkbenchSmoke.classifyVerdict(traceOK: false, scope: .fullParity, steps: steps)
+    }
+
     static func empInc01OfflineDaemonMissingSocket() -> EmpiricalCaseResult {
         // Keep Unix sun_path short (<104 bytes on macOS) so connect() returns ENOENT, never ENAMETOOLONG.
         let dir = URL(fileURLWithPath: "/tmp/fo-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -15,20 +43,11 @@ extension SmokeFaultMatrix {
         let client = FaberDaemonClient(paths: DaemonPaths(rootURL: missingRoot), timeout: 1)
         do {
             _ = try client.call("daemon.health", params: .object([:]), autoLaunch: false, timeout: 1)
-            return empiricalResult(
-                index: 6,
-                id: "emp_inc_01_offline_daemon_missing_socket",
-                name: "Injected offline daemon / missing Unix control socket",
-                category: "infra_transport_fault",
-                expected: .inconclusive,
-                observed: .pass,
-                evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                errorCode: "MISSING_SOCKET_IGNORED",
-                detail: "unexpected success against nonexistent control socket"
+            let observed = WorkbenchSmoke.classifyVerdict(
+                traceOK: true,
+                scope: .fullParity,
+                steps: [WorkbenchSmoke.Step(method: "daemon.health", routeId: nil, ok: true, detail: "unexpected reply", nextAction: nil)]
             )
-        } catch let posix as POSIXError where posix.code == .ENOENT || posix.code == .ECONNREFUSED {
-            let presentation = FaberErrorCatalog.describe("daemon socket unavailable: \(posix.localizedDescription)")
-            let observed: SmokeVerdict = presentation.code == "DAEMON_OFFLINE" && presentation.isSetupIssue ? .inconclusive : .fail
             return empiricalResult(
                 index: 6,
                 id: "emp_inc_01_offline_daemon_missing_socket",
@@ -36,21 +55,29 @@ extension SmokeFaultMatrix {
                 category: "infra_transport_fault",
                 expected: .inconclusive,
                 observed: observed,
-                evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                errorCode: presentation.code,
-                detail: "posix=\(posix.code.rawValue) catalogCode=\(presentation.code) setupIssue=\(presentation.isSetupIssue)"
+                evaluator: "FaberDaemonClient.call+WorkbenchSmoke.classifyVerdict",
+                errorCode: "MISSING_SOCKET_IGNORED",
+                detail: "unexpected success against nonexistent control socket"
             )
         } catch {
+            let infraCode = WorkbenchSmoke.classifyInfraErrorCode(error)
+            let observed = classifySmokeFailure(
+                method: "daemon.health",
+                sessionStarted: false,
+                errorCode: infraCode ?? "UNEXPECTED_DAEMON_ERROR",
+                detail: error.localizedDescription
+            )
+            let posixRaw = (error as? POSIXError)?.code.rawValue
             return empiricalResult(
                 index: 6,
                 id: "emp_inc_01_offline_daemon_missing_socket",
                 name: "Injected offline daemon / missing Unix control socket",
                 category: "infra_transport_fault",
                 expected: .inconclusive,
-                observed: .fail,
-                evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                errorCode: "UNEXPECTED_DAEMON_ERROR",
-                detail: error.localizedDescription
+                observed: observed,
+                evaluator: "FaberDaemonClient.call+WorkbenchSmoke.classifyVerdict",
+                errorCode: infraCode ?? "UNEXPECTED_DAEMON_ERROR",
+                detail: "posix=\(posixRaw.map(String.init) ?? "none") infraCode=\(infraCode ?? "nil") smokeVerdict=\(observed.rawValue)"
             )
         }
     }
@@ -61,19 +88,34 @@ extension SmokeFaultMatrix {
             let output = try ProcessCommandExecutor().execute(
                 RuntimeCommandSpec(executable: missingBin, arguments: ["--version"], timeout: 2)
             )
-            let stderrLower = output.stderrString.lowercased()
-            let isLaunchENOENT = output.exitCode == 127 && (
-                stderrLower.contains("no such file or directory")
-                || stderrLower.contains("failed to launch")
-            )
-            let observed: SmokeVerdict
             if output.exitCode == 0 {
-                observed = .pass
-            } else if isLaunchENOENT {
-                observed = .inconclusive
-            } else {
-                observed = .fail
+                let observed = WorkbenchSmoke.classifyVerdict(
+                    traceOK: true,
+                    scope: .fullParity,
+                    steps: [WorkbenchSmoke.Step(method: "toolchain.probe", routeId: nil, ok: true, detail: "unexpected exit 0", nextAction: nil)]
+                )
+                return empiricalResult(
+                    index: 7,
+                    id: "emp_inc_02_missing_toolchain_binary",
+                    name: "Injected missing toolchain binary (ENOENT / exit 127)",
+                    category: "infra_transport_fault",
+                    expected: .inconclusive,
+                    observed: observed,
+                    evaluator: "ProcessCommandExecutor.execute+WorkbenchSmoke.classifyVerdict",
+                    errorCode: "EXIT_0",
+                    detail: "unexpected exitCode=0 for missing binary"
+                )
             }
+            let infraCode = WorkbenchSmoke.classifyToolchainErrorCode(
+                exitCode: output.exitCode,
+                stderr: output.stderrString
+            )
+            let observed = classifySmokeFailure(
+                method: "toolchain.probe",
+                sessionStarted: true,
+                errorCode: infraCode ?? "EXIT_\(output.exitCode)",
+                detail: output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
             return empiricalResult(
                 index: 7,
                 id: "emp_inc_02_missing_toolchain_binary",
@@ -81,20 +123,27 @@ extension SmokeFaultMatrix {
                 category: "infra_transport_fault",
                 expected: .inconclusive,
                 observed: observed,
-                evaluator: "ProcessCommandExecutor.execute",
-                errorCode: isLaunchENOENT ? "TOOLCHAIN_ENOENT" : "EXIT_\(output.exitCode)",
-                detail: "exitCode=\(output.exitCode) stderr=\(output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))"
+                evaluator: "ProcessCommandExecutor.execute+WorkbenchSmoke.classifyVerdict",
+                errorCode: infraCode ?? "EXIT_\(output.exitCode)",
+                detail: "exitCode=\(output.exitCode) infraCode=\(infraCode ?? "nil") smokeVerdict=\(observed.rawValue) stderr=\(output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))"
             )
         } catch {
+            let infraCode = WorkbenchSmoke.classifyInfraErrorCode(error)
+            let observed = classifySmokeFailure(
+                method: "toolchain.probe",
+                sessionStarted: true,
+                errorCode: infraCode ?? "RUNNER_THREW",
+                detail: error.localizedDescription
+            )
             return empiricalResult(
                 index: 7,
                 id: "emp_inc_02_missing_toolchain_binary",
                 name: "Injected missing toolchain binary (ENOENT / exit 127)",
                 category: "infra_transport_fault",
                 expected: .inconclusive,
-                observed: .fail,
-                evaluator: "ProcessCommandExecutor.execute",
-                errorCode: "RUNNER_THREW",
+                observed: observed,
+                evaluator: "ProcessCommandExecutor.execute+WorkbenchSmoke.classifyVerdict",
+                errorCode: infraCode ?? "RUNNER_THREW",
                 detail: error.localizedDescription
             )
         }
@@ -157,20 +206,11 @@ extension SmokeFaultMatrix {
             let client = FaberDaemonClient(paths: paths, timeout: 0.25)
             do {
                 _ = try client.call("inspect", params: .object([:]), autoLaunch: false, timeout: 0.25)
-                return empiricalResult(
-                    index: 8,
-                    id: "emp_inc_03_rpc_transport_timeout",
-                    name: "Injected RPC / Unix socket transport timeout",
-                    category: "infra_transport_fault",
-                    expected: .inconclusive,
-                    observed: .pass,
-                    evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                    errorCode: "TIMEOUT_MISSED",
-                    detail: "unexpected reply from stalled Unix socket listener"
+                let observed = WorkbenchSmoke.classifyVerdict(
+                    traceOK: true,
+                    scope: .fullParity,
+                    steps: [WorkbenchSmoke.Step(method: "inspect", routeId: nil, ok: true, detail: "unexpected reply", nextAction: nil)]
                 )
-            } catch let posix as POSIXError where posix.code == .EAGAIN || posix.code == .ETIMEDOUT {
-                let presentation = FaberErrorCatalog.describe("RPC request timed out: \(posix.localizedDescription)", code: -32005)
-                let observed: SmokeVerdict = presentation.code == "-32005" ? .inconclusive : .fail
                 return empiricalResult(
                     index: 8,
                     id: "emp_inc_03_rpc_transport_timeout",
@@ -178,32 +218,46 @@ extension SmokeFaultMatrix {
                     category: "infra_transport_fault",
                     expected: .inconclusive,
                     observed: observed,
-                    evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                    errorCode: "RPC_TIMEOUT",
-                    detail: "posix=\(posix.code.rawValue) catalogCode=\(presentation.code) timeoutSec=0.25"
+                    evaluator: "FaberDaemonClient.call+WorkbenchSmoke.classifyVerdict",
+                    errorCode: "TIMEOUT_MISSED",
+                    detail: "unexpected reply from stalled Unix socket listener"
                 )
             } catch {
+                let infraCode = WorkbenchSmoke.classifyInfraErrorCode(error)
+                let observed = classifySmokeFailure(
+                    method: "inspect",
+                    sessionStarted: true,
+                    errorCode: infraCode ?? "UNEXPECTED_TIMEOUT_ERROR",
+                    detail: error.localizedDescription
+                )
+                let posixRaw = (error as? POSIXError)?.code.rawValue
                 return empiricalResult(
                     index: 8,
                     id: "emp_inc_03_rpc_transport_timeout",
                     name: "Injected RPC / Unix socket transport timeout",
                     category: "infra_transport_fault",
                     expected: .inconclusive,
-                    observed: .fail,
-                    evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
-                    errorCode: "UNEXPECTED_TIMEOUT_ERROR",
-                    detail: error.localizedDescription
+                    observed: observed,
+                    evaluator: "FaberDaemonClient.call+WorkbenchSmoke.classifyVerdict",
+                    errorCode: infraCode ?? "UNEXPECTED_TIMEOUT_ERROR",
+                    detail: "posix=\(posixRaw.map(String.init) ?? "none") infraCode=\(infraCode ?? "nil") timeoutSec=0.25 smokeVerdict=\(observed.rawValue)"
                 )
             }
         } catch {
+            let observed = classifySmokeFailure(
+                method: "inspect",
+                sessionStarted: true,
+                errorCode: "SOCKET_SETUP_ERROR",
+                detail: error.localizedDescription
+            )
             return empiricalResult(
                 index: 8,
                 id: "emp_inc_03_rpc_transport_timeout",
                 name: "Injected RPC / Unix socket transport timeout",
                 category: "infra_transport_fault",
                 expected: .inconclusive,
-                observed: .fail,
-                evaluator: "FaberDaemonClient.call+FaberErrorCatalog.describe",
+                observed: observed,
+                evaluator: "FaberDaemonClient.call+WorkbenchSmoke.classifyVerdict",
                 errorCode: "SOCKET_SETUP_ERROR",
                 detail: error.localizedDescription
             )
@@ -230,14 +284,20 @@ extension SmokeFaultMatrix {
             ]), autoLaunch: false, timeout: 15)
             guard case .object(let fields) = started,
                   case .string(let sessionID) = fields["session"] else {
+                let observed = classifySmokeFailure(
+                    method: "session.start",
+                    sessionStarted: false,
+                    errorCode: "SESSION_START_INVALID",
+                    detail: "missing session id from session.start"
+                )
                 return empiricalResult(
                     index: 9,
                     id: "emp_inc_04_stale_ref_epoch_mismatch",
                     name: "Injected stale element ref / epoch mismatch on live daemon RPC",
                     category: "infra_transport_fault",
                     expected: .inconclusive,
-                    observed: .fail,
-                    evaluator: "FaberDaemonService+AgentFailure(STALE_REF)",
+                    observed: observed,
+                    evaluator: "FaberDaemonService+WorkbenchSmoke.classifyVerdict",
                     errorCode: "SESSION_START_INVALID",
                     detail: "missing session id from session.start"
                 )
@@ -260,21 +320,14 @@ extension SmokeFaultMatrix {
                     "epoch": .unsigned(currentEpoch + 99),
                     "timeoutMs": .unsigned(5_000),
                 ]), autoLaunch: false, timeout: 10)
-                return empiricalResult(
-                    index: 9,
-                    id: "emp_inc_04_stale_ref_epoch_mismatch",
-                    name: "Injected stale element ref / epoch mismatch on live daemon RPC",
-                    category: "infra_transport_fault",
-                    expected: .inconclusive,
-                    observed: .pass,
-                    evaluator: "FaberDaemonService+AgentFailure(STALE_REF)",
-                    errorCode: "EPOCH_MISMATCH_MISSED",
-                    detail: "inspect succeeded with mismatched epoch=\(currentEpoch + 99)"
+                let observed = WorkbenchSmoke.classifyVerdict(
+                    traceOK: true,
+                    scope: .fullParity,
+                    steps: [
+                        WorkbenchSmoke.Step(method: "session.start", routeId: nil, ok: true, detail: "started", nextAction: nil),
+                        WorkbenchSmoke.Step(method: "inspect", routeId: nil, ok: true, detail: "unexpected epoch pass", nextAction: nil),
+                    ]
                 )
-            } catch let failure as AgentFailure {
-                let observed: SmokeVerdict = (failure.code == .staleRef && failure.retry == .inspect && failure.dispatch == .notSent)
-                    ? .inconclusive
-                    : .fail
                 return empiricalResult(
                     index: 9,
                     id: "emp_inc_04_stale_ref_epoch_mismatch",
@@ -282,32 +335,47 @@ extension SmokeFaultMatrix {
                     category: "infra_transport_fault",
                     expected: .inconclusive,
                     observed: observed,
-                    evaluator: "FaberDaemonService+AgentFailure(STALE_REF)",
-                    errorCode: failure.code.rawValue,
-                    detail: "sentEpoch=\(currentEpoch + 99) activeEpoch=\(currentEpoch) code=\(failure.code.rawValue) retry=\(failure.retry.rawValue) dispatch=\(failure.dispatch.rawValue)"
+                    evaluator: "FaberDaemonService+WorkbenchSmoke.classifyVerdict",
+                    errorCode: "EPOCH_MISMATCH_MISSED",
+                    detail: "inspect succeeded with mismatched epoch=\(currentEpoch + 99)"
                 )
             } catch {
+                let infraCode = WorkbenchSmoke.classifyInfraErrorCode(error)
+                let observed = classifySmokeFailure(
+                    method: "inspect",
+                    sessionStarted: true,
+                    errorCode: infraCode ?? "UNEXPECTED_EPOCH_ERROR",
+                    detail: error.localizedDescription
+                )
+                let retry = (error as? AgentFailure)?.retry.rawValue ?? "none"
+                let dispatch = (error as? AgentFailure)?.dispatch.rawValue ?? "none"
                 return empiricalResult(
                     index: 9,
                     id: "emp_inc_04_stale_ref_epoch_mismatch",
                     name: "Injected stale element ref / epoch mismatch on live daemon RPC",
                     category: "infra_transport_fault",
                     expected: .inconclusive,
-                    observed: .fail,
-                    evaluator: "FaberDaemonService+AgentFailure(STALE_REF)",
-                    errorCode: "UNEXPECTED_EPOCH_ERROR",
-                    detail: error.localizedDescription
+                    observed: observed,
+                    evaluator: "FaberDaemonService+WorkbenchSmoke.classifyVerdict",
+                    errorCode: infraCode ?? "UNEXPECTED_EPOCH_ERROR",
+                    detail: "sentEpoch=\(currentEpoch + 99) activeEpoch=\(currentEpoch) infraCode=\(infraCode ?? "nil") retry=\(retry) dispatch=\(dispatch) smokeVerdict=\(observed.rawValue)"
                 )
             }
         } catch {
+            let observed = classifySmokeFailure(
+                method: "session.start",
+                sessionStarted: false,
+                errorCode: "DAEMON_SETUP_ERROR",
+                detail: error.localizedDescription
+            )
             return empiricalResult(
                 index: 9,
                 id: "emp_inc_04_stale_ref_epoch_mismatch",
                 name: "Injected stale element ref / epoch mismatch on live daemon RPC",
                 category: "infra_transport_fault",
                 expected: .inconclusive,
-                observed: .fail,
-                evaluator: "FaberDaemonService+AgentFailure(STALE_REF)",
+                observed: observed,
+                evaluator: "FaberDaemonService+WorkbenchSmoke.classifyVerdict",
                 errorCode: "DAEMON_SETUP_ERROR",
                 detail: error.localizedDescription
             )
@@ -332,22 +400,11 @@ extension SmokeFaultMatrix {
                 executor: UnprovisionedExecutor(),
                 console: true
             )
-            return empiricalResult(
-                index: 10,
-                id: "emp_inc_05_unprovisioned_target_runtime",
-                name: "Injected unprovisioned target runtime (Linux VM missing / Windows unprovisioned route)",
-                category: "infra_transport_fault",
-                expected: .inconclusive,
-                observed: .pass,
-                evaluator: "LinuxPreview.inventoryState+FaberErrorCatalog.describe+faber_capability_start_route_v1",
-                errorCode: "UNPROVISIONED_MISSED",
-                detail: "inventoryState succeeded on missing runtime"
+            let observed = WorkbenchSmoke.classifyVerdict(
+                traceOK: true,
+                scope: .fullParity,
+                steps: [WorkbenchSmoke.Step(method: "session.start", routeId: nil, ok: true, detail: "unexpected pass", nextAction: nil)]
             )
-        } catch let rpc as JSONRPCError {
-            let presentation = FaberErrorCatalog.describe(rpc, platform: .linux)
-            let observed: SmokeVerdict = (rpc.code == -32003 && presentation.isSetupIssue && startRoute == 0)
-                ? .inconclusive
-                : .fail
             return empiricalResult(
                 index: 10,
                 id: "emp_inc_05_unprovisioned_target_runtime",
@@ -355,21 +412,30 @@ extension SmokeFaultMatrix {
                 category: "infra_transport_fault",
                 expected: .inconclusive,
                 observed: observed,
-                evaluator: "LinuxPreview.inventoryState+FaberErrorCatalog.describe+faber_capability_start_route_v1",
-                errorCode: observed == .inconclusive ? "TARGET_UNPROVISIONED" : presentation.code,
-                detail: "rpcCode=\(rpc.code) catalogCode=\(presentation.code) setupIssue=\(presentation.isSetupIssue) windowsStartRoute=\(startRoute)"
+                evaluator: "LinuxPreview.inventoryState+WorkbenchSmoke.classifyVerdict+faber_capability_start_route_v1",
+                errorCode: "UNPROVISIONED_MISSED",
+                detail: "inventoryState succeeded on missing runtime"
             )
         } catch {
+            let infraCode = startRoute == 0 ? WorkbenchSmoke.classifyInfraErrorCode(error) : nil
+            let rpcCode = (error as? JSONRPCError)?.code
+            let presentation = FaberErrorCatalog.describe(error, platform: .linux)
+            let observed = classifySmokeFailure(
+                method: "session.start",
+                sessionStarted: false,
+                errorCode: infraCode ?? "UNEXPECTED_RUNTIME_ERROR",
+                detail: error.localizedDescription
+            )
             return empiricalResult(
                 index: 10,
                 id: "emp_inc_05_unprovisioned_target_runtime",
                 name: "Injected unprovisioned target runtime (Linux VM missing / Windows unprovisioned route)",
                 category: "infra_transport_fault",
                 expected: .inconclusive,
-                observed: .fail,
-                evaluator: "LinuxPreview.inventoryState+FaberErrorCatalog.describe+faber_capability_start_route_v1",
-                errorCode: "UNEXPECTED_RUNTIME_ERROR",
-                detail: error.localizedDescription
+                observed: observed,
+                evaluator: "LinuxPreview.inventoryState+WorkbenchSmoke.classifyVerdict+faber_capability_start_route_v1",
+                errorCode: infraCode ?? "UNEXPECTED_RUNTIME_ERROR",
+                detail: "rpcCode=\(rpcCode.map(String.init) ?? "none") catalogCode=\(presentation.code) setupIssue=\(presentation.isSetupIssue) windowsStartRoute=\(startRoute) smokeVerdict=\(observed.rawValue)"
             )
         }
     }

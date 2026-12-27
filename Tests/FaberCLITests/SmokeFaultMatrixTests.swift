@@ -149,6 +149,22 @@ struct SmokeFaultMatrixTests {
         #expect(baseGate.precisionRecallPass == true)
         #expect(baseGate.cases.count == 10)
 
+        // Isolate empiricalFaultGate against an unmodified passing baseline report.
+        let baselineReport = SmokeFaultMatrix.assembleReport(
+            parity: false,
+            faultMatrix: true,
+            behavioralParity: false,
+            parityReport: nil,
+            behavioralReport: nil,
+            empiricalGate: baseGate,
+            taxonomyChecks: [],
+            scenarios: [],
+            runtimeFaults: []
+        )
+        #expect(baselineReport.ok == true)
+        #expect(baselineReport.verdict == .pass)
+        #expect(baselineReport.errorCodes.isEmpty)
+
         // Invert every case in turn: FAIL->PASS, FAIL->INCONCLUSIVE, INCONCLUSIVE->FAIL, INCONCLUSIVE->PASS
         for idx in baseGate.cases.indices {
             let original = baseGate.cases[idx]
@@ -176,7 +192,7 @@ struct SmokeFaultMatrixTests {
                 let report = SmokeFaultMatrix.assembleReport(
                     parity: false,
                     faultMatrix: true,
-                    behavioralParity: true,
+                    behavioralParity: false,
                     parityReport: nil,
                     behavioralReport: nil,
                     empiricalGate: mutatedGate,

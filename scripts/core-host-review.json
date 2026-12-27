@@ -255,9 +255,9 @@
     "sha256": "db4edd93374ddb4662975da9f822f380696359f639dee3cde70f0e5750c341f4"
   },
   "Sources/FaberCLI/SmokeEmpiricalInfraFaults.swift": {
-    "reason": "Executes 5 empirical real-transport/runtime infra fault injections (offline daemon ENOENT, missing toolchain exit 127, Unix socket timeout, live daemon STALE_REF epoch mismatch, unprovisioned target runtime) verifying genuine INCONCLUSIVE verdicts (#3329).",
+    "reason": "Executes 5 empirical real-transport/runtime infra fault injections and measures actual verdicts strictly through production WorkbenchSmoke.classifyInfraErrorCode/classifyToolchainErrorCode + classifyVerdict (#3329).",
     "role": "adapter",
-    "sha256": "be8f7a71d0096d21572cdbe63cdc8403c86345ea94d0c79ec42d5828cdc35589"
+    "sha256": "5199a98c9da3b8cf6cf1abb7a4e47ff139483f07059f89a36896c1975f5f1524"
   },
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
     "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, runtime fault checks backed by Rust C-ABI reducers, and the empirical 10-fault gate rollup (#3329).",
@@ -295,9 +295,9 @@
     "sha256": "57bb62fe98ca602a23eb55ecdc1a43bcc914dd10b20b27627efff986c8955f4e"
   },
   "Sources/FaberCLI/WorkbenchSmoke.swift": {
-    "reason": "Drives the shared workflow over RPC and reports Rust-backed URL verification. Deduplicate fixture query params when matching web routes (#3232).",
+    "reason": "Drives the shared workflow over RPC, classifies real infra/transport errors (offline daemon, ENOENT, timeout, STALE_REF, unprovisioned target) as inconclusive instead of app FAIL, and reports Rust-backed URL verification (#3232, #3329).",
     "role": "adapter",
-    "sha256": "f7290202b131510247e588029a98768c58512cf6d2cf08dc5cfd24c0086ffa49"
+    "sha256": "85d34a7e4b1a44390cc1bd083ff3428f52ed7df5dba4b2b48ff7a138c7f1e1f9"
   },
   "Sources/FaberConformance/AuditRunnerBridge.swift": {
     "reason": "Constructs runner arguments and decodes audit process output.",
