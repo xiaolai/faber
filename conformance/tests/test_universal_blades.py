@@ -40,6 +40,76 @@ def test_ui_visual_blade_and_polyglot_rejection(tmp_path: Path) -> None:
     assert not m["matches"]
 
 
+def test_ui_visual_blade_emits_pixel_diff_ratio(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    baseline = tmp_path / "baseline.png"
+    candidate = tmp_path / "candidate.png"
+    Image.new("RGBA", (64, 64), (20, 40, 80, 255)).save(baseline, "PNG")
+    img2 = Image.new("RGBA", (64, 64), (20, 40, 80, 255))
+    ImageDraw.Draw(img2).rectangle((8, 8, 24, 24), fill=(250, 120, 40, 255))
+    img2.save(candidate, "PNG")
+
+    def run_inspect_with_diff(payload: dict) -> dict:
+        fake_faber = tmp_path / "fake_faber.py"
+        serialized = json.dumps(payload)
+        fake_faber.write_text(
+            f"#!/usr/bin/env python3\nprint({serialized!r})\n",
+            encoding="utf-8",
+        )
+        fake_faber.chmod(0o755)
+        env = dict(os.environ, FABER_CLI_BIN=str(fake_faber))
+        proc = subprocess.run(
+            [
+                "python3",
+                str(BLADES_DIR / "ui_visual" / "blade.py"),
+                "--call",
+                "inspect",
+                "--params",
+                json.dumps({"sourcePath": str(candidate), "baselinePath": str(baseline)}),
+            ],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        receipt = json.loads(proc.stdout)
+        digest_body = {k: v for k, v in receipt.items() if k != "digest"}
+        assert receipt["digest"] == protocol.sha256_bytes(
+            json.dumps(digest_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        return receipt
+
+    # 1. Canonical faber diff --json payload (pixelDiffRatio present, no changedPixels).
+    fail_receipt = run_inspect_with_diff({"passed": False, "pixelDiffRatio": 0.03125, "ssim": 0.88})
+    assert fail_receipt["status"] == "FAIL"
+    assert fail_receipt["pixelDiffRatio"] == 0.03125
+    drift = [f for f in fail_receipt["findings"] if f["id"] == "UI-VISUAL-DRIFT"][0]
+    assert drift["severity"] == "blocking"
+    assert drift["pixelDiffRatio"] == 0.03125
+    assert "pixelDiffRatio=0.031250" in drift["detail"]
+
+    # 2. Within-threshold non-zero pixelDiffRatio still reports advisory drift with ratio.
+    pass_drift = run_inspect_with_diff({"passed": True, "pixelDiffRatio": 0.0025, "ssim": 0.996})
+    assert pass_drift["status"] == "PASS"
+    assert pass_drift["pixelDiffRatio"] == 0.0025
+    drift = [f for f in pass_drift["findings"] if f["id"] == "UI-VISUAL-DRIFT"][0]
+    assert drift["severity"] == "advisory"
+    assert drift["pixelDiffRatio"] == 0.0025
+    assert "pixelDiffRatio=0.002500" in drift["detail"]
+
+    # 3. Legacy/mock changedPixels without pixelDiffRatio computes changedPixels / totalPixels (16 / 4096).
+    computed_receipt = run_inspect_with_diff({"passed": False, "changedPixels": 16, "ssim": 0.94})
+    expected_ratio = 16.0 / (64.0 * 64.0)
+    assert computed_receipt["status"] == "FAIL"
+    assert math.isclose(computed_receipt["pixelDiffRatio"], expected_ratio, rel_tol=1e-9)
+    drift = [f for f in computed_receipt["findings"] if f["id"] == "UI-VISUAL-DRIFT"][0]
+    assert math.isclose(drift["pixelDiffRatio"], expected_ratio, rel_tol=1e-9)
+    assert f"pixelDiffRatio={expected_ratio:.6f}" in drift["detail"]
+
+
 def test_doc_v1_blade_inspect_render_and_dry_run_patch(tmp_path: Path) -> None:
     md = tmp_path / "spec.md"
     md.write_text("# Title\n\n- [ ] Ship Phase 2\n\n```mermaid\nflowchart TD\n  A --> B\n```\n", encoding="utf-8")

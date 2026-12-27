@@ -1216,8 +1216,9 @@ extension MobileObservationTests {
         #expect(receipt.ok)
         #expect(receipt.detail.contains("SpringBoard confirmation alert"))
         #expect(callsOK.withLock { $0.contains("POST /session/abc123/alert/accept") })
+        #expect(callsOK.withLock { $0.contains("DELETE /session/abc123") })
 
-        // 2. Non-matching alert (e.g. Delete Vault?) must NOT be auto-accepted.
+        // 2. Non-matching alert (e.g. Delete Vault?) must NOT be auto-accepted, and one-shot session must still be deleted.
         let callsIgnore = Mutex<[String]>([])
         let wdaIgnore = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { method, url, _ in
             callsIgnore.withLock { $0.append("\(method) \(url.path)") }
@@ -1232,6 +1233,7 @@ extension MobileObservationTests {
         let ignoreReceipt = try wdaIgnore.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
         #expect(ignoreReceipt.ok)
         #expect(!callsIgnore.withLock { $0.contains("POST /session/abc123/alert/accept") })
+        #expect(callsIgnore.withLock { $0.contains("DELETE /session/abc123") })
 
         // 3. Acceptance failure MUST fail honestly (throw LiveRuntimeError.ioFailed).
         let wdaFail = IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0) { method, url, _ in
@@ -1310,5 +1312,123 @@ extension MobileObservationTests {
         #expect(scopedReceipt.ok)
         #expect(scopedReceipt.detail.contains("SpringBoard confirmation alert"))
         #expect(idbScopedExec.executedSpecs.contains { $0.arguments.contains("tap") && $0.arguments.contains("250") && $0.arguments.contains("320") })
+    }
+
+    @Test("IOSLiveAdapter passes --nested to idb describe-all and scopes deep nested alert containers cleanly")
+    func iosIDBNestedAlertContainment() throws {
+        let adapter = IOSLiveAdapter(executor: MockCommandExecutor { _ in .init(exitCode: 0) })
+        let bootedSpec = try adapter.buildIDBAXTreeCommand(device: "booted", host: nil)
+        #expect(bootedSpec.arguments == ["ui", "describe-all", "--json", "--nested"])
+        let udidSpec = try adapter.buildIDBAXTreeCommand(device: "11111111-1111-1111-1111-111111111111", host: nil)
+        #expect(udidSpec.arguments == ["ui", "describe-all", "--json", "--nested", "--udid", "11111111-1111-1111-1111-111111111111"])
+
+        let bootedJSON = #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":[{"udid":"11111111-1111-1111-1111-111111111111","name":"iPhone 17","state":"Booted","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17"}]}}"#
+        let route = RouteDefinition(id: "vault", title: "Vault", group: "Primary", deepLink: "claviger://vault", fixtures: [], platforms: [.ios])
+        let session = LiveSession(sessionId: "ios-idb-nested", platform: .ios, device: "11111111-1111-1111-1111-111111111111", posture: .phone, host: "local", status: "running", startedAt: "")
+
+        // Deep (>8 levels) nested SpringBoard tree with role_description="alert" on an "Other" container + empty AXLabel with title="Open",
+        // plus an unrelated sibling Alert holding a different "Open" button that must NOT be tapped unless paired with Open-in text.
+        let deepNestedAX = """
+        {
+          "type": "Application",
+          "frame": {"x": 0, "y": 0, "width": 390, "height": 844},
+          "children": [
+            {
+              "type": "Alert",
+              "frame": {"x": 10, "y": 10, "width": 100, "height": 80},
+              "children": [
+                {"type": "StaticText", "AXLabel": "Delete Vault?", "frame": {"x": 12, "y": 12, "width": 90, "height": 20}},
+                {"type": "Button", "AXLabel": "Open", "enabled": true, "frame": {"x": 15, "y": 40, "width": 50, "height": 30}}
+              ]
+            },
+            {
+              "type": "Window",
+              "frame": {"x": 0, "y": 0, "width": 390, "height": 844},
+              "children": [
+                {"type": "Other", "frame": {"x": 0, "y": 0, "width": 390, "height": 844}, "children": [
+                  {"type": "Other", "frame": {"x": 0, "y": 0, "width": 390, "height": 844}, "children": [
+                    {"type": "Other", "frame": {"x": 0, "y": 0, "width": 390, "height": 844}, "children": [
+                      {"type": "Other", "role_description": "alert", "frame": {"x": 40, "y": 240, "width": 310, "height": 180}, "children": [
+                        {"type": "ScrollView", "frame": {"x": 40, "y": 240, "width": 310, "height": 120}, "children": [
+                          {"type": "Other", "frame": {"x": 50, "y": 250, "width": 290, "height": 80}, "children": [
+                            {"type": "StaticText", "AXLabel": "", "AXValue": "Open in \\"Claviger\\"?", "frame": {"x": 55, "y": 260, "width": 280, "height": 40}}
+                          ]}
+                        ]},
+                        {"type": "CollectionView", "frame": {"x": 40, "y": 360, "width": 310, "height": 60}, "children": [
+                          {"type": "Cell", "frame": {"x": 200, "y": 365, "width": 140, "height": 50}, "children": [
+                            {"type": "Button", "AXLabel": "", "title": "Open", "enabled": true, "frame": {"x": 210, "y": 370, "width": 120, "height": 40}}
+                          ]}
+                        ]}
+                      ]}
+                    ]}
+                  ]}
+                ]}
+              ]
+            }
+          ]
+        }
+        """
+        let exec = MockCommandExecutor { spec in
+            if spec.arguments.contains("list") { return .init(exitCode: 0, stdoutString: bootedJSON) }
+            if spec.executable == "which" { return .init(exitCode: 0, stdoutString: "/usr/local/bin/idb\n") }
+            if spec.arguments.contains("describe-all") {
+                #expect(spec.arguments.contains("--nested"))
+                return .init(exitCode: 0, stdoutString: deepNestedAX)
+            }
+            return .init(exitCode: 0)
+        }
+        let receipt = try IOSLiveAdapter(executor: exec, alertPollAttempts: 1, alertPollIntervalMilliseconds: 0)
+            .navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: session)
+        #expect(receipt.ok)
+        #expect(receipt.detail.contains("SpringBoard confirmation alert"))
+        #expect(exec.executedSpecs.contains { $0.arguments.contains("tap") && $0.arguments.contains("270") && $0.arguments.contains("390") })
+        #expect(!exec.executedSpecs.contains { $0.arguments.contains("tap") && $0.arguments.contains("40") && $0.arguments.contains("55") })
+    }
+
+    @Test("IOSLiveAdapter reuses cached WDA sessions, retries once on 404 invalid session, and cleans up via DELETE")
+    func iosWDASessionReuseRetryAndCleanup() throws {
+        let base = try #require(URL(string: "http://127.0.0.1:8100"))
+        let requests = Mutex<[(method: String, path: String)]>([])
+        let createdCount = Mutex(0)
+        let expireFirstSession = Mutex(false)
+        let adapter = IOSLiveAdapter(executor: MockCommandExecutor { _ in .init(exitCode: 0) }) { method, url, _ in
+            requests.withLock { $0.append((method, url.path)) }
+            if method == "POST" && url.path == "/session" {
+                let n = createdCount.withLock { $0 += 1; return $0 }
+                return (200, Data(#"{"sessionId":"sess-\#(n)"}"#.utf8))
+            }
+            if url.path.hasPrefix("/session/sess-1/") && expireFirstSession.withLock({ $0 }) {
+                return (404, Data(#"{"value":{"error":"invalid session id"}}"#.utf8))
+            }
+            if method == "DELETE" && url.path.hasPrefix("/session/") {
+                return (200, Data(#"{"value":null}"#.utf8))
+            }
+            return (200, Data(#"{"value":null}"#.utf8))
+        }
+
+        // 1. Multiple calls reuse sess-1 (single POST /session).
+        _ = try adapter.executeWDAInput(action: .tap(x: 10, y: 20, target: nil), baseURL: base)
+        _ = try adapter.executeWDAInput(action: .type(text: "hi", target: nil), baseURL: base)
+        #expect(createdCount.withLock { $0 } == 1)
+        #expect(requests.withLock { $0.contains { $0 == ("POST", "/session/sess-1/wda/tap") } })
+        #expect(requests.withLock { $0.contains { $0 == ("POST", "/session/sess-1/wda/keys") } })
+
+        // 2. When cached sess-1 expires (404 invalid session id), adapter starts sess-2 and retries once.
+        expireFirstSession.withLock { $0 = true }
+        _ = try adapter.executeWDAInput(action: .tap(x: 30, y: 40, target: nil), baseURL: base)
+        #expect(createdCount.withLock { $0 } == 2)
+        #expect(requests.withLock { $0.contains { $0 == ("POST", "/session/sess-2/wda/tap") } })
+
+        // 3. One-shot helper always deletes its session even when the body throws.
+        #expect(throws: LiveRuntimeError.self) {
+            try adapter.withOneShotWDASession(base) { _ in
+                throw LiveRuntimeError.ioFailed("boom")
+            }
+        }
+        #expect(requests.withLock { $0.contains { $0 == ("DELETE", "/session/sess-3") } })
+
+        // 4. stop() cleans up the remaining cached sess-2 via DELETE /session/sess-2.
+        _ = try adapter.stop(sessionId: "ios-test", host: nil)
+        #expect(requests.withLock { $0.contains { $0 == ("DELETE", "/session/sess-2") } })
     }
 }

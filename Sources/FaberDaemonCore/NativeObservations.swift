@@ -276,14 +276,70 @@ final class NativeObservations: Sendable {
         return [Int(size.width), Int(size.height)]
     }
 
-    private func similar(_ first: Data, _ second: Data, px: [Int]) throws -> Bool {
+    private static func tickIgnoreRegions(
+        for nodes: [RawAccessibilityNode],
+        scale: Double,
+        width: Int,
+        height: Int
+    ) -> [IgnoreRegion] {
+        guard scale.isFinite, scale > 0 else { return [] }
+        return nodes.compactMap { node in
+            guard node.x.isFinite, node.y.isFinite, node.width.isFinite, node.height.isFinite,
+                  node.width > 0, node.height > 0 else {
+                return nil
+            }
+            let minX = max(0, Int(floor(node.x * scale)))
+            let minY = max(0, Int(floor(node.y * scale)))
+            let maxX = min(width, Int(ceil((node.x + node.width) * scale)))
+            let maxY = min(height, Int(ceil((node.y + node.height) * scale)))
+            guard maxX > minX, maxY > minY else { return nil }
+            return IgnoreRegion(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+    }
+
+    private func similar(
+        _ first: Data,
+        _ second: Data,
+        px: [Int],
+        scale: Double = 1.0,
+        tickingNodes: [RawAccessibilityNode]? = nil
+    ) throws -> Bool {
         if first == second { return true }
         let a = try RasterImageCodec.cgImage(from: first)
         let b = try RasterImageCodec.cgImage(from: second)
         let w = px[0], h = px[1]
         let lhs = try VisualDiffEngine.renderRGBA(image: a, canvasWidth: w, canvasHeight: h)
         let rhs = try VisualDiffEngine.renderRGBA(image: b, canvasWidth: w, canvasHeight: h)
-        return VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h) >= 0.995
+        guard let tickingNodes else {
+            return VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h) >= 0.995
+        }
+        let tickRegions = Self.tickIgnoreRegions(for: tickingNodes, scale: scale, width: w, height: h)
+        let tolerance = Int(VisualDiffEngine.defaultChannelTolerance)
+        var evaluatedOutside = 0
+        for y in 0..<h {
+            let rowBase = y * w
+            for x in 0..<w {
+                if tickRegions.contains(where: { x >= $0.x && x < $0.x + $0.width && y >= $0.y && y < $0.y + $0.height }) {
+                    continue
+                }
+                evaluatedOutside += 1
+                let offset = (rowBase + x) * 4
+                if abs(Int(lhs[offset]) - Int(rhs[offset])) > tolerance
+                    || abs(Int(lhs[offset + 1]) - Int(rhs[offset + 1])) > tolerance
+                    || abs(Int(lhs[offset + 2]) - Int(rhs[offset + 2])) > tolerance
+                    || abs(Int(lhs[offset + 3]) - Int(rhs[offset + 3])) > tolerance {
+                    return false
+                }
+            }
+        }
+        guard evaluatedOutside > 0 else { return false }
+        return VisualDiffEngine.computeSSIM(
+            beforeRGBA: lhs,
+            afterRGBA: rhs,
+            width: w,
+            height: h,
+            ignoreRegions: tickRegions
+        ) >= 0.995
     }
 
     static func isDynamicTickText(_ oldText: String, _ newText: String) -> Bool {
@@ -351,12 +407,14 @@ final class NativeObservations: Sendable {
             && old.fontCJKVerified == now.fontCJKVerified
     }
 
-    static func semanticallyEquivalentIgnoringDynamicTicks(_ lhs: [RawAccessibilityNode], _ rhs: [RawAccessibilityNode]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
+    static func dynamicTickBounds(_ lhs: [RawAccessibilityNode], _ rhs: [RawAccessibilityNode]) -> [RawAccessibilityNode]? {
+        guard lhs.count == rhs.count else { return nil }
+        var changed: [RawAccessibilityNode] = []
         for (old, now) in zip(lhs, rhs) {
             if old == now { continue }
             if old.children.isEmpty && now.children.isEmpty {
-                if !isDynamicTickRawNode(old, now) { return false }
+                guard isDynamicTickRawNode(old, now) else { return nil }
+                changed.append(now)
                 continue
             }
             var oldNoChildren = old
@@ -364,11 +422,16 @@ final class NativeObservations: Sendable {
             oldNoChildren.children = []
             nowNoChildren.children = []
             guard oldNoChildren == nowNoChildren,
-                  semanticallyEquivalentIgnoringDynamicTicks(old.children, now.children) else {
-                return false
+                  let childTicks = dynamicTickBounds(old.children, now.children) else {
+                return nil
             }
+            changed.append(contentsOf: childTicks)
         }
-        return true
+        return changed
+    }
+
+    static func semanticallyEquivalentIgnoringDynamicTicks(_ lhs: [RawAccessibilityNode], _ rhs: [RawAccessibilityNode]) -> Bool {
+        dynamicTickBounds(lhs, rhs) != nil
     }
 
     /// Take two semantic reads between frames. Matching AX and SSIM establish
@@ -403,9 +466,12 @@ final class NativeObservations: Sendable {
             let skew = DispatchTime.now().uptimeNanoseconds - began
             let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)
             let exactSemantic = tree == next
-            let semantic = exactSemantic || Self.semanticallyEquivalentIgnoringDynamicTicks(tree, next)
+            let tickNodes = exactSemantic ? nil : Self.dynamicTickBounds(tree, next)
+            let semantic = exactSemantic || tickNodes != nil
             let exact = sameGeometry && exactSemantic && first.png == last.png
-            let pixels = sameGeometry && semantic ? try similar(first.png, last.png, px: px) : false
+            let pixels = sameGeometry && semantic
+                ? try similar(first.png, last.png, px: px, scale: last.scale, tickingNodes: tickNodes)
+                : false
             let now = clock.now
             let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
             let settled = faber_observe_scene_frame_v1(stable, !exact)

@@ -587,7 +587,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "a506bf557a01be723874015770d42ca14a34c83b313b6b6dbc8a6000f75550fc"
+    "sha256": "be80c1938d48a534411fd35439548a345702d8f7a98f3b93439aee683818e5ee"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1657,7 +1657,7 @@
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
     "role": "adapter",
-    "sha256": "f94e4e255c402bada876afc5c59931f13f1282e3cbfdee58c8926fbc92ed7f8b"
+    "sha256": "f2ecdb2ad7caf98a87c23c4836972884ce50b4d4330add87fa9d4c12632aa0cc"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -2307,7 +2307,7 @@
   "conformance/blades/ui_visual/blade.py": {
     "reason": "UI & Visual blade delegating visual diff to canonical faber CLI with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "39f2af1ab7f83b487bbcd6a9b3ee1f7d7b96846b51419cd27359749fe70a9189"
+    "sha256": "72d0d0a451f604c60293ba43a9538616a8019fe644b5653abc214da237083e9d"
   },
   "conformance/blades/video_timeline/blade.py": {
     "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",

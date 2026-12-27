@@ -4,6 +4,7 @@ import AppKit
 import ApplicationServices
 #endif
 import Foundation
+import Synchronization
 
 /// Tier 1 iOS / iPadOS Simulator live surface adapter using `xcrun simctl`,
 /// optional Facebook `idb`, and optional headless XCUITest/WebDriverAgent (`FABER_IOS_WDA_URL`)
@@ -12,12 +13,47 @@ import Foundation
 public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public typealias WDATransport = @Sendable (_ method: String, _ url: URL, _ body: Data?) throws -> (statusCode: Int, body: Data)
 
+    private final class WDASessionCache: Sendable {
+        private let sessions = Mutex<[String: URL]>([:])
+
+        func get(_ key: String) -> URL? {
+            sessions.withLock { $0[key] }
+        }
+
+        func set(_ key: String, sessionBase: URL) {
+            sessions.withLock { $0[key] = sessionBase }
+        }
+
+        func remove(key: String, matching expected: URL? = nil) -> URL? {
+            sessions.withLock { map in
+                if let expected, map[key] != expected { return nil }
+                return map.removeValue(forKey: key)
+            }
+        }
+
+        func removeAll(matchingSession sessionBase: URL) {
+            sessions.withLock { map in
+                let keys = map.compactMap { $0.value == sessionBase ? $0.key : nil }
+                for key in keys { map.removeValue(forKey: key) }
+            }
+        }
+
+        func takeAll() -> [URL] {
+            sessions.withLock { map in
+                let values = Array(map.values)
+                map.removeAll()
+                return values
+            }
+        }
+    }
+
     public let platform: LivePlatform = .ios
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
     public let wdaTransport: WDATransport?
     public let alertPollAttempts: Int
     public let alertPollIntervalMilliseconds: Int
+    private let wdaSessionCache = WDASessionCache()
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -182,6 +218,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     }
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+        closeCachedWDASessions()
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
         let spec = try buildShutdownCommand(device: "booted", host: cleanHost)
         let out = try executor.execute(spec)
@@ -285,6 +322,23 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return stderr.localizedCaseInsensitiveContains("no such alert")
     }
 
+    private static func isInvalidWDASessionResponse(statusCode: Int32, stderr: String) -> Bool {
+        guard statusCode == 404 else { return false }
+        if let obj = try? JSONSerialization.jsonObject(with: Data(stderr.utf8)) as? [String: Any],
+           let value = obj["value"] as? [String: Any],
+           let err = value["error"] as? String {
+            let lower = err.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lower == "stale element reference" { return false }
+            if lower == "invalid session id" || lower == "no such session" { return true }
+        }
+        let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let lower = trimmed.lowercased()
+        return lower.contains("invalid session")
+            || lower.contains("no such session")
+            || lower.contains("session does not exist")
+    }
+
     private func dismissSpringBoardOpenInAlertIfPresent(
         device: String,
         host: String?,
@@ -301,6 +355,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                     "Unable to inspect iOS SpringBoard URL confirmation alert via WDA: \(error.localizedDescription)"
                 )
             }
+            defer { _ = closeWDASession(sessionBase) }
             let textURL = sessionBase.appendingPathComponent("alert/text")
             var alertText: String?
             for attempt in 0..<alertPollAttempts {
@@ -344,7 +399,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         for attempt in 0..<alertPollAttempts {
             if let axOut = try? executor.execute(axSpec),
                axOut.exitCode == 0,
-               let tree = try? Self.parseIDBAXJSON(axOut.stdout, maxDepth: 8),
+               let tree = try? Self.parseIDBAXJSON(axOut.stdout, maxDepth: 64),
                let matched = Self.findSpringBoardOpenButton(in: tree) {
                 openButton = matched
                 break
@@ -373,8 +428,13 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     }
 
     private static func findSpringBoardOpenButton(in root: LiveAXNode) -> LiveAXNode? {
+        func isAlertContainer(_ node: LiveAXNode) -> Bool {
+            node.controlType.lowercased().contains("alert")
+        }
         func hasOpenInText(_ node: LiveAXNode) -> Bool {
-            isSpringBoardOpenInAlert(node.name) || node.children.contains(where: hasOpenInText)
+            isSpringBoardOpenInAlert(node.name) || node.children.contains { child in
+                !isAlertContainer(child) && hasOpenInText(child)
+            }
         }
         func findOpenButton(_ node: LiveAXNode) -> LiveAXNode? {
             let role = node.controlType.lowercased()
@@ -384,20 +444,20 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                node.bounds.isVisible {
                 return node
             }
-            for child in node.children {
+            for child in node.children where !isAlertContainer(child) {
                 if let match = findOpenButton(child) { return match }
             }
             return nil
         }
-        // Strictly scope prompt text + Open button to the same alert container.
+        // Strictly scope prompt text + Open button to the same alert container (innermost match first).
         func findInAlert(_ node: LiveAXNode) -> LiveAXNode? {
-            if node.controlType.lowercased().contains("alert"),
+            for child in node.children {
+                if let match = findInAlert(child) { return match }
+            }
+            if isAlertContainer(node),
                hasOpenInText(node),
                let button = findOpenButton(node) {
                 return button
-            }
-            for child in node.children {
-                if let match = findInAlert(child) { return match }
             }
             return nil
         }
@@ -846,12 +906,21 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
     public func buildIDBAXTreeCommand(device: String, host: String?) throws -> RuntimeCommandSpec {
         let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
-        var args = ["ui", "describe-all", "--json"]
+        var args = ["ui", "describe-all", "--json", "--nested"]
         if safeDevice != "booted" {
             args += ["--udid", safeDevice]
         }
         let local = RuntimeCommandSpec(executable: "idb", arguments: args)
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    private static func firstNonEmpty(_ candidates: Any?...) -> String? {
+        for raw in candidates {
+            if let str = raw as? String, !str.isEmpty {
+                return str
+            }
+        }
+        return nil
     }
 
     private static func coordinate(_ raw: Any?) -> Int {
@@ -872,11 +941,20 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let y = Self.coordinate(frame["y"])
             let w = Self.coordinate(frame["width"])
             let h = Self.coordinate(frame["height"])
-            let label = (item["AXLabel"] as? String) ?? (item["AXValue"] as? String) ?? (item["title"] as? String) ?? ""
-            let id = (item["AXUniqueId"] as? String) ?? (item["identifier"] as? String) ?? ""
-            let role = (item["type"] as? String) ?? (item["role_description"] as? String) ?? (item["role"] as? String) ?? "Element"
-            let enabled = (item["enabled"] as? Bool) ?? true
-            let focused = (item["focused"] as? Bool) ?? false
+            let label = Self.firstNonEmpty(item["AXLabel"], item["AXValue"], item["title"]) ?? ""
+            let id = Self.firstNonEmpty(item["AXUniqueId"], item["identifier"]) ?? ""
+            let rawType = Self.firstNonEmpty(item["type"], item["role_description"], item["role"]) ?? "Element"
+            let roleDesc = Self.firstNonEmpty(item["role_description"], item["role"])
+            let role: String
+            if let roleDesc,
+               roleDesc.lowercased().contains("alert"),
+               ["other", "group", "element"].contains(rawType.lowercased()) {
+                role = "Alert"
+            } else {
+                role = rawType
+            }
+            let enabled = (item["enabled"] as? Bool) ?? ((item["enabled"] as? NSNumber)?.boolValue ?? true)
+            let focused = (item["focused"] as? Bool) ?? ((item["focused"] as? NSNumber)?.boolValue ?? false)
             let rawChildren = (item["children"] as? [[String: Any]]) ?? []
             return LiveAXNode(
                 automationId: id,
@@ -1624,12 +1702,64 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return box.data
     }
 
-    func executeWDAInput(action: LiveInputAction, baseURL: URL, sessionBase existing: URL? = nil) throws -> String {
-        let sessionBase: URL
-        if let existing { sessionBase = existing }
-        else { sessionBase = try startWDASession(baseURL) }
+    private static func wdaCacheKey(_ baseURL: URL) -> String {
+        baseURL.standardized.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
 
-        return try sendWDAInput(action: action, sessionBase: sessionBase)
+    private func cachedOrStartWDASession(_ baseURL: URL) throws -> (sessionBase: URL, fromCache: Bool) {
+        let key = Self.wdaCacheKey(baseURL)
+        if let cached = wdaSessionCache.get(key) {
+            return (cached, true)
+        }
+        let fresh = try startWDASession(baseURL)
+        wdaSessionCache.set(key, sessionBase: fresh)
+        return (fresh, false)
+    }
+
+    @discardableResult
+    func closeWDASession(_ sessionBase: URL) -> Bool {
+        wdaSessionCache.removeAll(matchingSession: sessionBase)
+        do {
+            _ = try performWDARequest(method: "DELETE", url: sessionBase)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func closeCachedWDASessions(for baseURL: URL? = nil) {
+        let sessions: [URL]
+        if let baseURL {
+            sessions = wdaSessionCache.remove(key: Self.wdaCacheKey(baseURL)).map { [$0] } ?? []
+        } else {
+            sessions = wdaSessionCache.takeAll()
+        }
+        for sessionBase in sessions {
+            _ = try? performWDARequest(method: "DELETE", url: sessionBase)
+        }
+    }
+
+    func withOneShotWDASession<T>(_ baseURL: URL, _ body: (URL) throws -> T) throws -> T {
+        let sessionBase = try startWDASession(baseURL)
+        defer { _ = closeWDASession(sessionBase) }
+        return try body(sessionBase)
+    }
+
+    func executeWDAInput(action: LiveInputAction, baseURL: URL, sessionBase existing: URL? = nil) throws -> String {
+        if let existing {
+            return try sendWDAInput(action: action, sessionBase: existing)
+        }
+        let key = Self.wdaCacheKey(baseURL)
+        let (sessionBase, fromCache) = try cachedOrStartWDASession(baseURL)
+        do {
+            return try sendWDAInput(action: action, sessionBase: sessionBase)
+        } catch LiveRuntimeError.commandFailed(_, let statusCode, let stderr)
+            where fromCache && Self.isInvalidWDASessionResponse(statusCode: statusCode, stderr: stderr) {
+            _ = wdaSessionCache.remove(key: key, matching: sessionBase)
+            let refreshed = try startWDASession(baseURL)
+            wdaSessionCache.set(key, sessionBase: refreshed)
+            return try sendWDAInput(action: action, sessionBase: refreshed)
+        }
     }
 
     func wdaViewport(_ sessionBase: URL) throws -> (width: Double, height: Double) {

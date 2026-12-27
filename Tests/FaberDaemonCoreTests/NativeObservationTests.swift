@@ -33,23 +33,37 @@ struct NativeObservationTests {
             var tickNativeIDMatchesName = false
             var tickInteractive = false
             var tickFrameToggle = false
+            var tickOutsideBadgeToggle = false
             var tail: [WebConsoleLine] = []
             var actions: [LiveInputAction] = []
         }
         private let states = Mutex<[String: State]>([:])
         let png = InMemoryWebTransport.solidPNG(width: 320, height: 240)
         private let rotated = InMemoryWebTransport.solidPNG(width: 240, height: 320)
-        private let tickPNG1 = Guest.patchPNG(width: 320, height: 240, patchX: 10)
-        private let tickPNG2 = Guest.patchPNG(width: 320, height: 240, patchX: 12)
+        // Ticking StaticText node is at (10, 80, 80, 20) @ scale=2 -> pixel rect (20, 160, 160, 40) top-left.
+        private let tickPNG1 = Guest.patchPNG(width: 320, height: 240, patch: CGRect(x: 30, y: 170, width: 12, height: 12))
+        private let tickPNG2 = Guest.patchPNG(width: 320, height: 240, patch: CGRect(x: 36, y: 170, width: 12, height: 12))
+        private let tickBadgePNG2 = Guest.patchPNG(
+            width: 320, height: 240,
+            patch: CGRect(x: 36, y: 170, width: 12, height: 12),
+            extraBadge: CGRect(x: 240, y: 20, width: 4, height: 4)
+        )
 
-        private static func patchPNG(width: Int, height: Int, patchX: Int) -> Data {
+        private static func patchPNG(width: Int, height: Int, patch: CGRect, extraBadge: CGRect? = nil) -> Data {
             let cs = CGColorSpaceCreateDeviceRGB()
             let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                 space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            // Flip to top-left origin so rects match RawAccessibilityNode / VisualDiffEngine pixel space.
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
             ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
             ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
             ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-            ctx.fill(CGRect(x: patchX, y: 10, width: 4, height: 4))
+            ctx.fill(patch)
+            if let extraBadge {
+                ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                ctx.fill(extraBadge)
+            }
             let image = ctx.makeImage()!
             let data = NSMutableData()
             let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
@@ -73,7 +87,8 @@ struct NativeObservationTests {
                 throw POSIXError(.ETIMEDOUT)
             }
             if s.tickFrameToggle {
-                return NativeFrame(png: index.isMultiple(of: 2) ? tickPNG2 : tickPNG1, scale: s.scale, captureKind: s.kind)
+                let evenFrame = s.tickOutsideBadgeToggle ? tickBadgePNG2 : tickPNG2
+                return NativeFrame(png: index.isMultiple(of: 2) ? evenFrame : tickPNG1, scale: s.scale, captureKind: s.kind)
             }
             let rotated = (s.rotateNextFrame && index.isMultiple(of: 2)) || (s.transientRotation && index == 1)
             return NativeFrame(png: rotated ? self.rotated : png, scale: s.scale, captureKind: s.kind)
@@ -556,11 +571,27 @@ struct NativeObservationTests {
             $0.tickValues = nil
             $0.tickNativeIDMatchesName = false
             $0.tickFrameToggle = true
+            $0.tickOutsideBadgeToggle = false
         }
         let driftReq = try InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 120)
         let driftObs = try h.router.handle("inspect", JSONValue(encoding: driftReq)).decode(InspectObservation.self)
         #expect(driftObs.consistency == .unstable)
         #expect(!driftObs.isGradable)
+
+        // 5. Ticking bounds locality: a tiny (<0.03%) badge flip outside the ticking clock/TOTP bounds
+        // MUST NOT pass as tickingOnly = true even though global SSIM > 0.995.
+        h.driver.update(session.session) {
+            $0.tickValues = ["29s", "28s"]
+            $0.tickNativeIDMatchesName = false
+            $0.tickInteractive = false
+            $0.tickFrameToggle = true
+            $0.tickOutsideBadgeToggle = true
+        }
+        let outsideReq = try InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 120)
+        let outsideObs = try h.router.handle("inspect", JSONValue(encoding: outsideReq)).decode(InspectObservation.self)
+        #expect(outsideObs.settle == .timeout)
+        #expect(outsideObs.consistency == .unstable)
+        #expect(!outsideObs.isGradable)
     }
 
     @Test("Cleanly dispatched tap whose post-action capture throws returns dispatch=.sent unverified instead of OUTCOME_UNKNOWN")

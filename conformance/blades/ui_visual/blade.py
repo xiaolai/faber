@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import struct
@@ -24,6 +25,7 @@ from conformance.blades.protocol import (
     is_safe_input_file,
     read_header,
     run_stdio_blade,
+    sha256_bytes,
     sha256_file,
     stage_b_scar_check,
 )
@@ -100,6 +102,36 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
     return {"matches": False, "confidence": 0, "mediaType": ""}
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _extract_pixel_diff_ratio(native: Dict[str, Any], width: int, height: int) -> Optional[float]:
+    raw_ratio = native.get("pixelDiffRatio")
+    if _is_number(raw_ratio):
+        return max(0.0, float(raw_ratio))
+    changed = native.get("changedPixels")
+    if _is_number(changed):
+        total = native.get("totalPixels")
+        if _is_number(total) and float(total) > 0:
+            total_pixels = float(total)
+        else:
+            before_sz = native.get("beforeSize") if isinstance(native.get("beforeSize"), dict) else {}
+            after_sz = native.get("afterSize") if isinstance(native.get("afterSize"), dict) else {}
+            bw = before_sz.get("width") if _is_number(before_sz.get("width")) else width
+            bh = before_sz.get("height") if _is_number(before_sz.get("height")) else height
+            aw = after_sz.get("width") if _is_number(after_sz.get("width")) else width
+            ah = after_sz.get("height") if _is_number(after_sz.get("height")) else height
+            total_pixels = float(max(int(bw), int(aw), 0) * max(int(bh), int(ah), 0))
+        return max(0.0, float(changed) / total_pixels) if total_pixels > 0 else 0.0
+    raw_percent = native.get("pixelDiffPercent")
+    if _is_number(raw_percent):
+        return max(0.0, float(raw_percent) / 100.0)
+    if native.get("passed") is True:
+        return 0.0
+    return None
+
+
 def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
     if p is None or not p.is_file():
@@ -116,6 +148,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     base = params.get("baselinePath")
     engine = "python-structural-fallback"
     missing_baseline = not base
+    pixel_diff_ratio: Optional[float] = None
     if base:
         bp = is_safe_input_file(str(base))
         if bp and bp.is_file():
@@ -130,28 +163,41 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                 })
             elif native is not None:
                 engine = "faber-diff"
+                pixel_diff_ratio = _extract_pixel_diff_ratio(native, w, h)
+                changed_pixels = native.get("changedPixels")
+                ssim = native.get("ssim")
+                ratio_str = f"{pixel_diff_ratio:.6f}" if pixel_diff_ratio is not None else "unknown"
+                has_drift = (pixel_diff_ratio is not None and pixel_diff_ratio > 0.0) or (
+                    _is_number(changed_pixels) and float(changed_pixels) > 0.0
+                )
                 if native.get("passed") is False:
-                    ssim = native.get("ssim")
                     detail = (
-                        f"Native visual diff failed (changedPixels={native.get('changedPixels')}, ssim={ssim})."
+                        f"Native visual diff failed (pixelDiffRatio={ratio_str}, "
+                        f"changedPixels={changed_pixels}, ssim={ssim})."
                     )
-                    findings.append({
+                    finding: Dict[str, Any] = {
                         "id": "UI-VISUAL-DRIFT",
                         "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
                         "severity": "blocking",
                         "detail": detail,
-                    })
-                elif (native.get("changedPixels") or 0) > 0:
-                    ssim = native.get("ssim")
+                    }
+                    if pixel_diff_ratio is not None:
+                        finding["pixelDiffRatio"] = pixel_diff_ratio
+                    findings.append(finding)
+                elif has_drift:
                     detail = (
-                        f"Native visual diff reported drift (changedPixels={native.get('changedPixels')}, ssim={ssim})."
+                        f"Native visual diff reported drift (pixelDiffRatio={ratio_str}, "
+                        f"changedPixels={changed_pixels}, ssim={ssim})."
                     )
-                    findings.append({
+                    finding = {
                         "id": "UI-VISUAL-DRIFT",
                         "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
                         "severity": "advisory",
                         "detail": detail,
-                    })
+                    }
+                    if pixel_diff_ratio is not None:
+                        finding["pixelDiffRatio"] = pixel_diff_ratio
+                    findings.append(finding)
     try:
         from PIL import Image, ImageStat  # type: ignore
 
@@ -189,7 +235,12 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     note = f"PNG {w}x{h} ({engine})"
     if engine == "python-structural-fallback":
         note += "; baselinePath required for canonical faber diff" if missing_baseline else "; canonical faber diff unavailable"
-    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=note, engine=engine)
+    receipt = build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=note, engine=engine)
+    if pixel_diff_ratio is not None:
+        receipt["pixelDiffRatio"] = pixel_diff_ratio
+        digest_input = {k: v for k, v in receipt.items() if k != "digest"}
+        receipt["digest"] = sha256_bytes(json.dumps(digest_input, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return receipt
 
 
 def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
