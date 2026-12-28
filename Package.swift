@@ -193,8 +193,6 @@ let package = Package(
                 "FaberPluginUICraft",
                 "FaberStageUI",
                 "Sparkle",
-                "FaberRuntime",
-                "FaberDaemonCore",
             ],
             path: "Sources/FaberApp",
             linkerSettings: [

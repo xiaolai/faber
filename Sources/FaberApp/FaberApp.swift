@@ -52,7 +52,6 @@ struct FaberApp: App {
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var toolbarDisplayModeRaw: String
     @AppStorage private var userCustomizedWindowFrame: Bool
-    @State private var resetStageRequestCount: Int = 0
 
     init() {
         let registered = FaberPluginBootstrap.registerFirstPartyPlugins(fixtureMode: false)
@@ -209,7 +208,6 @@ struct FaberApp: App {
                 isInspectorPresented: $isInspectorPresented,
                 toolbarDisplayMode: toolbarDisplayModeBinding,
                 userCustomizedWindowFrame: $userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount,
                 fixtureMode: fixtureOutcome.active
             )
             .onAppear {
@@ -422,14 +420,6 @@ struct FaberApp: App {
                 hostActions: hostActions,
                 registry: .shared
             )
-
-            CommandGroup(after: .windowSize) {
-                Button("Reset Stage to 16:9") {
-                    userCustomizedWindowFrame = false
-                    resetStageRequestCount += 1
-                }
-                .keyboardShortcut("0", modifiers: [.command, .option, .control])
-            }
         }
 
         WindowGroup("Compare Window", id: "compare-overflow", for: String.self) { $targetId in

@@ -9,6 +9,7 @@ public struct FaberStageSwiftUIRenderer: View {
     public let theme: StageTheme
     public let locale: StageLocale
     public let liveControls: Bool
+    public let embeddedInSplitView: Bool
 
     @State private var toggleStates: [String: Bool] = [:]
     @State private var pickerStates: [String: Int] = [:]
@@ -18,13 +19,15 @@ public struct FaberStageSwiftUIRenderer: View {
         variant: StageVariant,
         theme: StageTheme? = nil,
         locale: StageLocale? = nil,
-        liveControls: Bool = true
+        liveControls: Bool = true,
+        embeddedInSplitView: Bool = false
     ) {
         self.document = document
         self.variant = variant
         self.theme = theme ?? StageTheme(rawValue: document.theme) ?? .light
         self.locale = locale ?? StageLocale(rawValue: document.locale) ?? .en
         self.liveControls = liveControls
+        self.embeddedInSplitView = embeddedInSplitView
     }
 
     public var body: some View {
@@ -116,7 +119,7 @@ public struct FaberStageSwiftUIRenderer: View {
         let detail = children.first { $0.kind == .detail }
         let inspector = children.first { $0.kind == .inspector }
 
-        if liveControls {
+        if liveControls && !embeddedInSplitView {
             return AnyView(
                 NavigationSplitView {
                     if let sidebar {

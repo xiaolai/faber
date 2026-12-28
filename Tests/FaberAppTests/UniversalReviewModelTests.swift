@@ -8,6 +8,7 @@ import Testing
 private final class MockReviewV2Bridge: AppDaemonBridgeProtocol, @unchecked Sendable {
     var mediaFrames: AsyncStream<MediaFrame> { AsyncStream { $0.finish() } }
     var handler: (ReviewV2Request) -> ReviewV2Receipt
+    var asyncHandler: ((ReviewV2Request) async -> ReviewV2Receipt)?
     var artifactDataByDigest: [String: Data] = [:]
     var calls: [ReviewV2Request] = []
 
@@ -17,6 +18,9 @@ private final class MockReviewV2Bridge: AppDaemonBridgeProtocol, @unchecked Send
 
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
         calls.append(request)
+        if let asyncHandler {
+            return await asyncHandler(request)
+        }
         return handler(request)
     }
 
@@ -780,5 +784,253 @@ struct UniversalReviewModelTests {
             }
         }
         #expect(forbiddenImports.isEmpty, "Forbidden imports in Sources/FaberApp: \(forbiddenImports)")
+    }
+
+    @MainActor
+    @Test("Wave 5: stagedPatchParams are strictly scoped per anchor and commit clears only originating anchor")
+    func crossAnchorStagedEditIsolation() async {
+        let sha = String(repeating: "1", count: 64)
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_layers",
+            outputId: "out_layers",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "faber.icon-asset",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "application/vnd.apple.icon", bytes: 42),
+            sourceTitle: "App.icon"
+        )
+        let view = ReviewViewIR(
+            bladeId: "faber.icon-asset",
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            surface: "icon-layers",
+            compareMode: "single",
+            title: "App.icon",
+            items: [
+                ["anchor": .string("icon:layer:A"), "layerName": .string("LayerA"), "scale": .number(1.0), "opacity": .number(1.0)],
+                ["anchor": .string("icon:layer:B"), "layerName": .string("LayerB"), "scale": .number(0.9), "opacity": .number(1.0)],
+            ]
+        )
+        let preview = ReviewPatchRecord(
+            patchId: "ptc_layer",
+            outputId: pkt.outputId,
+            baseRevisionId: pkt.revisionId,
+            baseDigest: pkt.sourceRef.digest,
+            anchorUri: "icon:layer:A",
+            opName: "icon.set-scale",
+            dryRun: true,
+            committed: false,
+            mutatedSource: false,
+            previewSummary: "Scale LayerA"
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .open: return ReviewV2Receipt(packet: pkt, view: view)
+            case .patchPreview: return ReviewV2Receipt(packet: pkt, patch: preview)
+            case .patch: return ReviewV2Receipt(packet: pkt, patch: preview)
+            default: return ReviewV2Receipt(packet: pkt, view: view)
+            }
+        }
+        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("wave5-anchor-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let model = UniversalReviewModel(transport: bridge, sourcePathsStoreURL: storeURL)
+        await model.openArtifact(at: FileManager.default.temporaryDirectory.appendingPathComponent("App.icon"))
+
+        let scaleField = BladeInspectorField(key: "scale", label: "Scale", kind: "number", readOnly: false, min: 0.1, max: 2.0)
+        let opacityField = BladeInspectorField(key: "opacity", label: "Opacity", kind: "number", readOnly: false, min: 0.0, max: 1.0)
+
+        model.selectedAnchor = "icon:layer:A"
+        #expect(model.stageInspectorValue(.number(0.7), for: scaleField) == nil)
+        #expect(model.stagedPatchParams["scale"] == .number(0.7))
+
+        // Switching to Layer B hides Layer A's staged edits and never submits them onto Layer B.
+        model.selectedAnchor = "icon:layer:B"
+        #expect(model.stagedPatchParams.isEmpty)
+        #expect(model.resolvedInspectorValue(for: scaleField, packet: pkt) == .number(0.9))
+        bridge.calls.removeAll()
+        await model.previewPatch(patchOp: "icon.set-scale")
+        #expect(bridge.calls.last?.op == .patchPreview)
+        #expect(bridge.calls.last?.patchParams?["layerName"] == .string("LayerB"))
+        #expect(bridge.calls.last?.patchParams?["scale"] == nil)
+
+        // Switching back to Layer A retains Layer A's staged edits; committing Layer A must not clear Layer B.
+        model.selectedAnchor = "icon:layer:A"
+        #expect(model.stagedPatchParams["scale"] == .number(0.7))
+        await model.previewPatch(patchOp: "icon.set-scale")
+        #expect(bridge.calls.last?.patchParams?["scale"] == .number(0.7))
+        #expect(bridge.calls.last?.patchParams?["layerName"] == .string("LayerA"))
+
+        model.selectedAnchor = "icon:layer:B"
+        #expect(model.stageInspectorValue(.number(0.5), for: opacityField) == nil)
+        await model.commitPendingPatch()
+        #expect(model.stagedPatchParams["opacity"] == .number(0.5))
+        model.selectedAnchor = "icon:layer:A"
+        #expect(model.stagedPatchParams.isEmpty)
+    }
+
+    @MainActor
+    @Test("Wave 5: composerNote is preserved across async packet switches and concurrent typing")
+    func composerNoteAsyncPreservation() async {
+        let sha = String(repeating: "2", count: 64)
+        let pktA = ReviewPacketV2(
+            packetId: "pkt_note_a",
+            outputId: "out_note_a",
+            revisionId: "rev_a",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "text/markdown", bytes: 10),
+            sourceTitle: "a.md"
+        )
+        let pktB = ReviewPacketV2(
+            packetId: "pkt_note_b",
+            outputId: "out_note_b",
+            revisionId: "rev_b",
+            sequence: 2,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: sha, mediaType: "text/markdown", bytes: 10),
+            sourceTitle: "b.md"
+        )
+        var markContinuation: CheckedContinuation<Void, Never>?
+        var markEntered: CheckedContinuation<Void, Never>?
+        var decisionContinuation: CheckedContinuation<Void, Never>?
+        var decisionEntered: CheckedContinuation<Void, Never>?
+
+        let bridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packets: [pktA, pktB]) }
+        bridge.asyncHandler = { req in
+            switch req.op {
+            case .blades:
+                return ReviewV2Receipt(blades: [])
+            case .list:
+                return ReviewV2Receipt(packets: [pktA, pktB])
+            case .packet:
+                return ReviewV2Receipt(packet: req.packetId == pktB.packetId ? pktB : pktA)
+            case .mark:
+                await withCheckedContinuation { cont in
+                    markContinuation = cont
+                    markEntered?.resume()
+                    markEntered = nil
+                }
+                return ReviewV2Receipt(message: "Pinned", packet: pktA)
+            case .approve:
+                await withCheckedContinuation { cont in
+                    decisionContinuation = cont
+                    decisionEntered?.resume()
+                    decisionEntered = nil
+                }
+                return ReviewV2Receipt(message: "Approved", packet: pktB)
+            default:
+                return ReviewV2Receipt(packet: pktA)
+            }
+        }
+        let model = UniversalReviewModel(transport: bridge)
+        await model.refreshAll()
+        await model.selectPacket(pktA)
+
+        // 1. Switching packets while pinNote() is in flight never wipes the new packet's draft.
+        model.composerNote = "Note for A"
+        let markTask = Task { await model.pinNote() }
+        await withCheckedContinuation { cont in
+            if markContinuation != nil {
+                cont.resume()
+            } else {
+                markEntered = cont
+            }
+        }
+        await model.selectPacket(pktB)
+        model.composerNote = "Draft for B"
+        markContinuation?.resume()
+        markContinuation = nil
+        await markTask.value
+        #expect(model.composerNote == "Draft for B")
+
+        // 2. Typing while recordDecision() is in flight never wipes the updated draft.
+        let decisionTask = Task { await model.recordDecision(.approve) }
+        await withCheckedContinuation { cont in
+            if decisionContinuation != nil {
+                cont.resume()
+            } else {
+                decisionEntered = cont
+            }
+        }
+        model.composerNote = "Draft for B v2"
+        decisionContinuation?.resume()
+        decisionContinuation = nil
+        await decisionTask.value
+        #expect(model.composerNote == "Draft for B v2")
+    }
+
+    @MainActor
+    @Test("Wave 5: inline findings cap at 20 with toggle & per-packet reset, and decoded CGImage is cached per digest")
+    func findingsCapToggleAndDecodedImageCache() async {
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = Data(base64Encoded: pngBase64)!
+        let digest = String(repeating: "3", count: 64)
+        let findings = (1...25).map { idx in
+            ReviewFindingV2(id: "F-\(idx)", severity: idx % 2 == 0 ? "blocking" : "advisory", message: "Finding \(idx)")
+        }
+        let pkt1 = ReviewPacketV2(
+            packetId: "pkt_cap_1",
+            outputId: "out_cap_1",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "faber.ui-visual",
+            sourceRef: ReviewArtifactRef(digest: digest, mediaType: "image/png", bytes: pngData.count),
+            sourceTitle: "many.png",
+            checkReceipts: [
+                ReviewCheckReceiptV2(source: "faber.ui-visual", status: .fail, blocking: 12, advisory: 13, digest: digest, findings: findings),
+            ]
+        )
+        let pkt2 = ReviewPacketV2(
+            packetId: "pkt_cap_2",
+            outputId: "out_cap_2",
+            revisionId: "rev_2",
+            sequence: 2,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "4", count: 64), mediaType: "text/markdown", bytes: 4),
+            sourceTitle: "other.md"
+        )
+        let view1 = ReviewViewIR(
+            bladeId: "faber.ui-visual",
+            packetId: pkt1.packetId,
+            revisionId: pkt1.revisionId,
+            surface: "image",
+            compareMode: "single",
+            title: "many.png",
+            items: [["kind": .string("image"), "digest": .string(digest)]]
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .blades: return ReviewV2Receipt(blades: [])
+            case .list: return ReviewV2Receipt(packets: [pkt1, pkt2])
+            case .packet:
+                return req.packetId == pkt1.packetId
+                    ? ReviewV2Receipt(packet: pkt1, view: view1)
+                    : ReviewV2Receipt(packet: pkt2)
+            default: return ReviewV2Receipt(packet: pkt1)
+            }
+        }
+        bridge.artifactDataByDigest[digest] = pngData
+        let model = UniversalReviewModel(transport: bridge)
+        await model.refreshAll()
+
+        #expect(model.visibleFindings(for: pkt1).count == UniversalReviewModel.defaultInlineFindingsLimit)
+        #expect(model.visibleFindings(for: pkt1).count == 20)
+        model.showAllFindings = true
+        #expect(model.visibleFindings(for: pkt1).count == 25)
+        model.showAllFindings = false
+        #expect(model.visibleFindings(for: pkt1).count == 20)
+
+        // Cached CGImage is populated during loadActiveImageIfNeeded() and dropped when imageState resets or digest changes.
+        #expect(model.cachedImage(forDigest: digest) != nil)
+        #expect(model.cachedImage(forDigest: String(repeating: "9", count: 64)) == nil)
+        model.imageState = .loaded(digest: String(repeating: "9", count: 64), width: 1, height: 1, data: pngData)
+        #expect(model.cachedImage(forDigest: digest) == nil)
+        model.imageState = .idle
+        #expect(model.cachedImage(forDigest: digest) == nil)
+
+        // Switching packets resets showAllFindings.
+        model.showAllFindings = true
+        await model.selectPacket(pkt2)
+        #expect(model.showAllFindings == false)
     }
 }

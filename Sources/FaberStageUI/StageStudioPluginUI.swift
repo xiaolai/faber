@@ -453,7 +453,7 @@ private struct StageStudioHeaderBar: View {
 
 public enum StageStudioLayout {
     public static func minimumPreviewWidth(for variant: StageVariant) -> CGFloat? {
-        if variant.root.kind == .navigationSplit || containsFloatingInspector(variant.root) {
+        if containsNavigationSplit(variant.root) || containsFloatingInspector(variant.root) {
             return FaberStageTokens.embeddedPreviewMinWidth
         }
         return nil
@@ -464,6 +464,13 @@ public enum StageStudioLayout {
             return max(availableWidth, FaberStageTokens.zero)
         }
         return max(availableWidth, minimum)
+    }
+
+    private static func containsNavigationSplit(_ node: StageNode) -> Bool {
+        if node.kind == .navigationSplit {
+            return true
+        }
+        return (node.children ?? []).contains(where: containsNavigationSplit)
     }
 
     private static func containsFloatingInspector(_ node: StageNode) -> Bool {
@@ -501,8 +508,10 @@ private struct StageStudioStageView: View {
                         variant: variant,
                         theme: viewModel.activeTheme,
                         locale: viewModel.activeLocale,
-                        liveControls: true
+                        liveControls: true,
+                        embeddedInSplitView: true
                     )
+                    .id(viewModel.document.id)
                     .frame(width: width, height: max(proxy.size.height, FaberStageTokens.zero))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

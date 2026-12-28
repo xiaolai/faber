@@ -541,6 +541,38 @@ struct DynamicShellAndPluginTests {
         #expect(StageStudioLayout.effectivePreviewWidth(for: variantC, availableWidth: 762) == 762)
         #expect(FaberStageTokens.metricCardMinWidth >= 140)
         #expect(FaberStageTokens.metricValueMinScaleFactor > 0 && FaberStageTokens.metricValueMinScaleFactor <= 1)
+
+        let nestedSplit = StageNode(
+            id: "nested-split",
+            kind: .navigationSplit,
+            children: [
+                StageNode(id: "nested-sidebar", kind: .sidebar, title: "Side"),
+                StageNode(id: "nested-detail", kind: .detail, title: "Detail"),
+            ]
+        )
+        let wrappedVariant = StageVariant(
+            id: "N",
+            label: "Nested Split",
+            summary: "Split wrapped inside vstack/scroll",
+            root: StageNode(
+                id: "outer-vstack",
+                kind: .vstack,
+                children: [
+                    StageNode(
+                        id: "inner-scroll",
+                        kind: .scroll,
+                        children: [nestedSplit]
+                    ),
+                ]
+            )
+        )
+        #expect(StageStudioLayout.minimumPreviewWidth(for: wrappedVariant) == FaberStageTokens.embeddedPreviewMinWidth)
+        #expect(StageStudioLayout.effectivePreviewWidth(for: wrappedVariant, availableWidth: 762) == FaberStageTokens.embeddedPreviewMinWidth)
+
+        let standaloneRenderer = FaberStageSwiftUIRenderer(document: doc, variant: variantA, liveControls: true)
+        let embeddedRenderer = FaberStageSwiftUIRenderer(document: doc, variant: wrappedVariant, liveControls: true, embeddedInSplitView: true)
+        #expect(standaloneRenderer.embeddedInSplitView == false)
+        #expect(embeddedRenderer.embeddedInSplitView == true)
     }
 
     @Test("IconComparisonBoard decodes SVG headlessly without AppKit fallback registration")

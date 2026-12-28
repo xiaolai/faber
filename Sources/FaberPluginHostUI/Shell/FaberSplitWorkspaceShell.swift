@@ -9,8 +9,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
     @Binding var isInspectorPresented: Bool
     @Binding var toolbarDisplayMode: FaberToolbarDisplayMode
     @Binding var userCustomizedWindowFrame: Bool
-    var resetStageRequestCount: Int = 0
-    var windowMinHeight: CGFloat = WorkbenchMetrics.windowMinHeight
     var sidebarMinWidth: CGFloat = FaberShellMetrics.sidebarMinWidth
     var sidebarIdealWidth: CGFloat = FaberShellMetrics.sidebarWidth
     var sidebarMaxWidth: CGFloat = FaberShellMetrics.sidebarMaxWidth
@@ -26,8 +24,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
         isInspectorPresented: Binding<Bool>,
         toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText),
         userCustomizedWindowFrame: Binding<Bool> = .constant(false),
-        resetStageRequestCount: Int = 0,
-        windowMinHeight: CGFloat = WorkbenchMetrics.windowMinHeight,
         sidebarMinWidth: CGFloat = FaberShellMetrics.sidebarMinWidth,
         sidebarIdealWidth: CGFloat = FaberShellMetrics.sidebarWidth,
         sidebarMaxWidth: CGFloat = FaberShellMetrics.sidebarMaxWidth,
@@ -42,8 +38,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
         self._isInspectorPresented = isInspectorPresented
         self._toolbarDisplayMode = toolbarDisplayMode
         self._userCustomizedWindowFrame = userCustomizedWindowFrame
-        self.resetStageRequestCount = resetStageRequestCount
-        self.windowMinHeight = windowMinHeight
         self.sidebarMinWidth = sidebarMinWidth
         self.sidebarIdealWidth = sidebarIdealWidth
         self.sidebarMaxWidth = sidebarMaxWidth

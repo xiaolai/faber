@@ -13,7 +13,6 @@ struct FaberMainWindowView: View {
     @Binding var isInspectorPresented: Bool
     var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText)
     var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
-    var resetStageRequestCount: Int = 0
     var fixtureMode: Bool = false
 
     private var activeSecondaryPlugin: (any FaberPluginUI)? {
@@ -132,8 +131,6 @@ struct FaberMainWindowView: View {
             isInspectorPresented: $isInspectorPresented,
             toolbarDisplayMode: toolbarDisplayMode,
             userCustomizedWindowFrame: userCustomizedWindowFrame,
-            resetStageRequestCount: resetStageRequestCount,
-            windowMinHeight: WorkbenchMetrics.windowMinHeight,
             sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
             sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
             sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,

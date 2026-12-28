@@ -47,6 +47,7 @@ struct FrozenPatchPreview: Equatable, Sendable {
     let revisionId: String
     let bladeId: String
     let sourcePath: String
+    let stagedAnchorKey: String
     let patch: ReviewPatchRecord
     let opName: String
     let params: [String: JSONValue]?
@@ -81,6 +82,7 @@ final class UniversalReviewModel {
         "text", "number", "boolean", "enum", "color", "badge", "anchor", "path",
     ]
     static let maxInspectorImageBytes = 16 * 1024 * 1024
+    static let defaultInlineFindingsLimit = 20
 
     let transport: any FaberReviewV2Transport
     let projectRootURL: URL?
@@ -120,10 +122,32 @@ final class UniversalReviewModel {
     var pendingActionOp: String?
     var pendingDestructiveAction: BladeActionDescriptor?
     var showDestructiveConfirmAlert: Bool = false
-    var stagedPatchParams: [String: JSONValue] = [:]
+    var stagedPatchParamsByAnchor: [String: [String: JSONValue]] = [:]
+    var stagedPatchParams: [String: JSONValue] {
+        get { stagedPatchParamsByAnchor[selectedAnchor] ?? [:] }
+        set {
+            if newValue.isEmpty {
+                stagedPatchParamsByAnchor.removeValue(forKey: selectedAnchor)
+            } else {
+                stagedPatchParamsByAnchor[selectedAnchor] = newValue
+            }
+        }
+    }
     var findingsSeverityFilter: String = "all"
+    var showAllFindings: Bool = false
     var imageActualSize: Bool = false
-    var imageState: UniversalReviewImageState = .idle
+    private var cachedDecodedImage: (digest: String, image: CGImage)?
+    var imageState: UniversalReviewImageState = .idle {
+        didSet {
+            if case .loaded(let loadedDigest, _, _, _) = imageState {
+                if cachedDecodedImage?.digest != loadedDigest {
+                    cachedDecodedImage = nil
+                }
+            } else {
+                cachedDecodedImage = nil
+            }
+        }
+    }
     var lastError: String? {
         didSet {
             errorStateStore?.mirrorGUIError(action: "universal-review.error", message: lastError)
@@ -290,6 +314,21 @@ final class UniversalReviewModel {
         }
     }
 
+    func visibleFindings(for packet: ReviewPacketV2) -> [ReviewFindingV2] {
+        let filtered = filteredFindings(for: packet)
+        guard !showAllFindings, filtered.count > Self.defaultInlineFindingsLimit else {
+            return filtered
+        }
+        return Array(filtered.prefix(Self.defaultInlineFindingsLimit))
+    }
+
+    func cachedImage(forDigest digest: String) -> CGImage? {
+        guard let cachedDecodedImage, cachedDecodedImage.digest == digest else {
+            return nil
+        }
+        return cachedDecodedImage.image
+    }
+
     // MARK: - Declarative Inspector Schema
 
     func inspectorFieldDiagnostic(for field: BladeInspectorField) -> String? {
@@ -393,7 +432,7 @@ final class UniversalReviewModel {
     }
 
     func clearStagedPatchParams() {
-        stagedPatchParams.removeAll()
+        stagedPatchParamsByAnchor.removeValue(forKey: selectedAnchor)
     }
 
     // MARK: - Declarative Actions (INV_ZERO_SILENT_MUTATION)
@@ -620,7 +659,9 @@ final class UniversalReviewModel {
             imageState = .unavailable(digest: "", reason: "Image view lacks a valid 64-character CAS SHA-256 digest.")
             return
         }
-        if case .loaded(let loadedDigest, _, _, _) = imageState, loadedDigest == digest {
+        if case .loaded(let loadedDigest, _, _, _) = imageState,
+           loadedDigest == digest,
+           cachedDecodedImage?.digest == digest {
             return
         }
         imageState = .loading(digest: digest)
@@ -640,6 +681,7 @@ final class UniversalReviewModel {
                 imageState = .unavailable(digest: digest, reason: "CAS blob \(digest.prefix(WorkbenchMetrics.shaPrefixLength))… could not be decoded as an image.")
                 return
             }
+            cachedDecodedImage = (digest: digest, image: decoded.image)
             imageState = .loaded(digest: digest, width: decoded.width, height: decoded.height, data: data)
         } catch {
             guard activePacket?.packetId == expectedPacketId else { return }
@@ -771,7 +813,8 @@ final class UniversalReviewModel {
         selectedPacketId = packet.packetId
         pinnedSelectedPacket = packet
         selectedAnchor = ""
-        stagedPatchParams.removeAll()
+        stagedPatchParamsByAnchor.removeAll()
+        showAllFindings = false
         lastChipJSON = nil
         statusBanner = nil
         imageState = .idle
@@ -857,7 +900,8 @@ final class UniversalReviewModel {
             selectedPacketId = packet.packetId
             pinnedSelectedPacket = packet
             activeView = receipt.view
-            stagedPatchParams.removeAll()
+            stagedPatchParamsByAnchor.removeAll()
+            showAllFindings = false
             imageState = .idle
             if let idx = packets.firstIndex(where: { $0.packetId == packet.packetId }) {
                 packets[idx] = packet
@@ -874,7 +918,9 @@ final class UniversalReviewModel {
 
     func pinNote() async {
         guard let packet = activePacket else { return }
-        let note = composerNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalPacketId = packet.packetId
+        let originalNote = composerNote
+        let note = originalNote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { return }
         let fallbackAnchor = activeView?.overlays.first?.anchor ?? "ext:\(packet.bladeId):root"
         let anchor = selectedAnchor.isEmpty ? fallbackAnchor : selectedAnchor
@@ -890,20 +936,28 @@ final class UniversalReviewModel {
                 )
             )
             guard receipt.ok else {
-                setBanner(receipt.message, isError: true)
+                if activePacket?.packetId == originalPacketId {
+                    setBanner(receipt.message, isError: true)
+                }
                 return
             }
-            composerNote = ""
-            if let chip = receipt.anchorChip,
-               let data = try? JSONEncoder().encode(chip),
-               let text = String(data: data, encoding: .utf8) {
-                lastChipJSON = text
+            if activePacket?.packetId == originalPacketId && composerNote == originalNote {
+                composerNote = ""
             }
-            setBanner("Pinned anchor on \(anchor).", isError: false)
-            await loadPacketDetails(for: packet)
+            if activePacket?.packetId == originalPacketId {
+                if let chip = receipt.anchorChip,
+                   let data = try? JSONEncoder().encode(chip),
+                   let text = String(data: data, encoding: .utf8) {
+                    lastChipJSON = text
+                }
+                setBanner("Pinned anchor on \(anchor).", isError: false)
+                await loadPacketDetails(for: packet)
+            }
             await refreshAttention()
         } catch {
-            setBanner("Pin failed: \(Self.formatError(error))", isError: true)
+            if activePacket?.packetId == originalPacketId {
+                setBanner("Pin failed: \(Self.formatError(error))", isError: true)
+            }
         }
     }
 
@@ -921,7 +975,8 @@ final class UniversalReviewModel {
         let targetRevisionId = packet.revisionId
         let targetBladeId = packet.bladeId
         let targetBaseDigest = packet.sourceRef.digest
-        let targetAnchor = selectedAnchor.isEmpty ? nil : selectedAnchor
+        let stagedAnchorKey = selectedAnchor
+        let targetAnchor = stagedAnchorKey.isEmpty ? nil : stagedAnchorKey
         let resolvedOp = patchOp
         let mergedParams: [String: JSONValue]? = {
             var merged = stagedPatchParams
@@ -973,6 +1028,7 @@ final class UniversalReviewModel {
                 revisionId: targetRevisionId,
                 bladeId: targetBladeId,
                 sourcePath: path,
+                stagedAnchorKey: stagedAnchorKey,
                 patch: patch,
                 opName: effectiveOp,
                 params: mergedParams,
@@ -1016,7 +1072,7 @@ final class UniversalReviewModel {
             pendingPatch = nil
             pendingFrozenPreview = nil
             pendingActionOp = nil
-            stagedPatchParams.removeAll()
+            stagedPatchParamsByAnchor.removeValue(forKey: frozen.stagedAnchorKey)
             setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
             if let packet = packets.first(where: { $0.packetId == frozen.packetId }), activePacket?.packetId == frozen.packetId {
                 await loadPacketDetails(for: packet)
@@ -1035,7 +1091,9 @@ final class UniversalReviewModel {
 
     func recordDecision(_ op: ReviewV2Op) async {
         guard let packet = activePacket else { return }
-        let note = composerNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalPacketId = packet.packetId
+        let originalNote = composerNote
+        let note = originalNote.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let receipt = try await execute(
                 ReviewV2Request(
@@ -1048,15 +1106,23 @@ final class UniversalReviewModel {
                 )
             )
             guard receipt.ok else {
-                setBanner(receipt.message, isError: true)
+                if activePacket?.packetId == originalPacketId {
+                    setBanner(receipt.message, isError: true)
+                }
                 return
             }
-            if !note.isEmpty { composerNote = "" }
-            setBanner(receipt.message, isError: false)
-            await loadPacketDetails(for: packet)
+            if !note.isEmpty && activePacket?.packetId == originalPacketId && composerNote == originalNote {
+                composerNote = ""
+            }
+            if activePacket?.packetId == originalPacketId {
+                setBanner(receipt.message, isError: false)
+                await loadPacketDetails(for: packet)
+            }
             await refreshAttention()
         } catch {
-            setBanner("Decision failed: \(Self.formatError(error))", isError: true)
+            if activePacket?.packetId == originalPacketId {
+                setBanner("Decision failed: \(Self.formatError(error))", isError: true)
+            }
         }
     }
 
@@ -1112,7 +1178,8 @@ final class UniversalReviewModel {
         patches = []
         scars = []
         selectedAnchor = ""
-        stagedPatchParams.removeAll()
+        stagedPatchParamsByAnchor.removeAll()
+        showAllFindings = false
         imageState = .idle
         isRawItemsExpanded = false
         traceRequestGeneration &+= 1
@@ -1978,6 +2045,9 @@ struct UniversalReviewView: View {
         }
     }
 
+    private static let metricCardMinWidth: CGFloat = 120
+    private static let metricValueMinScaleFactor: CGFloat = 0.85
+
     private func metricsStrip(_ packet: ReviewPacketV2) -> some View {
         let metrics: [ReviewViewMetric] = {
             if let rendered = model.activeView?.metrics, !rendered.isEmpty {
@@ -1990,16 +2060,23 @@ struct UniversalReviewView: View {
             ]
         }()
 
-        return HStack(spacing: WorkbenchMetrics.spaceMD) {
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: Self.metricCardMinWidth), spacing: WorkbenchMetrics.spaceMD)],
+            alignment: .leading,
+            spacing: WorkbenchMetrics.spaceMD
+        ) {
             ForEach(metrics) { metric in
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                         Text(metric.label)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                         Text(metric.value)
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(colorForMetric(metric.status))
+                            .lineLimit(1)
+                            .minimumScaleFactor(Self.metricValueMinScaleFactor)
                     }
                     Spacer(minLength: 0)
                 }
@@ -2091,12 +2168,12 @@ struct UniversalReviewView: View {
                         description: Text(reason)
                     )
                     .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.reviewCellPreviewHeight)
-                case .loaded(let loadedDigest, let width, let height, let data):
+                case .loaded(let loadedDigest, let width, let height, _):
                     let activeDigest = UniversalReviewModel.imageDigest(for: view, packet: packet)
                     if loadedDigest == activeDigest,
-                       let decoded = UniversalReviewModel.decodeImageDimensions(from: data) {
+                       let cgImage = model.cachedImage(forDigest: loadedDigest) {
                         let imageCanvas = ZStack(alignment: .topLeading) {
-                            Image(decorative: decoded.image, scale: model.imageActualSize ? max(displayScale, 1.0) : 1.0)
+                            Image(decorative: cgImage, scale: model.imageActualSize ? max(displayScale, 1.0) : 1.0)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2426,10 +2503,17 @@ struct UniversalReviewView: View {
 
     private func findingsSection(_ packet: ReviewPacketV2) -> some View {
         let all = model.allFindings(for: packet)
-        let shown = model.filteredFindings(for: packet)
+        let filtered = model.filteredFindings(for: packet)
+        let shown = model.visibleFindings(for: packet)
+        let headerCount: String = {
+            if filtered.count == all.count {
+                return shown.count < filtered.count ? "\(shown.count) of \(all.count)" : "\(all.count)/\(all.count)"
+            }
+            return shown.count < filtered.count ? "\(shown.count) of \(filtered.count) (\(all.count) total)" : "\(filtered.count)/\(all.count)"
+        }()
         return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
-                Text("Check Findings (\(shown.count)/\(all.count))")
+                Text("Check Findings (\(headerCount))")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
@@ -2523,6 +2607,13 @@ struct UniversalReviewView: View {
                                 lineWidth: WorkbenchMetrics.borderWidth
                             )
                     }
+                }
+                if filtered.count > UniversalReviewModel.defaultInlineFindingsLimit {
+                    Button(model.showAllFindings ? "Show fewer" : "Show all \(filtered.count)") {
+                        model.showAllFindings.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
         }
