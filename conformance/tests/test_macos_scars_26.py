@@ -529,6 +529,65 @@ def test_macho_sdk_compat_respects_ancestor_glob_exclude(tmp_path: Path) -> None
     assert sdk_checks[0]["status"] == "PASS"
 
 
+def test_macho_sdk_compat_discovers_swiftpm_build_products(tmp_path: Path) -> None:
+    _write_faber_yaml(tmp_path, "26.0")
+    pkg = tmp_path / "apple"
+    pkg.mkdir()
+    (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n", encoding="utf-8")
+
+    # Bad sdk 15.0 under inherited targetOS 26.0 (both out/Products/Release and arm64-apple-macosx/debug)
+    bad_rel = pkg / ".build" / "out" / "Products" / "Release" / "MyApp"
+    bad_rel.parent.mkdir(parents=True)
+    bad_rel.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    bad_arm = pkg / ".build" / "arm64-apple-macosx" / "debug" / "MyApp"
+    bad_arm.parent.mkdir(parents=True)
+    bad_arm.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    # Symlinked .build/debug -> arm64-apple-macosx/debug should deduplicate to the canonical path
+    debug_link = pkg / ".build" / "debug"
+    debug_link.symlink_to(pkg / ".build" / "arm64-apple-macosx" / "debug")
+
+    # Also ensure non-product directories are never walked
+    checkout_bin = pkg / ".build" / "checkouts" / "dep" / "DepTool"
+    checkout_bin.parent.mkdir(parents=True)
+    checkout_bin.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    report = asset_gate.audit_assets(pkg, "macos")
+    assert report["exitCode"] == 1
+    sdk_checks = [c for c in report["checks"] if c["id"] == "APPLE-MACOS-SDK-COMPAT"]
+    assert len(sdk_checks) == 2
+    assert all(c["status"] == "FAIL" for c in sdk_checks)
+    rel_paths = sorted(Path(c["path"]).relative_to(pkg).as_posix() for c in sdk_checks)
+    assert rel_paths == [
+        ".build/arm64-apple-macosx/debug/MyApp",
+        ".build/out/Products/Release/MyApp",
+    ]
+
+    # Good sdk 26.0 discovered from repo root (via child/Package.swift) and deduplicated
+    bad_rel.write_bytes(_build_thin_macho64(sdk=(26, 0, 0)))
+    bad_arm.write_bytes(_build_thin_macho64(sdk=(26, 0, 0)))
+    good_report = asset_gate.audit_assets(tmp_path, "macos")
+    assert good_report["exitCode"] == 0
+    good_sdk = [c for c in good_report["checks"] if c["id"] == "APPLE-MACOS-SDK-COMPAT"]
+    assert len(good_sdk) == 2
+    assert all(c["status"] == "PASS" for c in good_sdk)
+    assert sorted(Path(c["path"]).relative_to(pkg).as_posix() for c in good_sdk) == [
+        ".build/arm64-apple-macosx/debug/MyApp",
+        ".build/out/Products/Release/MyApp",
+    ]
+
+    # Explicit exclude: [".build/**"] suppresses SwiftPM binaries
+    (tmp_path / "faber.yaml").write_text(
+        'version: 1\nexclude:\n  - ".build/**"\nplatforms:\n  macos:\n    targetOS: "26.0"\n',
+        encoding="utf-8",
+    )
+    assert asset_gate.discover(tmp_path)["macos_binaries"] == []
+    excl_report = asset_gate.audit_assets(tmp_path, "macos")
+    assert all(c["id"] != "APPLE-MACOS-SDK-COMPAT" for c in excl_report["checks"])
+    assert [c["id"] for c in excl_report["checks"]] == ["MACOS-ASSETS-MISSING"]
+
+
 def test_hig_flywheel_stage_b_round_trip_for_macos_sdk_compat(tmp_path: Path) -> None:
     src = tmp_path / "fixtures"
     bad_bin = src / "bad" / "Bad.app" / "Contents" / "MacOS" / "Bad"

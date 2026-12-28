@@ -53,6 +53,16 @@ _MACHO_MAGICS = frozenset({
 })
 _MACHO_SKIP_DIRS = frozenset({"Intermediates.noindex", "DerivedData", "node_modules", ".git"})
 _MACHO_SKIP_SUFFIXES = (".dsym", ".framework")
+_SWIFTPM_PRODUCT_SUBDIRS = (
+    "arm64-apple-macosx/debug",
+    "arm64-apple-macosx/release",
+    "x86_64-apple-macosx/debug",
+    "x86_64-apple-macosx/release",
+    "out/Products/Debug",
+    "out/Products/Release",
+    "debug",
+    "release",
+)
 _TARGET_OS_RE = re.compile(r"^\s*(\d+)(?:\.(\d+))?")
 
 
@@ -443,31 +453,80 @@ def _matches_explicit_excludes(
     if not patterns:
         return False
     resolved = path.resolve()
+    candidates = (path, resolved) if resolved != path else (resolved,)
     bases = [root.resolve()]
     if manifest_dir is not None:
         md = manifest_dir.resolve()
         if md not in bases:
             bases.append(md)
     for base in bases:
-        try:
-            rel = resolved.relative_to(base)
-        except ValueError:
-            continue
-        rel_parts = rel.parts
-        rel_prefixes = ["/".join(rel_parts[:i]) for i in range(1, len(rel_parts) + 1)]
-        for p in patterns:
-            pat_prefix = p.removesuffix("/**")
-            if p in rel_parts or any(fnmatch.fnmatch(part, p) for part in rel_parts):
-                return True
-            for candidate in rel_prefixes:
+        for cand_path in candidates:
+            try:
+                rel = cand_path.relative_to(base)
+            except ValueError:
+                continue
+            rel_parts = rel.parts
+            rel_prefixes = ["/".join(rel_parts[:i]) for i in range(1, len(rel_parts) + 1)]
+            for p in patterns:
+                pat_prefix = p.removesuffix("/**")
                 if (
-                    candidate == p
-                    or candidate.startswith(f"{p}/")
-                    or fnmatch.fnmatch(candidate, p)
-                    or (pat_prefix and (candidate == pat_prefix or candidate.startswith(f"{pat_prefix}/")))
+                    p in rel_parts
+                    or (pat_prefix and pat_prefix in rel_parts)
+                    or any(fnmatch.fnmatch(part, p) for part in rel_parts)
                 ):
                     return True
+                for candidate in rel_prefixes:
+                    if (
+                        candidate == p
+                        or candidate.startswith(f"{p}/")
+                        or fnmatch.fnmatch(candidate, p)
+                        or (pat_prefix and (candidate == pat_prefix or candidate.startswith(f"{pat_prefix}/")))
+                    ):
+                        return True
     return False
+
+
+def _discover_swiftpm_binaries(root: Path) -> List[Path]:
+    found: List[Path] = []
+    dot_builds: List[Path] = []
+    root_dot_build = root / ".build"
+    if root_dot_build.is_dir() and not root_dot_build.is_symlink():
+        dot_builds.append(root_dot_build)
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        children = []
+    for child in children:
+        if (
+            child.is_symlink()
+            or not child.is_dir()
+            or child.name in _MACHO_SKIP_DIRS
+            or child.name.lower().endswith(_MACHO_SKIP_SUFFIXES)
+        ):
+            continue
+        if (child / "Package.swift").is_file():
+            child_build = child / ".build"
+            if child_build.is_dir() and not child_build.is_symlink():
+                dot_builds.append(child_build)
+    for dot_build in dot_builds:
+        for rel_sub in _SWIFTPM_PRODUCT_SUBDIRS:
+            prod_dir = dot_build / rel_sub
+            if not prod_dir.is_dir():
+                continue
+            try:
+                entries = sorted(prod_dir.iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                if (
+                    entry.suffix == ""
+                    and not entry.is_symlink()
+                    and entry.is_file()
+                    and _is_macho_candidate(entry)
+                    and inspect_macho_macos_sdks(entry) is not None
+                ):
+                    found.append(entry)
+    return found
 
 
 def _discover_build_app_binaries(root: Path) -> List[Path]:
@@ -555,6 +614,9 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             found[family].append(path)
 
     for bin_path in _discover_build_app_binaries(root_resolved):
+        if not _matches_explicit_excludes(bin_path, root_resolved, cfg["exclude"], cfg["manifest_dir"]):
+            add_macos_binary(bin_path)
+    for bin_path in _discover_swiftpm_binaries(root_resolved):
         if not _matches_explicit_excludes(bin_path, root_resolved, cfg["exclude"], cfg["manifest_dir"]):
             add_macos_binary(bin_path)
     found["macos_binaries"].sort(key=lambda p: str(p.resolve()))
