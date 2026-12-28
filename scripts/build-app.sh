@@ -11,8 +11,8 @@ INSTALL_CLI=1
 SIGN_IDENTITY="-"
 NOTARIZE_PROFILE=""
 DMG_OUTPUT=""
-APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.5.12")"
-APP_BUILD="26"
+APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.5.13")"
+APP_BUILD="27"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
