@@ -2210,9 +2210,9 @@
     "sha256": "4550d529a7a910b699afd312cd30b05d9b591ac577d32350a805c0989cba81a2"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Extracts Swift syntax, literals, call sites, and sidebar view modifier chains for core source checks.",
+    "reason": "Extracts Swift syntax, literals, call sites, and sidebar-List-scoped view modifier chains (incl. 2-hop helpers) for core source checks.",
     "role": "adapter",
-    "sha256": "5dcc53d832b21f08dd6c6381178a4e40479010a618545f2b0c83fa7fd070e561"
+    "sha256": "852e4ed4d14851cf7673791670b51cdd32e814cc1e4238ce90573b86bf4f49a2"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",

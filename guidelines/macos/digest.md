@@ -10,7 +10,7 @@ Run `faber audit . --platform macos --static --json`. Keep traffic lights, dragg
 
 Faber uses the [Apple default control size](https://developer.apple.com/design/human-interface-guidelines/accessibility) of 28 by 28 pt as its working floor. Measure the hit region independently of the symbol. Declare toolbar rows so the grader can check vertical centers within 1 pt. Inspect light and dark appearances, a narrow window with the inspector open, a populated list and a CJK input session. Check that Return commits a candidate without prematurely sending it.
 
-Run `faber audit . --platform macos --assets --json` for Dock, menu-bar, and Mach-O SDK compatibility checks. The Dock background fills the canvas and the system adds the mask. Check that the foreground still reads at a small size, the tray image survives at 18 pt, and built macOS executables record `LC_BUILD_VERSION sdk >= 26.0` when targeting macOS 26+ (older SDK stamps disable Liquid Glass).
+Run `faber audit . --platform macos --assets --json` for Dock, menu-bar, and Mach-O SDK compatibility checks. The Dock background fills the canvas and the system adds the mask. Check that the foreground still reads at a small size, the tray image survives at 18 pt, and built macOS executables record `LC_BUILD_VERSION sdk >= 26.0` when `faber.yaml` declares `platforms.macos.targetOS >= 26.0` (older SDK stamps disable Liquid Glass).
 
 ## Advisory review
 

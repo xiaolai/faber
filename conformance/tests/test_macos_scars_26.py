@@ -262,6 +262,58 @@ def test_sidebar_claviger_vault_window_pattern_has_zero_false_positives() -> Non
     assert _sidebar_findings(source, filename="VaultWindow.swift") == []
 
 
+def test_sidebar_scoping_ignores_inset_list_and_its_helpers_in_same_file() -> None:
+    inline_mixed = """
+    import SwiftUI
+    struct SplitView: View {
+        @State private var selection: String?
+        var body: some View {
+            NavigationSplitView {
+                List(selection: $selection) {
+                    Label("Library", systemImage: "square.grid.2x2").tag("lib")
+                }
+                .listStyle(.sidebar)
+            } detail: {
+                List {
+                    Button("Inspect") {}
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+    """
+    assert _sidebar_findings(inline_mixed) == []
+
+    helper_mixed = """
+    import SwiftUI
+    struct SplitView: View {
+        @State private var selection: String?
+        var body: some View {
+            NavigationSplitView {
+                List(selection: $selection) {
+                    Label("Library", systemImage: "square.grid.2x2").tag("lib")
+                }
+                .listStyle(.sidebar)
+            } detail: {
+                List {
+                    detailRowButton("Inspect") {}
+                }
+                .listStyle(.inset)
+            }
+        }
+
+        private func detailRowButton(_ title: String, action: @escaping () -> Void) -> some View {
+            Button(title, action: action)
+                .buttonStyle(.plain)
+                .listRowBackground(Color.accentColor)
+        }
+    }
+    """
+    assert _sidebar_findings(helper_mixed) == []
+
+
 def test_sidebar_non_sidebar_waivers_and_comments_pass() -> None:
     non_sidebar = """
     import SwiftUI

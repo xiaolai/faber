@@ -545,6 +545,7 @@ EXPLICIT_WH_FRAME_RE = re.compile(r"\.frame\s*\([^)]*width\s*:[^)]*height\s*:")
 TOOLBAR_BLOCK_RE = re.compile(r"\.toolbar\s*(?:\([^)]*\))?\s*\{")
 PLAIN_BUTTON_STYLE_RE = re.compile(r"\.buttonStyle\s*\(\s*(?:\.plain|PlainButtonStyle\s*\(\s*\))\s*\)")
 SIDEBAR_LIST_STYLE_RE = re.compile(r"\.listStyle\s*\(\s*(?:\.sidebar|SidebarListStyle\s*\(\s*\))\s*\)")
+LIST_STYLE_MOD_RE = re.compile(r"\.listStyle\s*\(")
 LIST_ROW_BACKGROUND_RE = re.compile(r"\.listRowBackground\s*(?:\(|\{)")
 SIDEBAR_SELECTION_ALLOW_ALIASES = ("macos.sidebar.native-selection", "macos-sidebar-fake-selection")
 BG_PILL_RE = re.compile(r"\.background\s*(?:\(|\{)[^}\n]*\b(?:Capsule|RoundedRectangle)\s*\(")
@@ -850,6 +851,161 @@ def _read_ident_back(code: str, end_inclusive: int) -> Tuple[int, str]:
     return j + 1, code[j + 1 : end_inclusive + 1]
 
 
+def _scan_trailing_modifiers(
+    code: str,
+    start_idx: int,
+    close_for_open: Dict[int, int],
+) -> int:
+    """Advance past chained `.modifier(...)` calls (and trailing closures) starting at `start_idx`."""
+    n = len(code)
+    expr_end = start_idx
+    while expr_end < n:
+        k = _skip_ws_fwd(code, expr_end)
+        if k >= n or code[k] != ".":
+            break
+        j = _skip_ws_fwd(code, k + 1)
+        m_ident = re.match(r"[A-Za-z_][A-Za-z0-9_]*", code[j:])
+        if not m_ident:
+            break
+        j += m_ident.end()
+        after = _skip_ws_fwd(code, j)
+        if after < n and code[after] == "(" and after in close_for_open:
+            j = close_for_open[after] + 1
+            after = _skip_ws_fwd(code, j)
+        if after < n and code[after] == "{" and after in close_for_open:
+            j = close_for_open[after] + 1
+            while True:
+                nxt = _skip_ws_fwd(code, j)
+                m_lbl = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\{", code[nxt:])
+                if not m_lbl:
+                    break
+                brace_idx = nxt + m_lbl.end() - 1
+                if brace_idx not in close_for_open:
+                    break
+                j = close_for_open[brace_idx] + 1
+        if j <= expr_end:
+            break
+        expr_end = j
+    return expr_end
+
+
+def _find_list_spans(
+    code: str,
+    close_for_open: Dict[int, int],
+) -> List[Tuple[int, int, bool]]:
+    """Return `(body_open, body_close, is_sidebar)` for every `List { ... }` block in `code`."""
+    raw_lists: List[Tuple[int, int, str]] = []
+    n = len(code)
+    for m in re.finditer(r"\bList\b", code):
+        prev = _skip_ws_back(code, m.start() - 1)
+        if prev >= 0 and code[prev] == ".":
+            continue
+        j = _skip_ws_fwd(code, m.end())
+        if j < n and code[j] == "(" and j in close_for_open:
+            j = _skip_ws_fwd(code, close_for_open[j] + 1)
+        if j >= n or code[j] != "{" or j not in close_for_open:
+            continue
+        body_open = j
+        body_close = close_for_open[body_open]
+        mod_end = _scan_trailing_modifiers(code, body_close + 1, close_for_open)
+        raw_lists.append((body_open, body_close, code[body_close + 1 : mod_end]))
+
+    if not raw_lists:
+        return []
+
+    styled_blocks: Optional[List[Tuple[int, int, bool]]] = None
+    result: List[Tuple[int, int, bool]] = []
+    for body_open, body_close, mods_text in raw_lists:
+        if SIDEBAR_LIST_STYLE_RE.search(mods_text):
+            result.append((body_open, body_close, True))
+        elif LIST_STYLE_MOD_RE.search(mods_text):
+            result.append((body_open, body_close, False))
+        else:
+            if styled_blocks is None:
+                styled_blocks = []
+                for b_open, b_close in close_for_open.items():
+                    if code[b_open] != "{":
+                        continue
+                    b_mod_end = _scan_trailing_modifiers(code, b_close + 1, close_for_open)
+                    b_mods = code[b_close + 1 : b_mod_end]
+                    if LIST_STYLE_MOD_RE.search(b_mods):
+                        styled_blocks.append((b_open, b_close, bool(SIDEBAR_LIST_STYLE_RE.search(b_mods))))
+            enclosing = [blk for blk in styled_blocks if blk[0] < body_open and body_close < blk[1]]
+            if enclosing:
+                innermost = min(enclosing, key=lambda blk: blk[1] - blk[0])
+                result.append((body_open, body_close, innermost[2]))
+            else:
+                result.append((body_open, body_close, False))
+    return result
+
+
+def _find_decl_spans(
+    code: str,
+    close_for_open: Dict[int, int],
+) -> List[Tuple[int, int, str, str]]:
+    """Return `(body_open, body_close, name, kind)` for `func`/`var`/`struct`/`class`/`enum` blocks."""
+    spans: List[Tuple[int, int, str, str]] = []
+    n = len(code)
+    for m in re.finditer(r"\b(func|var|struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b", code):
+        kind, name = m.group(1), m.group(2)
+        j = m.end()
+        brace_open = -1
+        while j < n:
+            ch = code[j]
+            if ch == "(":
+                if j in close_for_open:
+                    j = close_for_open[j] + 1
+                    continue
+                break
+            if ch == "[":
+                if j in close_for_open:
+                    j = close_for_open[j] + 1
+                    continue
+                break
+            if ch == "{":
+                brace_open = j
+                break
+            if ch == ";" or (kind == "var" and ch == "="):
+                break
+            if kind == "var" and ch == "\n":
+                # Allow `var foo: some View\n{` only if next non-ws token is `{`
+                nxt = _skip_ws_fwd(code, j + 1)
+                if nxt < n and code[nxt] == "{":
+                    brace_open = nxt
+                break
+            j += 1
+        if brace_open != -1 and brace_open in close_for_open:
+            spans.append((brace_open, close_for_open[brace_open], name, kind))
+    return spans
+
+
+def _reachable_sidebar_helpers(
+    code: str,
+    sidebar_lists: Sequence[Tuple[int, int, bool]],
+    decl_spans: Sequence[Tuple[int, int, str, str]],
+) -> Set[str]:
+    """Return helper declaration names referenced inside sidebar `List` spans (up to 2 hops)."""
+    decl_bodies: Dict[str, List[str]] = {}
+    for d_open, d_close, d_name, _d_kind in decl_spans:
+        if d_name != "body":
+            decl_bodies.setdefault(d_name, []).append(code[d_open + 1 : d_close])
+
+    frontier_text = "\n".join(code[o + 1 : c] for o, c, _ in sidebar_lists)
+    reachable: Set[str] = set()
+    for _ in range(3):  # hop 0 (direct) + 2 transitive helper hops
+        newly_added: List[str] = []
+        for name, bodies in decl_bodies.items():
+            if name in reachable:
+                continue
+            if re.search(rf"\b{re.escape(name)}\b", frontier_text):
+                reachable.add(name)
+                newly_added.extend(bodies)
+        if not newly_added:
+            break
+        frontier_text = "\n".join(newly_added)
+    return reachable
+
+
 def _extract_view_modifier_chain(
     code: str,
     match_start: int,
@@ -946,34 +1102,7 @@ def _extract_view_modifier_chain(
         k = _skip_ws_fwd(code, expr_end)
         if k < n and code[k] == "{" and k in close_for_open:
             expr_end = close_for_open[k] + 1
-    # Walk forward over trailing chained `.modifier(...)` calls on this same view expression
-    while expr_end < n:
-        k = _skip_ws_fwd(code, expr_end)
-        if k >= n or code[k] != ".":
-            break
-        j = _skip_ws_fwd(code, k + 1)
-        m_ident = re.match(r"[A-Za-z_][A-Za-z0-9_]*", code[j:])
-        if not m_ident:
-            break
-        j += m_ident.end()
-        after = _skip_ws_fwd(code, j)
-        if after < n and code[after] == "(" and after in close_for_open:
-            j = close_for_open[after] + 1
-            after = _skip_ws_fwd(code, j)
-        if after < n and code[after] == "{" and after in close_for_open:
-            j = close_for_open[after] + 1
-            while True:
-                nxt = _skip_ws_fwd(code, j)
-                m_lbl = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\{", code[nxt:])
-                if not m_lbl:
-                    break
-                brace_idx = nxt + m_lbl.end() - 1
-                if brace_idx not in close_for_open:
-                    break
-                j = close_for_open[brace_idx] + 1
-        if j <= expr_end:
-            break
-        expr_end = j
+    expr_end = _scan_trailing_modifiers(code, expr_end, close_for_open)
     return code[expr_start:expr_end]
 
 
@@ -983,19 +1112,46 @@ def _check_sidebar_fake_selection(
     file_str: str,
     findings: List[Finding],
 ) -> None:
-    """Detect `.buttonStyle(.plain)` paired with `.listRowBackground(...)` on the same sidebar row."""
+    """Detect `.buttonStyle(.plain)` paired with `.listRowBackground(...)` scoped to `.listStyle(.sidebar)` lists and their helpers."""
     if not SIDEBAR_LIST_STYLE_RE.search(code):
         return
     matches = list(LIST_ROW_BACKGROUND_RE.finditer(code))
     if not matches:
         return
     open_for_close, close_for_open = _build_delim_maps(code)
+    list_spans = _find_list_spans(code, close_for_open)
+    sidebar_lists = [span for span in list_spans if span[2]]
+    if not sidebar_lists:
+        return
+    decl_spans: Optional[List[Tuple[int, int, str, str]]] = None
+    reachable_helpers: Optional[Set[str]] = None
     seen_lines: Set[int] = set()
     for m in matches:
-        line_no = line_at_offset(code, m.start())
+        pos = m.start()
+        enclosing_lists = [span for span in list_spans if span[0] < pos < span[1]]
+        if enclosing_lists:
+            innermost = min(enclosing_lists, key=lambda span: span[1] - span[0])
+            if not innermost[2]:
+                continue
+        else:
+            if decl_spans is None:
+                decl_spans = _find_decl_spans(code, close_for_open)
+                reachable_helpers = _reachable_sidebar_helpers(code, sidebar_lists, decl_spans)
+            enclosing_decls = [d for d in decl_spans if d[0] < pos < d[1]]
+            fn_var_decls = [d for d in enclosing_decls if d[3] in ("func", "var") and d[2] != "body"]
+            if fn_var_decls:
+                owner = min(fn_var_decls, key=lambda d: d[1] - d[0])[2]
+            else:
+                type_decls = [d for d in enclosing_decls if d[3] in ("struct", "class", "enum")]
+                if not type_decls:
+                    continue
+                owner = min(type_decls, key=lambda d: d[1] - d[0])[2]
+            if not reachable_helpers or owner not in reachable_helpers:
+                continue
+        line_no = line_at_offset(code, pos)
         if line_no in seen_lines:
             continue
-        chain_text = _extract_view_modifier_chain(code, m.start(), m.end(), open_for_close, close_for_open)
+        chain_text = _extract_view_modifier_chain(code, pos, m.end(), open_for_close, close_for_open)
         if not PLAIN_BUTTON_STYLE_RE.search(chain_text):
             continue
         if has_allow_comment(
