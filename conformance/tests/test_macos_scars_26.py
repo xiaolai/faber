@@ -462,6 +462,50 @@ def test_macho_sdk_compat_skips_legacy_target_os_and_ignores_dylib_and_java(tmp_
     assert asset_gate.discover(non_exec)["macos_binaries"] == []
 
 
+def test_macho_sdk_compat_requires_explicit_target_os_26(tmp_path: Path) -> None:
+    no_yaml = tmp_path / "no_yaml"
+    old_bin = no_yaml / "App.app" / "Contents" / "MacOS" / "App"
+    old_bin.parent.mkdir(parents=True)
+    old_bin.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    mac_report = asset_gate.audit_assets(no_yaml, "macos")
+    assert all(c["id"] != "APPLE-MACOS-SDK-COMPAT" for c in mac_report["checks"])
+    assert [c["id"] for c in mac_report["checks"]] == ["MACOS-ASSETS-MISSING"]
+
+    all_report = asset_gate.audit_assets(no_yaml)
+    assert all(c["id"] != "APPLE-MACOS-SDK-COMPAT" for c in all_report["checks"])
+    assert [c["id"] for c in all_report["checks"]] == ["ASSETS-NONE"]
+
+    no_target = tmp_path / "no_target"
+    ok_bin = no_target / "App.app" / "Contents" / "MacOS" / "App"
+    ok_bin.parent.mkdir(parents=True)
+    ok_bin.write_bytes(_build_thin_macho64(sdk=(26, 0, 0)))
+    (no_target / "faber.yaml").write_text("version: 1\nplatforms:\n  macos: {}\n", encoding="utf-8")
+
+    no_target_report = asset_gate.audit_assets(no_target, "macos")
+    assert all(c["id"] != "APPLE-MACOS-SDK-COMPAT" for c in no_target_report["checks"])
+    assert [c["id"] for c in no_target_report["checks"]] == ["MACOS-ASSETS-MISSING"]
+
+
+def test_macho_sdk_compat_respects_explicit_build_and_dist_excludes(tmp_path: Path) -> None:
+    (tmp_path / "faber.yaml").write_text(
+        'version: 1\nexclude:\n  - "build/**"\n  - "dist"\nplatforms:\n  macos:\n    targetOS: "26.0"\n',
+        encoding="utf-8",
+    )
+    build_bad = tmp_path / "build" / "Bad.app" / "Contents" / "MacOS" / "Bad"
+    build_bad.parent.mkdir(parents=True)
+    build_bad.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    dist_bad = tmp_path / "dist" / "BadDist.app" / "Contents" / "MacOS" / "BadDist"
+    dist_bad.parent.mkdir(parents=True)
+    dist_bad.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    assert asset_gate.discover(tmp_path)["macos_binaries"] == []
+    report = asset_gate.audit_assets(tmp_path, "macos")
+    assert all(c["id"] != "APPLE-MACOS-SDK-COMPAT" for c in report["checks"])
+    assert [c["id"] for c in report["checks"]] == ["MACOS-ASSETS-MISSING"]
+
+
 def test_hig_flywheel_stage_b_round_trip_for_macos_sdk_compat(tmp_path: Path) -> None:
     src = tmp_path / "fixtures"
     bad_bin = src / "bad" / "Bad.app" / "Contents" / "MacOS" / "Bad"

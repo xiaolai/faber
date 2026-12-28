@@ -12,6 +12,7 @@ Linux icons must be a scalable hicolor SVG without a baked plate.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import io
 import json
 import os
@@ -428,6 +429,41 @@ def _is_macho_candidate(path: Path) -> bool:
         return False
 
 
+def _matches_explicit_excludes(
+    path: Path,
+    root: Path,
+    extra_excludes: Sequence[str],
+    manifest_dir: Optional[Path] = None,
+) -> bool:
+    patterns = [
+        p[2:] if p.startswith("./") else p
+        for raw in extra_excludes
+        if (p := raw.strip().strip("/"))
+    ]
+    if not patterns:
+        return False
+    resolved = path.resolve()
+    bases = [root.resolve()]
+    if manifest_dir is not None:
+        md = manifest_dir.resolve()
+        if md not in bases:
+            bases.append(md)
+    for base in bases:
+        try:
+            rel = resolved.relative_to(base)
+        except ValueError:
+            continue
+        rel_posix = rel.as_posix()
+        rel_parts = rel.parts
+        for p in patterns:
+            prefix = p.removesuffix("/**")
+            if p in rel_parts or (prefix and (rel_posix == prefix or rel_posix.startswith(f"{prefix}/"))):
+                return True
+            if fnmatch.fnmatch(rel_posix, p) or any(fnmatch.fnmatch(part, p) for part in rel_parts):
+                return True
+    return False
+
+
 def _discover_build_app_binaries(root: Path) -> List[Path]:
     found: List[Path] = []
     for base_name in ("build", "dist"):
@@ -513,7 +549,8 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             found[family].append(path)
 
     for bin_path in _discover_build_app_binaries(root_resolved):
-        add_macos_binary(bin_path)
+        if not _matches_explicit_excludes(bin_path, root_resolved, cfg["exclude"], cfg["manifest_dir"]):
+            add_macos_binary(bin_path)
     found["macos_binaries"].sort(key=lambda p: str(p.resolve()))
     return found
 
@@ -560,6 +597,7 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
     if want("web"):
         _audit_web(found["web"], checks)
 
+    sdk_compat_active = _macos_sdk_compat_target(root) is not None
     for name in active:
         files = found["tray"] if name == "macos" else found[name]
         if evaluate(
@@ -567,7 +605,7 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
             requested == name,
             bool(files),
             name == "macos",
-            bool(found["macos"]) or bool(found["macos_binaries"]),
+            bool(found["macos"]) or (sdk_compat_active and bool(found["macos_binaries"])),
         ):
             checks.append({
                 "id": f"{name.upper()}-ASSETS-MISSING",
@@ -718,6 +756,15 @@ def _parse_os_major_minor(value: str) -> Optional[Tuple[int, int]]:
     return (int(m.group(1)), int(m.group(2) or 0))
 
 
+def _macos_sdk_compat_target(root: Path) -> Optional[str]:
+    target_os = load_faber_yaml_config(root.resolve()).get("macos_target_os")
+    if isinstance(target_os, str) and target_os.strip():
+        target_ver = _parse_os_major_minor(target_os)
+        if target_ver is not None and target_ver >= (26, 0):
+            return target_os.strip()
+    return None
+
+
 def _audit_macos_sdk_compat(
     binaries: Sequence[Path],
     root: Path,
@@ -725,14 +772,9 @@ def _audit_macos_sdk_compat(
 ) -> None:
     if not binaries:
         return
-    target_os = load_faber_yaml_config(root.resolve()).get("macos_target_os")
-    if isinstance(target_os, str) and target_os.strip():
-        target_ver = _parse_os_major_minor(target_os)
-        if target_ver is not None and target_ver < (26, 0):
-            return
-        target_label = target_os.strip()
-    else:
-        target_label = "26.0+"
+    target_label = _macos_sdk_compat_target(root)
+    if target_label is None:
+        return
 
     for path in binaries:
         slices = inspect_macho_macos_sdks(path)
