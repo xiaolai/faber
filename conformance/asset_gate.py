@@ -453,14 +453,20 @@ def _matches_explicit_excludes(
             rel = resolved.relative_to(base)
         except ValueError:
             continue
-        rel_posix = rel.as_posix()
         rel_parts = rel.parts
+        rel_prefixes = ["/".join(rel_parts[:i]) for i in range(1, len(rel_parts) + 1)]
         for p in patterns:
-            prefix = p.removesuffix("/**")
-            if p in rel_parts or (prefix and (rel_posix == prefix or rel_posix.startswith(f"{prefix}/"))):
+            pat_prefix = p.removesuffix("/**")
+            if p in rel_parts or any(fnmatch.fnmatch(part, p) for part in rel_parts):
                 return True
-            if fnmatch.fnmatch(rel_posix, p) or any(fnmatch.fnmatch(part, p) for part in rel_parts):
-                return True
+            for candidate in rel_prefixes:
+                if (
+                    candidate == p
+                    or candidate.startswith(f"{p}/")
+                    or fnmatch.fnmatch(candidate, p)
+                    or (pat_prefix and (candidate == pat_prefix or candidate.startswith(f"{pat_prefix}/")))
+                ):
+                    return True
     return False
 
 

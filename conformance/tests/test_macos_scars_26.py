@@ -506,6 +506,29 @@ def test_macho_sdk_compat_respects_explicit_build_and_dist_excludes(tmp_path: Pa
     assert [c["id"] for c in report["checks"]] == ["MACOS-ASSETS-MISSING"]
 
 
+def test_macho_sdk_compat_respects_ancestor_glob_exclude(tmp_path: Path) -> None:
+    (tmp_path / "faber.yaml").write_text(
+        'version: 1\nexclude:\n  - "build/*.app"\nplatforms:\n  macos:\n    targetOS: "26.0"\n',
+        encoding="utf-8",
+    )
+    excluded_app = tmp_path / "build" / "OtherApp.app" / "Contents" / "MacOS" / "OtherApp"
+    excluded_app.parent.mkdir(parents=True)
+    excluded_app.write_bytes(_build_thin_macho64(sdk=(15, 0, 0)))
+
+    kept_app = tmp_path / "dist" / "Kept.app" / "Contents" / "MacOS" / "Kept"
+    kept_app.parent.mkdir(parents=True)
+    kept_app.write_bytes(_build_thin_macho64(sdk=(26, 0, 0)))
+
+    discovered = [p.name for p in asset_gate.discover(tmp_path)["macos_binaries"]]
+    assert discovered == ["Kept"]
+    report = asset_gate.audit_assets(tmp_path, "macos")
+    assert report["exitCode"] == 0
+    sdk_checks = [c for c in report["checks"] if c["id"] == "APPLE-MACOS-SDK-COMPAT"]
+    assert len(sdk_checks) == 1
+    assert Path(sdk_checks[0]["path"]).name == "Kept"
+    assert sdk_checks[0]["status"] == "PASS"
+
+
 def test_hig_flywheel_stage_b_round_trip_for_macos_sdk_compat(tmp_path: Path) -> None:
     src = tmp_path / "fixtures"
     bad_bin = src / "bad" / "Bad.app" / "Contents" / "MacOS" / "Bad"

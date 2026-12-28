@@ -2232,7 +2232,7 @@
   "conformance/asset_gate.py": {
     "reason": "Pillow, SVG, bundle, and pure-Python Mach-O SDK decoding (gated by explicit targetOS >= 26.0 and faber.yaml excludes) for Rust layer, ink, scale, SDK-compat, and platform gate outcomes.",
     "role": "adapter",
-    "sha256": "0f949fb739fc723101a609b5649703a86a65bbec5eb3a5c306b07e4ee4aeb640"
+    "sha256": "d344efee59d7435cbdcebc52441cac0e17946a7fa756454c586310e6e1887e99"
   },
   "conformance/audit.py": {
     "reason": "Collects findings and formats Rust occurrence pairing, baseline, provenance and severity decisions.",
