@@ -999,6 +999,11 @@ struct VirtualizationAndMailboxTests {
         }
 
         let vmManager = LocalVMManager(executor: mock, vmRootDirectory: tmpRoot)
+        defer {
+            vmManager.releaseGovernorWorkload(platform: .macos, name: LocalVMManager.defaultVMName(for: .macos))
+            vmManager.releaseGovernorWorkload(platform: .linux, name: LocalVMManager.defaultVMName(for: .linux))
+            vmManager.releaseGovernorWorkload(platform: .windows, name: LocalVMManager.defaultVMName(for: .windows))
+        }
 
         // 1. Initial status lists macos, linux, windows with isolated VM metadata.
         let initialStatus = vmManager.status()
@@ -1030,7 +1035,6 @@ struct VirtualizationAndMailboxTests {
         #expect(macStop.ok && macStop.state == "stopped")
 
         let winStart = try vmManager.start(platform: .windows)
-        defer { _ = try? vmManager.stop(platform: .windows) }
         #expect(winStart.ok && winStart.state == "running")
         #expect(state.qemuRunning == true)
 
@@ -1089,6 +1093,11 @@ struct VirtualizationAndMailboxTests {
             return RuntimeCommandOutput(exitCode: 0)
         }
         let vmManager = LocalVMManager(executor: vmMock, vmRootDirectory: tmpRoot)
+        defer {
+            vmManager.releaseGovernorWorkload(platform: .macos, name: LocalVMManager.defaultVMName(for: .macos))
+            vmManager.releaseGovernorWorkload(platform: .linux, name: LocalVMManager.defaultVMName(for: .linux))
+            vmManager.releaseGovernorWorkload(platform: .windows, name: LocalVMManager.defaultVMName(for: .windows))
+        }
         let bundledLinuxYAML = LocalVMManager.resolveBundledLinuxTemplatePath()
         #expect(bundledLinuxYAML?.hasSuffix("stacks/linux/faber-linux.yaml") == true)
         let linuxSetup = try vmManager.setup(platform: .linux)
