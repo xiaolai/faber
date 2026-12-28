@@ -159,7 +159,14 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             var commands: [String] = []
             if let bundle {
                 let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host, launchArgs: launchArgs)
-                commands.append(launchSpec.displayString)
+                let recordedCommand: String
+                if launchArgs.isEmpty {
+                    recordedCommand = launchSpec.displayString
+                } else {
+                    let baseSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host)
+                    recordedCommand = baseSpec.displayString + " -- [REDACTED]"
+                }
+                commands.append(recordedCommand)
                 try executor.executeChecked(launchSpec)
             } else if !launchArgs.isEmpty {
                 throw LiveRuntimeError.invalidInput("iOS custom launchArgs require a target bundle identifier.")

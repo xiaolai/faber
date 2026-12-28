@@ -176,11 +176,38 @@ struct MatrixRPCTests {
         #expect(!receiptRaw.contains("./seed.sh"))
 
         // Unverified fixture after seed fails closed without a declared fixtureReady marker,
-        // and passes only when the fixtureReady marker is actually observed on the frame.
+        // passes when fixtureReady is observed with no contradictory fixture node,
+        // and fails closed when an explicit faber.fixture node contradicts the requested fixture.
         runtime.unverifiedSettings.withLock { $0 = ["fixture"] }
         let unverifiedNoReady = try run(router, ["scenarios": ["seededOk"]])
         #expect(!unverifiedNoReady.ok && unverifiedNoReady.exitCode == 3)
         #expect(unverifiedNoReady.cells.first?.error == "UNVERIFIED_FIXTURE")
+
+        try """
+        version: 1
+        project: {id: project, name: Test}
+        targets:
+          desktop: {platform: web, viewport: [100, 60]}
+        fixtures:
+          readySeed:
+            desktop: {ready: loaded, seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+        routes:
+          home:
+            title: Home
+            desktop: {open: /index, ready: loaded}
+        matrix:
+          seededReady: {target: desktop, route: home, fixture: readySeed}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        let readyPass = try run(router, ["scenarios": ["seededReady"]])
+        #expect(readyPass.ok && readyPass.exitCode == 0)
+        #expect(readyPass.cells.first?.seedExecuted == true)
+        #expect(readyPass.cells.first?.passed == true)
+
+        runtime.contradictoryFixtureName.withLock { $0 = "wrong-fixture" }
+        let readyContradicted = try run(router, ["scenarios": ["seededReady"]])
+        #expect(!readyContradicted.ok && readyContradicted.exitCode == 3)
+        #expect(readyContradicted.cells.first?.error == "UNVERIFIED_FIXTURE")
+        runtime.contradictoryFixtureName.withLock { $0 = nil }
         runtime.unverifiedSettings.withLock { $0 = [] }
 
         // on: target seed hook on a named non-host device fails closed instead of executing locally.
@@ -257,6 +284,7 @@ struct MatrixRPCTests {
         let unverifiedSettings = Mutex<[String]>([])
         let markerPath = Mutex<String?>(nil)
         let markerSeenAtApply = Mutex<String?>(nil)
+        let contradictoryFixtureName = Mutex<String?>(nil)
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         init(mode: Mode = .stable) { self.mode = mode }
 
@@ -280,10 +308,15 @@ struct MatrixRPCTests {
             let viewport = try AgentRect(x: 0, y: 0, width: mode == .wrongViewport ? 10 : 100, height: 60)
             let marker = InspectNode(ref: "@e1", role: "region", name: "", nativeId: "loaded", bounds: viewport,
                                      interactive: false, enabled: true)
+            var nodes = mode == .missingMarker ? [] : [marker]
+            if let wrong = contradictoryFixtureName.withLock({ $0 }) {
+                nodes.append(InspectNode(ref: "@e2", role: "staticText", name: wrong, nativeId: "faber.fixture",
+                                         bounds: viewport, interactive: false, enabled: true))
+            }
             let route = session.targetId == "phone" ? "/phone" : "/index"
             return try InspectObservation(session: session.session, epoch: session.epoch, snapshot: "p1", revision: 1,
                 platform: .web, routeObserved: mode == .unobserved ? nil : (mode == .wrongRoute ? "/other" : route),
-                frame: frame, nodes: mode == .missingMarker ? [] : [marker], consistency: .instrumented,
+                frame: frame, nodes: nodes, consistency: .instrumented,
                 settle: mode == .timeout ? .timeout : .stable, viewport: viewport)
         }
         func start(_ request: SessionStart) throws -> LiveSession { throw JSONRPCError.invalid() }

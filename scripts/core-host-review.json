@@ -452,7 +452,7 @@
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
     "role": "adapter",
-    "sha256": "455beca90a1cad9947a0f7d964d8f809e33a3128bffadc9962571c0432ccd2c0"
+    "sha256": "764ee9a5bc42425f284318551e8ab346415eeb71617ce2735b1696d9f54a9c19"
   },
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks. Reads and writes content-addressed bytes using native file descriptors with symlink/digest checks, fd-level maxBytes bounds (readAll/readRegularFile/readRegularFilePrefix), and EINTR retry (#3418).",
@@ -562,7 +562,7 @@
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks. Executes declared fixture.seed hooks via ManifestHookRunner before capture with fail-closed error codes and redacted receipts (#3478).",
     "role": "adapter",
-    "sha256": "84802a50371400d4a11e00e89b588891b9c1b2aac091751f15fadeec1585cb0f"
+    "sha256": "4ecbeba8ba7d6fd9b7913ee1ba628b2c7c4e5a39b9f7b6d5ba701ab5d8106e5a"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
     "reason": "Owns synchronized socket queues and native timers; increments shmFramesSent/shmBytesAvoidedOnSocket/socketFallbackFrames strictly after successful enqueue (Wave C, #3290).",
@@ -687,7 +687,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4). Runtime session lifecycle forwarding launchArgs on supported runners via simctl/devicectl/adb/open/cleanLaunch and failing closed on unsupported runners (#3478).",
     "role": "adapter",
-    "sha256": "28e0eaf31dad1e7c0e3c4bf6ea1def34dd2c54700dbd0f24957fd33e0b913595"
+    "sha256": "077a50963f4c0131eca5534a2fa7c027727e14a2a551fb4a04aba2aad45be957"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1652,7 +1652,7 @@
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery. iOS adapter forwarding validated launchArgs via devicectl -- args on physical devices and failing closed on unforwarded simulator startup (#3478).",
     "role": "adapter",
-    "sha256": "5f44761d24d07a569ae9e06e18e780870c488d54beafd9a4196cbe627e8b9fd6"
+    "sha256": "ae71b02568d2fdbefd9f43055d47beb48cfa27240968c0b1f6abedd3cebbe1cc"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",

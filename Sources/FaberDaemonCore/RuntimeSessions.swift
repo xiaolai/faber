@@ -598,7 +598,10 @@ struct RuntimeSessions: SessionRuntime {
               let live = manager(for: session).activeSession(for: platform, sessionId: session.session) else {
             return false
         }
-        return live.host == "local" && (live.platform == .web || live.metadata["mode"] == "local-window")
+        return live.host == "local" && (
+            (live.platform == .web && live.metadata["w3cSessionId"] == nil && live.metadata["w3cGuest"] == nil) ||
+            live.metadata["mode"] == "local-window"
+        )
     }
 
     private func persistSessionMetadata(_ live: LiveSession, updatedMetadata: [String: String], session: Session) throws {

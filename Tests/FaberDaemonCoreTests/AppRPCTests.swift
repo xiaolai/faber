@@ -271,19 +271,20 @@ struct AppRPCTests {
         #expect(envMap["HOME"] != ProcessInfo.processInfo.environment["HOME"])
         #expect(!FileManager.default.fileExists(atPath: seedDir))
 
-        // Failing seed hook redacts opaque flag argument values from FaberErrorLog stderr tail.
+        // Failing seed hook redacts both flag-bound and positional opaque arguments from FaberErrorLog stderr tail.
         let opaqueArgSecret = "opaque-seed-arg-948271"
+        let positionalSecret = "positional-seed-arg-552198"
         let leakScript = root.appendingPathComponent("leak-seed.sh")
-        try "#!/bin/sh\necho \"boom $2\" >&2\nexit 5\n".write(to: leakScript, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\necho \"boom $1 $3\" >&2\nexit 5\n".write(to: leakScript, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: leakScript.path)
         let leakExit = try ManifestHookRunner.runSeedHook(
-            RuntimeCommandSpec(executable: "./leak-seed.sh", arguments: ["--token", opaqueArgSecret], workingDirectory: root.path),
+            RuntimeCommandSpec(executable: "./leak-seed.sh", arguments: [positionalSecret, "--token", opaqueArgSecret], workingDirectory: root.path),
             timeoutMs: 2000,
             seedData: seedDataSecret
         )
         #expect(leakExit == 5)
         let recentLogs = FaberErrorLog.read(source: .daemon, limit: 20)
-        #expect(recentLogs.allSatisfy { !$0.message.contains(opaqueArgSecret) })
+        #expect(recentLogs.allSatisfy { !$0.message.contains(opaqueArgSecret) && !$0.message.contains(positionalSecret) })
         #expect(recentLogs.contains { $0.component == "app.seedHook" && $0.message.contains("[REDACTED_ARG]") })
 
         // on: target seed on a named guest device fails closed instead of executing locally.

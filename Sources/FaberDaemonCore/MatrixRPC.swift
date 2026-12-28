@@ -568,8 +568,14 @@ extension DaemonRouter {
                 let domVerified = capture?.shot.captureId == observed.snapshot &&
                     capture?.shot.measurement?.fixture == name &&
                     requested != nil && observed.routeObserved == requested
+                let hasContradictoryFixtureNode = observed.nodes.contains { node in
+                    guard let id = node.nativeId else { return false }
+                    let isFixtureNode = id == "faber.fixture" || id.hasSuffix(":id/faber_fixture")
+                    return isFixtureNode && node.name != name
+                }
                 let nativeMarkerVerified = seedExecuted &&
                     capture?.shot.measurement?.fixture == nil &&
+                    !hasContradictoryFixtureNode &&
                     observed.nodes.contains(where: { faber_observe_matrix_ready_v1($0.visible != false, $0.nativeId == fixtureReady) })
                 guard domVerified || nativeMarkerVerified else {
                     return seedExecuted ? "UNVERIFIED_FIXTURE" : "UNSUPPORTED_SETTINGS"

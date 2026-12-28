@@ -144,22 +144,15 @@ package enum ManifestHookRunner {
 
     private static func sensitiveArgumentValues(from arguments: [String]) -> [String] {
         var secrets: [String] = []
-        var expectValueAfterFlag = false
         for arg in arguments {
             if let eq = arg.firstIndex(of: "="), arg.hasPrefix("-") {
                 let value = String(arg[arg.index(after: eq)...])
                 if value.count >= 4 { secrets.append(value) }
-                expectValueAfterFlag = false
-            } else if arg.hasPrefix("-"), arg != "-" {
-                expectValueAfterFlag = true
-            } else {
-                if expectValueAfterFlag, arg.count >= 4 {
-                    secrets.append(arg)
-                }
-                expectValueAfterFlag = false
+            } else if !arg.hasPrefix("-"), arg.count >= 4 {
+                secrets.append(arg)
             }
         }
-        return secrets.sorted { $0.count > $1.count }
+        return Array(Set(secrets)).sorted { $0.count > $1.count }
     }
 
     package static func runSeedHook(_ command: RuntimeCommandSpec, timeoutMs: Int, seedData: String? = nil) throws -> Int32 {
