@@ -96,9 +96,8 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     func makeHealthToolbarButton() -> AnyView
     func makeWorkspaceTrailingToolbarItems(
         workspaceID: String,
-        isInspectorPresented: Binding<Bool>,
-        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>
-    ) -> AnyView
+        isInspectorPresented: Binding<Bool>
+    ) -> AnyView?
     func attachWorkbenchChrome(
         to content: AnyView,
         activeWorkspaceID: Binding<String>,

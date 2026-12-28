@@ -543,6 +543,9 @@ MIN_IDEAL_FRAME_RE = re.compile(r"\.frame\s*\([^)]*minWidth\s*:[^)]*idealWidth\s
 EXPLICIT_WH_FRAME_RE = re.compile(r"\.frame\s*\([^)]*width\s*:[^)]*height\s*:")
 
 TOOLBAR_BLOCK_RE = re.compile(r"\.toolbar\s*(?:\([^)]*\))?\s*\{")
+FORCED_TOOLBAR_LABEL_STYLE_RE = re.compile(
+    r"\.labelStyle\s*\(\s*(?:\.titleAndIcon|TitleAndIconLabelStyle\s*\(\s*\))\s*\)"
+)
 PLAIN_BUTTON_STYLE_RE = re.compile(r"\.buttonStyle\s*\(\s*(?:\.plain|PlainButtonStyle\s*\(\s*\))\s*\)")
 SIDEBAR_LIST_STYLE_RE = re.compile(r"\.listStyle\s*\(\s*(?:\.sidebar|SidebarListStyle\s*\(\s*\))\s*\)")
 LIST_STYLE_MOD_RE = re.compile(r"\.listStyle\s*\(")
@@ -1268,6 +1271,8 @@ def _check_apple_hig_rules(
             )
 
     # 5. Toolbar custom pill (.buttonStyle(.plain) + Capsule/RoundedRectangle background inside .toolbar)
+    #    and forced .labelStyle(.titleAndIcon) breaking native macOS toolbar display modes.
+    seen_toolbar_label_lines: Set[int] = set()
     for m in TOOLBAR_BLOCK_RE.finditer(code):
         line_no = line_at_offset(code, m.start())
         body, _ = extract_brace_block(code, m.end() - 1)
@@ -1281,6 +1286,25 @@ def _check_apple_hig_rules(
                     snippet=m.group(0),
                 )
             )
+        if macos:
+            for lm in FORCED_TOOLBAR_LABEL_STYLE_RE.finditer(body):
+                label_line_no = line_at_offset(code, m.end() + lm.start())
+                if label_line_no in seen_toolbar_label_lines:
+                    continue
+                if has_allow_comment(raw_lines, label_line_no, "toolbar-label-style") or has_allow_comment(
+                    raw_lines, line_no, "toolbar-label-style"
+                ):
+                    continue
+                seen_toolbar_label_lines.add(label_line_no)
+                findings.append(
+                    make_finding(
+                        "SDK-003",
+                        "Forced .labelStyle(.titleAndIcon) inside .toolbar breaks native macOS Icon Only / Icon and Text / Text Only toolbar display modes; let macOS manage Label presentation (or document with '// faber-allow: toolbar-label-style <reason>').",
+                        path=file_str,
+                        line=label_line_no,
+                        snippet=lm.group(0),
+                    )
+                )
 
     # 6. Nested .glassEffect inside .glassEffect
     block_has_glass = [False]

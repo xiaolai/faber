@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "65c7daf1bf2d22302355f8755ec704681a46db0ceb80eca4c50fcd13cf1f279b"
+    "sha256": "1e475432b39f91b6bfb4949c086e1edd0426d35b2817e29ad39714ce0d716b27"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -27,7 +27,7 @@
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
     "role": "presentation",
-    "sha256": "c37670094b25647f09a1e778898005edaa7a1dba4f2a47ea9ac6da731245d79b"
+    "sha256": "40d776b0e7e4f9e68edb59b522df3d09e07a97a90bfd0203ddc44467f881ca5d"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
     "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, and coordinates daemon update safety/paths strictly via FaberDaemonUpdateProviding (Wave C, #3290).",
@@ -927,7 +927,7 @@
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView (including fetchArtifactData(digest:)) from FaberPluginUICraft and LiveWall (Wave C, #3290).",
     "role": "contract",
-    "sha256": "d323739e05b0cbd1d52714f056c678c045810000098576e8b778cf5be2110c71"
+    "sha256": "b8edca3bfa6a735ac10276f06c3f4c205ddc46db1e6e53789928c705dcec989f"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -942,17 +942,12 @@
   "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift": {
     "reason": "Pure 3-column SwiftUI workspace shell extracted from FaberApp.swift so host and plugin previews share one implementation.",
     "role": "presentation",
-    "sha256": "903620ed638c5b8fe2c935b2863dcf1ac3e879b5a4d3e4fc71cfa23d41c85531"
+    "sha256": "eed1c763783abbf5449e115cf516612e568d309929f05dedd5887b5233a89d1e"
   },
   "Sources/FaberPluginHostUI/Shell/FaberStageGeometryCalculator.swift": {
     "reason": "Restored window geometry, live canvas scaling and display readouts.",
     "role": "presentation",
     "sha256": "f0d70f531a9ef6c8b71b2ff4543ecee1fa1a04509f644798e50b1357548e4f1d"
-  },
-  "Sources/FaberPluginHostUI/Shell/FaberToolbarDisplayMode.swift": {
-    "reason": "Pure SwiftUI toolbar display mode enum (Icon Only / Icon and Text default) and environment/label-style modifiers.",
-    "role": "presentation",
-    "sha256": "16e2cd9336c37b4932671e915ff927454e48b096a78e31b55fda6f50ff246d6d"
   },
   "Sources/FaberPluginIconStudio/IconStudioPlugin.swift": {
     "reason": "Reference Plugin #1 FaberPlugin conformance enforcing faber_blade_magic_gate_v2 polyglot/executable rejection alongside AppleIconBundleCodec, IconProject, and IconStudioEditEngine.",
@@ -1167,7 +1162,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift": {
     "reason": "Native toolbar Health & Doctor button, readiness checklist banner, and compact TargetReadinessBadge keeping status dot alongside Remote pill (#3213).",
     "role": "presentation",
-    "sha256": "b6ae39e5b0e35b7b4489d9e0c90e1676a3f33f981dc404dca58833d39a5bd4b6"
+    "sha256": "005f0c560ad94acde6d142c23879e563e686668dd2b5cfebe2bf57cd2101186c"
   },
   "Sources/FaberPluginUICraft/UICraftPlugin.swift": {
     "reason": "Plugin #2b headless contract enforcing faber_blade_magic_gate_v2 PNG polyglot checks and routing ui.diff through VisualDiffEngine.diffImages (pixel delta + SSIM).",
@@ -1177,7 +1172,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberWorkbenchHostUI adapter with zero unused capability stubs and capability-protocol casts for Icon Studio integrations.",
     "role": "presentation",
-    "sha256": "6fe2b5d21941b6f2bcc67529a3ab80b9efb1cebc1d2711d0420047e456e7e2c6"
+    "sha256": "035600017ed03f9b091ea189f84ba098ecf15dc85cdd16ef673eba60e445db8a"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -2212,7 +2207,7 @@
   "conformance/analyzers/swift_ast.py": {
     "reason": "Extracts Swift syntax, literals, call sites, and sidebar-List-scoped view modifier chains (incl. 2-hop helpers) for core source checks.",
     "role": "adapter",
-    "sha256": "852e4ed4d14851cf7673791670b51cdd32e814cc1e4238ce90573b86bf4f49a2"
+    "sha256": "3aeec81ee161003dacf4224b998d0bd0365c25ecd21135dda5aa758f3af9b723"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",

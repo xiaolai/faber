@@ -690,3 +690,127 @@ def test_hig_flywheel_stage_b_round_trip_for_macos_sdk_compat(tmp_path: Path) ->
     assert promoted["exitCode"] == 0, promoted
     assert promoted["status"] == "PROMOTED"
     assert "APPLE-MACOS-SDK-COMPAT" in dest_rules.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Part C: Forced .labelStyle(.titleAndIcon) in macOS .toolbar (SDK-003 / macos.glass.native)
+# ---------------------------------------------------------------------------
+
+
+def _toolbar_label_style_findings(source: str, platform: str = "macos"):
+    return [
+        f
+        for f in analyze_swift(Path("MainWindowView.swift"), source, platform=platform)
+        if f.rule_id == "SDK-003" and "labelStyle" in f.message
+    ]
+
+
+def test_toolbar_forced_title_and_icon_fails_on_macos(tmp_path: Path) -> None:
+    shorthand = """
+    import SwiftUI
+    struct MainWindowView: View {
+        var body: some View {
+            Text("Body")
+                .toolbar(id: "main.toolbar") {
+                    ToolbarItem(id: "inspector", placement: .primaryAction) {
+                        Button {} label: {
+                            Label("Inspector", systemImage: "sidebar.right")
+                                .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+        }
+    }
+    """
+    hits = _toolbar_label_style_findings(shorthand)
+    assert len(hits) == 1
+    assert hits[0].line == 10
+    assert ".labelStyle(.titleAndIcon)" in hits[0].snippet
+
+    explicit_type = """
+    import SwiftUI
+    struct MainWindowView: View {
+        var body: some View {
+            Text("Body")
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {} label: {
+                            Label("Inspect", systemImage: "sidebar.right")
+                                .labelStyle(TitleAndIconLabelStyle())
+                        }
+                    }
+                }
+        }
+    }
+    """
+    explicit_hits = _toolbar_label_style_findings(explicit_type)
+    assert len(explicit_hits) == 1
+    assert "TitleAndIconLabelStyle()" in explicit_hits[0].snippet
+
+    # Unified audit emits canonical macos.glass.native
+    swift_file = tmp_path / "MainWindowView.swift"
+    swift_file.write_text(shorthand, encoding="utf-8")
+    receipt = run_unified_audit(target_path=swift_file, platform="macos", strict=True)
+    assert receipt["exitCode"] == 1
+    assert any(f["ruleId"] == "macos.glass.native" and "labelStyle" in f["message"] for f in receipt["findings"])
+
+    # Scoped strictly to macOS (iOS toolbars are unaffected)
+    assert _toolbar_label_style_findings(shorthand, platform="ios") == []
+
+
+def test_toolbar_native_label_and_outside_toolbar_label_style_pass() -> None:
+    good = """
+    import SwiftUI
+    struct MainWindowView: View {
+        var body: some View {
+            VStack {
+                Label("Header", systemImage: "star")
+                    .labelStyle(.titleAndIcon)
+            }
+            .toolbar(id: "main.toolbar") {
+                ToolbarItem(id: "inspector", placement: .primaryAction) {
+                    Button {} label: {
+                        Label("Inspector", systemImage: "sidebar.right")
+                    }
+                }
+            }
+        }
+    }
+    """
+    assert _toolbar_label_style_findings(good) == []
+
+
+def test_toolbar_label_style_waiver_passes() -> None:
+    waived_item = """
+    import SwiftUI
+    struct MainWindowView: View {
+        var body: some View {
+            Text("Body")
+                .toolbar(id: "main.toolbar") {
+                    ToolbarItem(id: "status", placement: .primaryAction) {
+                        Label("Live", systemImage: "circle.fill")
+                            // faber-allow: toolbar-label-style Always show status wording
+                            .labelStyle(.titleAndIcon)
+                    }
+                }
+        }
+    }
+    """
+    assert _toolbar_label_style_findings(waived_item) == []
+
+    waived_block = """
+    import SwiftUI
+    struct MainWindowView: View {
+        var body: some View {
+            Text("Body")
+                // faber-allow: toolbar-label-style Legacy toolbar wrapper
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Label("Live", systemImage: "circle.fill")
+                            .labelStyle(TitleAndIconLabelStyle())
+                    }
+                }
+        }
+    }
+    """
+    assert _toolbar_label_style_findings(waived_block) == []

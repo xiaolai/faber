@@ -295,9 +295,8 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
 
     public func makeWorkspaceTrailingToolbarItems(
         workspaceID: String,
-        isInspectorPresented: Binding<Bool>,
-        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>
-    ) -> AnyView {
+        isInspectorPresented: Binding<Bool>
+    ) -> AnyView? {
         if workspaceID == WorkbenchMode.designAtlas.rawValue {
             return AnyView(
                 Button {
@@ -307,7 +306,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
                         "Era & Runtime",
                         systemImage: atlasViewModel.atlasNeedsAttention ? "clock.badge" : "clock"
                     )
-                    .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                 }
                 .help("Toggle Era & Runtime Inspector")
                 .accessibilityLabel(atlasViewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
@@ -319,7 +317,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
                     isInspectorPresented.wrappedValue.toggle()
                 } label: {
                     Label("Review Notes", systemImage: focusedPNG.issues.isEmpty ? "text.bubble" : "text.bubble.fill")
-                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                 }
                 .accessibilityLabel("Review Notes")
                 .help("Show or hide review notes and agent replies")
@@ -335,13 +332,12 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
                         systemImage: viewModel.browserParity.evidence?.receipt.notes.isEmpty == false
                             ? "text.bubble.fill" : "text.bubble"
                     )
-                    .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                 }
                 .help("Show or hide browser notes and findings")
                 .accessibilityLabel("Browser Notes")
             )
         }
-        return AnyView(EmptyView())
+        return nil
     }
 
     public func attachWorkbenchChrome(

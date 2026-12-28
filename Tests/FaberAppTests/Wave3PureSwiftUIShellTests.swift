@@ -14,11 +14,11 @@ struct Wave3PureSwiftUIShellTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Decision #210 shell and toolbar mode use pure SwiftUI with zero AppKit dependencies")
+    @Test("Decision #210 shell and unified toolbar use pure native SwiftUI with zero AppKit dependencies")
     func pureSwiftUIShellInvariants() throws {
         for rel in [
             "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift",
-            "Sources/FaberPluginHostUI/Shell/FaberToolbarDisplayMode.swift",
+            "Sources/FaberApp/Shell/FaberMainWindowView.swift",
         ] {
             let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(rel), encoding: .utf8)
             let code = source.components(separatedBy: .newlines)
@@ -38,10 +38,43 @@ struct Wave3PureSwiftUIShellTests {
         )
         #expect(shellSource.contains("NavigationSplitView("))
         #expect(shellSource.contains(".inspector(isPresented:"))
-        #expect(shellSource.contains(".faberToolbarLabelStyle(toolbarDisplayMode)"))
+        #expect(!shellSource.contains(".toolbar {"))
+
+        let mainWindowSource = try String(
+            contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberApp/Shell/FaberMainWindowView.swift"),
+            encoding: .utf8
+        )
+        #expect(mainWindowSource.contains(".toolbar(id: \"faber.main.toolbar\")"))
+        #expect(mainWindowSource.contains("ToolbarSpacer(.fixed, placement: .primaryAction)"))
+
+        for rel in [
+            "Sources/FaberApp/Shell/FaberMainWindowView.swift",
+            "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift",
+            "Sources/FaberPluginUICraft/UICraftPluginUI.swift",
+            "Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift",
+        ] {
+            let src = try String(contentsOf: Self.repoRoot.appendingPathComponent(rel), encoding: .utf8)
+            #expect(!src.contains(".labelStyle(.titleAndIcon)"))
+            #expect(!src.contains("TitleAndIconLabelStyle"))
+            #expect(!src.contains("FaberToolbarDisplayMode"))
+        }
+
+        let healthSource = try String(
+            contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift"),
+            encoding: .utf8
+        )
+        let toolbarButtonStart = try #require(healthSource.range(of: "struct HealthReadinessToolbarButton: View"))
+        let toolbarButtonEnd = try #require(healthSource.range(of: "struct OnboardingChecklistBanner: View"))
+        let toolbarButtonBody = String(healthSource[toolbarButtonStart.lowerBound..<toolbarButtonEnd.lowerBound])
+        #expect(toolbarButtonBody.contains("Label("))
+        #expect(!toolbarButtonBody.contains("HStack"))
+        #expect(HealthReadinessToolbarButton.resolvedToolbarForegroundColor(allowHostWindow: false, tone: .pending) == .primary)
+        #expect(HealthReadinessToolbarButton.resolvedToolbarForegroundColor(allowHostWindow: true, tone: .pending) == .orange)
 
         let deletedCoordinator = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSidebarWindowCoordinator.swift")
         #expect(!FileManager.default.fileExists(atPath: deletedCoordinator.path))
+        let deletedDisplayMode = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberToolbarDisplayMode.swift")
+        #expect(!FileManager.default.fileExists(atPath: deletedDisplayMode.path))
     }
 
     @Test("Dead LiveWall UI files and duplicate FaberWorkbenchView wrapper are removed")
@@ -184,14 +217,12 @@ struct Wave3PureSwiftUIShellTests {
         }
     }
 
-    @Test("Toolbar defaults to Icon and Text and inspector removes duplicate Apply screen picker")
+    @Test("App delegates toolbar style to native macOS and inspector removes duplicate Apply screen picker")
     func toolbarAndInspectorSimplifications() throws {
-        #expect(FaberToolbarDisplayMode.defaultMode == .iconAndText)
-        #expect(FaberToolbarDisplayMode.resolve(rawValue: nil) == .iconAndText)
-
         let appSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberApp/FaberApp.swift"), encoding: .utf8)
-        #expect(appSource.contains("wrappedValue: FaberToolbarDisplayMode.defaultMode.rawValue"))
-        #expect(appSource.contains("FaberToolbarDisplayMode.resolve(rawValue: toolbarDisplayModeRaw)"))
+        #expect(!appSource.contains("FaberToolbarDisplayMode"))
+        #expect(!appSource.contains("Picker(\"Toolbar Style\""))
+        #expect(!appSource.contains("faber.ui.toolbarDisplayMode"))
         #expect(appSource.contains("FaberDynamicPluginCommands"))
 
         let inspectorSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/HIGInspectorCard.swift"), encoding: .utf8)

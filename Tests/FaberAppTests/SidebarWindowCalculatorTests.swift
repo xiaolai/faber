@@ -164,20 +164,12 @@ struct SidebarWindowCalculatorTests {
         }
     }
 
-    @Test("Animation duration defaults to smooth 1.0s and toolbar display mode maps Icon Only | Icon and Text")
-    func durationAndToolbarDisplayModeContracts() {
+    @Test("Animation duration defaults to smooth 1.0s and clamps safely")
+    func durationContracts() {
         #expect(FaberSidebarAnimationDuration.defaultSeconds == 1.0)
         #expect(StudioMetrics.sidebarAnimationDuration == 1.0)
         #expect(FaberSidebarAnimationDuration.clamped(-1.0) == 0.0)
         #expect(FaberSidebarAnimationDuration.clamped(5.0) == 2.0)
-
-        #expect(FaberToolbarDisplayMode.defaultMode == .iconAndText)
-        #expect(FaberToolbarDisplayMode.iconOnly.displayName == "Icon Only")
-        #expect(FaberToolbarDisplayMode.iconAndText.displayName == "Icon and Text")
-        #expect(FaberToolbarDisplayMode.resolve(rawValue: nil) == .iconAndText)
-        #expect(FaberToolbarDisplayMode.resolve(rawValue: "unknown") == .iconAndText)
-        #expect(FaberToolbarDisplayMode.resolve(rawValue: "iconOnly") == .iconOnly)
-        #expect(FaberToolbarDisplayMode.resolve(rawValue: "iconAndText") == .iconAndText)
     }
 
     @Test("Sidebar preferences default to collapsed on fresh launch and persist across relaunches")

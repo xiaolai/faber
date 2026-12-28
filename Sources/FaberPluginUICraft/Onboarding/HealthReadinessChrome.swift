@@ -13,20 +13,36 @@ extension QuickCheckTone {
 }
 
 /// Native toolbar readiness trigger opening the unified 5-tab Onboarding & Health sheet.
-/// Uses standard SwiftUI `Button` inside `.toolbar` (zero hand-rolled Capsule background).
+/// Uses a plain SwiftUI `Label` inside `.toolbar` so macOS manages Icon Only / Icon and Text /
+/// Text Only display modes natively (zero custom `HStack` font sizing or Capsule background).
 struct HealthReadinessToolbarButton: View {
     @Bindable var healthModel: HealthDoctorModel
     let action: () -> Void
 
+    var toolbarForegroundColor: Color {
+        Self.resolvedToolbarForegroundColor(
+            allowHostWindow: healthModel.allowHostWindow,
+            tone: healthModel.toolbarTone
+        )
+    }
+
+    static func resolvedToolbarForegroundColor(allowHostWindow: Bool, tone: QuickCheckTone) -> Color {
+        if allowHostWindow {
+            return .orange
+        }
+        switch tone {
+        case .ready: return .green
+        case .remote: return .blue
+        case .pending: return .primary
+        case .warning: return .orange
+        case .error: return .red
+        }
+    }
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: HealthDoctorMetrics.spaceXS) {
-                Image(systemName: healthModel.toolbarSymbolName)
-                Text(healthModel.toolbarLabel)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(HealthDoctorMetrics.singleLine)
-            }
-            .foregroundStyle(healthModel.allowHostWindow ? Color.orange : healthModel.toolbarTone.swiftUIColor)
+            Label(healthModel.toolbarLabel, systemImage: healthModel.toolbarSymbolName)
+                .foregroundStyle(toolbarForegroundColor)
         }
         .help(
             healthModel.allowHostWindow

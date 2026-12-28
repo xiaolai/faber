@@ -50,7 +50,6 @@ struct FaberApp: App {
     @State private var updateController: FaberUpdateController
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
-    @AppStorage private var toolbarDisplayModeRaw: String
     @AppStorage private var userCustomizedWindowFrame: Bool
 
     init() {
@@ -111,22 +110,10 @@ struct FaberApp: App {
             FaberSidebarPreferences.rightInspectorVisibleKey,
             store: defaults
         )
-        _toolbarDisplayModeRaw = AppStorage(
-            wrappedValue: FaberToolbarDisplayMode.defaultMode.rawValue,
-            "faber.ui.toolbarDisplayMode",
-            store: defaults
-        )
         _userCustomizedWindowFrame = AppStorage(
             wrappedValue: false,
             "faber.ui.userCustomizedWindowFrame",
             store: defaults
-        )
-    }
-
-    private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
-        Binding(
-            get: { FaberToolbarDisplayMode.resolve(rawValue: toolbarDisplayModeRaw) },
-            set: { toolbarDisplayModeRaw = $0.rawValue }
         )
     }
 
@@ -206,7 +193,6 @@ struct FaberApp: App {
                 registry: .shared,
                 leftSidebarVisible: $leftSidebarVisible,
                 isInspectorPresented: $isInspectorPresented,
-                toolbarDisplayMode: toolbarDisplayModeBinding,
                 userCustomizedWindowFrame: $userCustomizedWindowFrame,
                 fixtureMode: fixtureOutcome.active
             )
@@ -351,14 +337,6 @@ struct FaberApp: App {
 
                 Toggle("Show Inspector", isOn: $isInspectorPresented)
                     .keyboardShortcut("i", modifiers: [.command, .option])
-
-                Divider()
-
-                Picker("Toolbar Style", selection: toolbarDisplayModeBinding) {
-                    ForEach(FaberToolbarDisplayMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
 
                 Divider()
 

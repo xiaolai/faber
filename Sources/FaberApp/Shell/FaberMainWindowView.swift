@@ -11,7 +11,6 @@ struct FaberMainWindowView: View {
     var registry: FaberPluginUIRegistry = .shared
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
-    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText)
     var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
     var fixtureMode: Bool = false
 
@@ -90,26 +89,25 @@ struct FaberMainWindowView: View {
         return workbenchHost.makeWorkspaceInspectorView(workspaceID: shellState.activeWorkspaceID)
     }
 
-    /// Resolves the trailing toolbar items; suppresses host-primary items (PNG/Browser notes)
-    /// while a secondary tool plugin is mounted so unrelated controls never leak across lenses.
-    func resolvedTrailingToolbar(activeSecondaryPlugin: (any FaberPluginUI)?) -> AnyView {
+    /// Resolves the trailing toolbar item; returns `nil` when no contextual action applies
+    /// or while a secondary tool plugin is mounted so unrelated controls never leak across lenses.
+    func resolvedTrailingToolbar(activeSecondaryPlugin: (any FaberPluginUI)?) -> AnyView? {
         if activeSecondaryPlugin != nil {
-            return AnyView(EmptyView())
+            return nil
         }
         return workbenchHost.makeWorkspaceTrailingToolbarItems(
             workspaceID: shellState.activeWorkspaceID,
-            isInspectorPresented: $isInspectorPresented,
-            toolbarDisplayMode: toolbarDisplayMode
+            isInspectorPresented: $isInspectorPresented
         )
     }
 
     /// Single tuple factory consumed by `FaberMainWindowView.body` to build all 3 split columns
-    /// and trailing toolbar items from the active registry plugin.
+    /// and optional contextual trailing toolbar item from the active registry plugin.
     func makeShellColumns() -> (
         sidebar: AnyView,
         stage: AnyView,
         inspector: AnyView,
-        trailingToolbar: AnyView
+        trailingToolbar: AnyView?
     ) {
         let secondary = activeSecondaryPlugin
         return (
@@ -118,6 +116,33 @@ struct FaberMainWindowView: View {
             inspector: resolvedInspector(activeSecondaryPlugin: secondary),
             trailingToolbar: resolvedTrailingToolbar(activeSecondaryPlugin: secondary)
         )
+    }
+
+    private func lensDescriptor(id: String) -> FaberWorkbenchLensDescriptor? {
+        workbenchHost.availableLensDescriptors.first { $0.id == id }
+    }
+
+    @ToolbarContentBuilder
+    private func lensToolbarItem(id: String, lens: FaberWorkbenchLensDescriptor) -> some CustomizableToolbarContent {
+        ToolbarItem(id: id, placement: .principal) {
+            Toggle(isOn: Binding(
+                get: {
+                    shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID
+                        && shellState.activeLensID == lens.id
+                },
+                set: { isSelected in
+                    if isSelected {
+                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                        shellState.selectLens(lens.id)
+                        workbenchHost.selectLensID(lens.id)
+                    }
+                }
+            )) {
+                Label(lens.displayName, systemImage: lens.symbolName)
+            }
+            .help(lens.tooltip)
+            .accessibilityLabel(lens.displayName)
+        }
     }
 
     var body: some View {
@@ -129,7 +154,6 @@ struct FaberMainWindowView: View {
         let baseShell = FaberSplitWorkspaceShell(
             leftSidebarVisible: $leftSidebarVisible,
             isInspectorPresented: $isInspectorPresented,
-            toolbarDisplayMode: toolbarDisplayMode,
             userCustomizedWindowFrame: userCustomizedWindowFrame,
             sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
             sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
@@ -144,8 +168,8 @@ struct FaberMainWindowView: View {
         } inspector: {
             columns.inspector
         }
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
+        .toolbar(id: "faber.main.toolbar") {
+            ToolbarItem(id: "faber.tools", placement: .navigation) {
                 Menu {
                     ForEach(menuItems) { item in
                         Button {
@@ -171,14 +195,13 @@ struct FaberMainWindowView: View {
                     }
                 } label: {
                     Label(activeToolLabel.title, systemImage: activeToolLabel.symbol)
-                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                 }
                 .help("Switch secondary tool or workspace")
                 .accessibilityLabel("Workspaces & Tools: \(activeToolLabel.title)")
             }
 
             if FaberRuntimeProfile.current.isDev {
-                ToolbarItem(placement: .navigation) {
+                ToolbarItem(id: "faber.dev-badge", placement: .navigation) {
                     Text("DEV")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Color.orange)
@@ -196,37 +219,41 @@ struct FaberMainWindowView: View {
                         .accessibilityLabel("Faber Dev Profile")
                 }
                 .sharedBackgroundVisibility(.hidden)
+                .customizationBehavior(.disabled)
             }
 
-            ToolbarItemGroup(placement: .principal) {
-                ForEach(workbenchHost.availableLensDescriptors) { lens in
-                    Toggle(isOn: Binding(
-                        get: {
-                            shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID
-                                && shellState.activeLensID == lens.id
-                        },
-                        set: { isSelected in
-                            if isSelected {
-                                shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                                shellState.selectLens(lens.id)
-                                workbenchHost.selectLensID(lens.id)
-                            }
-                        }
-                    )) {
-                        Label(lens.displayName, systemImage: lens.symbolName)
-                            .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                    }
-                    .help(lens.tooltip)
-                    .accessibilityLabel(lens.displayName)
+            if let focusLens = lensDescriptor(id: "focus") {
+                lensToolbarItem(id: "faber.lens.focus", lens: focusLens)
+            }
+
+            if let compareLens = lensDescriptor(id: "compare") {
+                lensToolbarItem(id: "faber.lens.compare", lens: compareLens)
+            }
+
+            if let reviewLens = lensDescriptor(id: "review") {
+                lensToolbarItem(id: "faber.lens.review", lens: reviewLens)
+            }
+
+            if let trailingToolbar = columns.trailingToolbar {
+                ToolbarItem(id: "faber.workspace-notes", placement: .primaryAction) {
+                    trailingToolbar
                 }
             }
 
-            ToolbarItem(placement: .automatic) {
+            ToolbarItem(id: "faber.health", placement: .primaryAction) {
                 workbenchHost.makeHealthToolbarButton()
             }
 
-            ToolbarItemGroup(placement: .automatic) {
-                columns.trailingToolbar
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+
+            ToolbarItem(id: "faber.inspector", placement: .primaryAction) {
+                Button {
+                    isInspectorPresented.toggle()
+                } label: {
+                    Label("Inspector", systemImage: "sidebar.right")
+                }
+                .help("Toggle Inspector (⌥⌘I)")
+                .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
             }
         }
         .onAppear {

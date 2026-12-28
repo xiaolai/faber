@@ -7,7 +7,6 @@ import SwiftUI
 public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: View {
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
-    @Binding var toolbarDisplayMode: FaberToolbarDisplayMode
     @Binding var userCustomizedWindowFrame: Bool
     var sidebarMinWidth: CGFloat = FaberShellMetrics.sidebarMinWidth
     var sidebarIdealWidth: CGFloat = FaberShellMetrics.sidebarWidth
@@ -22,7 +21,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
     public init(
         leftSidebarVisible: Binding<Bool>,
         isInspectorPresented: Binding<Bool>,
-        toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText),
         userCustomizedWindowFrame: Binding<Bool> = .constant(false),
         sidebarMinWidth: CGFloat = FaberShellMetrics.sidebarMinWidth,
         sidebarIdealWidth: CGFloat = FaberShellMetrics.sidebarWidth,
@@ -36,7 +34,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
     ) {
         self._leftSidebarVisible = leftSidebarVisible
         self._isInspectorPresented = isInspectorPresented
-        self._toolbarDisplayMode = toolbarDisplayMode
         self._userCustomizedWindowFrame = userCustomizedWindowFrame
         self.sidebarMinWidth = sidebarMinWidth
         self.sidebarIdealWidth = sidebarIdealWidth
@@ -84,19 +81,6 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
                     ideal: inspectorIdealWidth,
                     max: inspectorMaxWidth
                 )
-        }
-        .environment(\.faberToolbarDisplayMode, toolbarDisplayMode)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    isInspectorPresented.toggle()
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.right")
-                        .faberToolbarLabelStyle(toolbarDisplayMode)
-                }
-                .help("Toggle Inspector (⌥⌘I)")
-                .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
-            }
         }
     }
 }
