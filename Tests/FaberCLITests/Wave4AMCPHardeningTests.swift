@@ -54,6 +54,24 @@ struct Wave4AMCPHardeningTests {
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
         #expect(dispatched.withLock { $0 } == 0)
         #expect(outData.isEmpty)
+
+        // Framing abort must terminate runStdio immediately even when a persistent client keeps stdin open.
+        let persistentIn = Pipe()
+        let persistentOut = Pipe()
+        let stdioExited = DispatchSemaphore(value: 0)
+        let persistentDispatched = Mutex(0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            MCPTransport.runStdio(input: persistentIn.fileHandleForReading, output: persistentOut.fileHandleForWriting) { _ in
+                persistentDispatched.withLock { $0 += 1 }
+                return nil
+            }
+            stdioExited.signal()
+        }
+        persistentIn.fileHandleForWriting.write(Data("Content-Length: -1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n".utf8))
+        #expect(stdioExited.wait(timeout: .now() + .seconds(2)) == .success)
+        #expect(persistentDispatched.withLock { $0 } == 0)
+        try? persistentIn.fileHandleForWriting.close()
+        try? persistentOut.fileHandleForWriting.close()
     }
 
     // MARK: - MCPTargetLanes global:mutating Barrier

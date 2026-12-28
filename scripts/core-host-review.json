@@ -177,7 +177,7 @@
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
-    "sha256": "1221eb0a06229f6d99e74bd4d37cf1a47d6c411927cf09ec1125b25a6ae77c97"
+    "sha256": "a75898a566bfc01388c9fd7ba18774603daafc5cd37a94f7bbae7f4d787b6916"
   },
   "Sources/FaberCLI/MachinesCommands.swift": {
     "reason": "Wires shared governor and scheduler into Linux provisioning (#3182).",
@@ -232,7 +232,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "a3849ef48df8acad4a91916032e979c399fe766eb6f54516e3de338849c9211b"
+    "sha256": "91099ea1b9a9532a45a017f336922a8087df68ae3663f32850850b766c62a129"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",

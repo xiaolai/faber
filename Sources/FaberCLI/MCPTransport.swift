@@ -226,7 +226,6 @@ enum MCPTransport {
             }
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { break }
-            if framingAborted { continue }
             buffer.append(contentsOf: bytes.prefix(count))
 
             while !framingAborted, let frame = extractNextFrame(from: &buffer, framingAborted: &framingAborted) {
@@ -234,6 +233,7 @@ enum MCPTransport {
             }
             if framingAborted {
                 buffer.removeAll()
+                break
             }
         }
 

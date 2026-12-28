@@ -331,6 +331,11 @@ enum ReviewCommands {
                 let previousTERM = signal(SIGTERM, SIG_IGN)
                 let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
                 let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
+                let registered = DispatchGroup()
+                registered.enter()
+                registered.enter()
+                intSource.setRegistrationHandler { registered.leave() }
+                termSource.setRegistrationHandler { registered.leave() }
                 intSource.setEventHandler { done.signal() }
                 termSource.setEventHandler { done.signal() }
                 intSource.resume()
@@ -344,6 +349,9 @@ enum ReviewCommands {
                     if unsafeBitCast(previousTERM, to: Int.self) != unsafeBitCast(SIG_ERR, to: Int.self) {
                         signal(SIGTERM, previousTERM)
                     }
+                }
+                guard registered.wait(timeout: .now() + .seconds(2)) == .success else {
+                    return CLIOutput(stdout: "", stderr: "Failed to register review serve signal handlers.\n", exitCode: 1)
                 }
                 try emitReady(line)
                 done.wait()
