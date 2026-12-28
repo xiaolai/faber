@@ -2372,12 +2372,25 @@ public struct ReviewV2Engine: Sendable {
         return (parsed, parsed, false)
     }
 
+    private static let maxBundleManifestBytes = 16 * 1024 * 1024
+
     private func stageCASBundleDirectory(packet: ReviewPacketV2) -> (tempDir: URL, bundleURL: URL)? {
-        guard let manifestRef = packet.derivedArtifacts.first(where: { $0.role == "bundle_manifest" }),
-              let manifestBytes = try? artifacts.read(manifestRef.digest),
+        guard let manifestRef = packet.derivedArtifacts.first(where: { $0.role == "bundle_manifest" }) else {
+            return nil
+        }
+        let manifestCap: Int
+        if let declared = manifestRef.bytes {
+            guard declared >= 0, declared <= Self.maxBundleManifestBytes else { return nil }
+            manifestCap = declared
+        } else {
+            manifestCap = Self.maxBundleManifestBytes
+        }
+        guard let manifestBytes = try? artifacts.read(manifestRef.digest, maxBytes: manifestCap),
               let manifest = try? JSONDecoder().decode(ReviewBundleManifestV1.self, from: manifestBytes) else {
             return nil
         }
+        let maxTotalBytes = max(packet.sourceRef.bytes, 0)
+        var stagedBytes = 0
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-cas-bundle-\(UUID().uuidString)", isDirectory: true)
         let rawTitle = packet.sourceTitle.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
@@ -2395,11 +2408,17 @@ public struct ReviewV2Engine: Sendable {
                     try? FileManager.default.removeItem(at: tempDir)
                     return nil
                 }
-                let leafBytes = try artifacts.read(file.sha256)
+                let remaining = maxTotalBytes - stagedBytes
+                guard file.bytes >= 0, file.bytes <= remaining else {
+                    try? FileManager.default.removeItem(at: tempDir)
+                    return nil
+                }
+                let leafBytes = try artifacts.read(file.sha256, maxBytes: file.bytes)
                 guard leafBytes.count == file.bytes else {
                     try? FileManager.default.removeItem(at: tempDir)
                     return nil
                 }
+                stagedBytes += leafBytes.count
                 let dest = bundleURL.appendingPathComponent(file.path)
                 guard !FileManager.default.fileExists(atPath: dest.path) else {
                     try? FileManager.default.removeItem(at: tempDir)
