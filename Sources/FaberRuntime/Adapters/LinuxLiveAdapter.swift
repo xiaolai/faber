@@ -201,6 +201,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Lifecycle
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        guard options.launchArgs?.isEmpty != false else {
+            throw LiveRuntimeError.invalidInput("Linux runner does not support custom launchArgs during session start.")
+        }
         let host = normalizedRemoteHost(options.host)
         if let host,
            MachinesRegistry.loadOrDefault(from: machinesConfigURL).document.resolvedLinuxRemoteKind() == .bareMetalSSH {

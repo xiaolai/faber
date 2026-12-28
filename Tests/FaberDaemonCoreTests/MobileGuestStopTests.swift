@@ -72,6 +72,34 @@ struct MobileGuestStopTests {
         let missing = Commands([""])
         try RuntimeSessions.launchInstalledSimulatorApp(live, device: udid, app: bundle, executor: missing)
         #expect(missing.issued.withLock { $0.count } == 1)
+        #expect(throws: JSONRPCError.self) {
+            try RuntimeSessions.launchInstalledSimulatorApp(
+                live, device: udid, app: bundle, launchArgs: ["--test-mode"], requireInstalled: true, executor: Commands([""])
+            )
+        }
+        let withArgs = Commands(["/Test/Fixture.app\n", "org.example.fixture: 112"])
+        try RuntimeSessions.launchInstalledSimulatorApp(
+            live, device: udid, app: bundle, launchArgs: ["--loopback-port", "18432"], requireInstalled: true, executor: withArgs
+        )
+        #expect(withArgs.issued.withLock { $0 } == [
+            ["xcrun", "simctl", "get_app_container", udid, bundle, "app"],
+            ["xcrun", "simctl", "launch", udid, bundle, "--loopback-port", "18432"]
+        ])
+        let androidCommands = Commands(["org.example.fixture/.MainActivity\n", "Status: ok\n"])
+        try AndroidLiveAdapter(executor: androidCommands).resolveAndLaunchMainActivity(
+            serial: serial,
+            bundle: bundle,
+            host: nil,
+            reverifyAVDName: nil,
+            launchArgs: ["--es", "mode", "a b; 'c'"]
+        )
+        #expect(androidCommands.issued.withLock { $0.last } == [
+            "adb", "-s", serial, "shell", "am", "start", "-W",
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER",
+            "-n", "org.example.fixture/.MainActivity",
+            "'--es'", "'mode'", "'a b; '\\''c'\\'''"
+        ])
         let refused = Commands([])
         for (device, app) in [(UUID().uuidString, bundle), (udid, "org.other.app"), ("booted", bundle)] {
             #expect(throws: JSONRPCError.self) {

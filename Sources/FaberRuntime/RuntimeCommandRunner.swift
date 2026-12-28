@@ -351,6 +351,14 @@ public enum RuntimeInputSanitizer {
         return text
     }
 
+    /// Validates target launch arguments (rejects NUL bytes).
+    public static func validateLaunchArguments(_ arguments: [String]) throws -> [String] {
+        for argument in arguments where argument.utf8.contains(0) {
+            throw LiveRuntimeError.invalidInput("Launch arguments must not contain NUL bytes.")
+        }
+        return arguments
+    }
+
     /// Validates a local/remote app artifact path (.app/.apk/.hap/binary), blocking empty values, NULs, path traversal (`..`), and leading-dash option injection.
     public static func validateArtifactPath(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

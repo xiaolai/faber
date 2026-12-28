@@ -70,6 +70,9 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        guard options.launchArgs?.isEmpty != false else {
+            throw LiveRuntimeError.invalidInput("Web runner does not support custom launchArgs.")
+        }
         let hostLabel = try resolvedHostLabel(options.host)
         let posture = options.posture ?? .desktop
         let defaultSize = posture.defaultViewport

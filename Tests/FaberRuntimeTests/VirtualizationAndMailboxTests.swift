@@ -584,6 +584,32 @@ struct VirtualizationAndMailboxTests {
         let activateCmd = try adapter.buildActivateBundleCommand(bundleId: "im.mochie.app", host: nil)
         #expect(activateCmd.executable == "/usr/bin/open")
         #expect(activateCmd.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app"])
+        let activateWithArgs = try adapter.buildActivateBundleCommand(
+            bundleId: "im.mochie.app",
+            host: nil,
+            launchArgs: ["--loopback-port", "18432"]
+        )
+        #expect(activateWithArgs.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app", "--args", "--loopback-port", "18432"])
+        let iosWithArgs = try IOSLiveAdapter().buildPhysicalLaunchCommand(
+            udid: "00008130-001234567890001E",
+            bundleId: "im.mochie.app",
+            host: nil,
+            launchArgs: ["--loopback-port", "18432"]
+        )
+        #expect(iosWithArgs.arguments == ["devicectl", "device", "process", "launch", "--device", "00008130-001234567890001E", "im.mochie.app", "--", "--loopback-port", "18432"])
+        let webAdapter = WebLiveAdapter()
+        #expect(throws: (any Error).self) {
+            try webAdapter.start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        }
+        #expect(throws: (any Error).self) {
+            try LinuxLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        }
+        #expect(throws: (any Error).self) {
+            try WindowsLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        }
+        #expect(throws: (any Error).self) {
+            try HarmonyOSLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        }
 
         let session = LiveSession(
             sessionId: "macos-tray-1",

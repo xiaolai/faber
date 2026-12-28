@@ -45,6 +45,7 @@ struct MatrixRPCTests {
             let id, target, scenario, route: String
             let session, afterPath, frameSha256, theme, error: String?
             let passed: Bool
+            let seedExecuted: Bool?
             let ssim: Double?
         }
     }
@@ -108,6 +109,79 @@ struct MatrixRPCTests {
                         ["targets": ["phone"], "scenarios": ["wide"]]] {
             #expect(throws: JSONRPCError.self) { try run(router, filters) }
         }
+        #expect(runtime.applied.withLock { $0.isEmpty })
+    }
+
+    @Test("Matrix executes declared fixture.seed hooks before capture, redacts receipts, and fails closed on errors")
+    func fixtureSeedExecution() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = Surface()
+        let router = try DaemonRouter(paths: DaemonPaths(rootURL: root), runtime: runtime)
+        let secret = "matrix-seed-secret"
+        let markerURL = root.appendingPathComponent("matrix-seeded.txt")
+        let scriptURL = root.appendingPathComponent("seed.sh")
+        try """
+        #!/bin/sh
+        printf '%s' "${FABER_SEED_DATA:-}" > "\(markerURL.path)"
+        exit "${1:-0}"
+        """.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        try """
+        version: 1
+        project: {id: project, name: Test}
+        targets:
+          desktop: {platform: web, viewport: [100, 60]}
+        fixtures:
+          okSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+          failSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "4"], timeoutMs: 2000}}
+          timeoutSeed:
+            desktop: {seed: {on: target, argv: ["/bin/sleep", "2"], timeoutMs: 120}}
+          escapeSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "0"], cwd: "..", timeoutMs: 2000}}
+          seedDataOnly:
+            desktop: {}
+        routes:
+          home:
+            title: Home
+            desktop:
+              open: /index
+              ready: loaded
+              fixtures:
+                okSeed: {seedData: "\(secret)"}
+                seedDataOnly: {seedData: "legacy-only"}
+        matrix:
+          seededOk: {target: desktop, route: home, fixture: okSeed}
+          seededFail: {target: desktop, route: home, fixture: failSeed}
+          seededTimeout: {target: desktop, route: home, fixture: timeoutSeed}
+          seededEscape: {target: desktop, route: home, fixture: escapeSeed}
+          legacySeedDataOnly: {target: desktop, route: home, fixture: seedDataOnly}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        try router.ledger.startSession(targetId: "desktop", platform: .web, sessionId: "s1", manifestPath: manifest.path)
+
+        let okResult = try run(router, ["scenarios": ["seededOk"]])
+        #expect(okResult.ok && okResult.exitCode == 0)
+        let okCell = try #require(okResult.cells.first)
+        #expect(okCell.passed)
+        #expect(okCell.seedExecuted == true)
+        #expect(okCell.error == nil)
+        #expect(try String(contentsOf: markerURL, encoding: .utf8) == secret)
+        #expect(runtime.applied.withLock { $0.count } == 1)
+        let receiptRaw = String(decoding: try router.artifacts.read(okResult.receiptSha256), as: UTF8.self)
+        #expect(!receiptRaw.contains(secret))
+        #expect(!receiptRaw.contains("./seed.sh"))
+
+        runtime.applied.withLock { $0.removeAll() }
+        let failed = try run(router, ["scenarios": ["seededFail", "seededTimeout", "seededEscape", "legacySeedDataOnly"]])
+        #expect(!failed.ok && failed.exitCode == 3)
+        let byId = Dictionary(uniqueKeysWithValues: failed.cells.map { ($0.id, $0) })
+        #expect(byId["seededFail"]?.error == "SEED_FAILED")
+        #expect(byId["seededTimeout"]?.error == "SEED_TIMEOUT")
+        #expect(byId["seededEscape"]?.error == "INVALID_SEED")
+        #expect(byId["legacySeedDataOnly"]?.error == "UNSUPPORTED_FIXTURE")
+        #expect(failed.cells.allSatisfy { !$0.passed })
         #expect(runtime.applied.withLock { $0.isEmpty })
     }
 

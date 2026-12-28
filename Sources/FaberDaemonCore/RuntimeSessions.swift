@@ -571,8 +571,11 @@ struct RuntimeSessions: SessionRuntime {
     /// Start on the declared app instead of inspecting the simulator launcher.
     /// An absent app leaves the guest available for installation or a route.
     static func launchInstalledSimulatorApp(_ live: LiveSession, device: String, app: String,
+                                            launchArgs: [String] = [],
+                                            requireInstalled: Bool = false,
                                             executor: any RuntimeCommandExecutor) throws {
         let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
+        let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
         guard live.platform == .ios, live.host == "local", UUID(uuidString: device) != nil,
               live.device == device, live.metadata["simulator"] == device, live.metadata["bundleId"] == bundle else {
             throw JSONRPCError.invalid("Simulator or application binding changed before launch.")
@@ -580,9 +583,85 @@ struct RuntimeSessions: SessionRuntime {
         let container = try executor.execute(.init(executable: "xcrun",
             arguments: ["simctl", "get_app_container", device, bundle, "app"]))
         guard container.exitCode == 0,
-              container.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".app") else { return }
-        let launch = try executor.execute(.init(executable: "xcrun", arguments: ["simctl", "launch", device, bundle]))
+              container.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".app") else {
+            if requireInstalled {
+                throw JSONRPCError.offline("Declared app '\(bundle)' is not installed on the target Simulator.")
+            }
+            return
+        }
+        let launch = try executor.execute(.init(executable: "xcrun", arguments: ["simctl", "launch", device, bundle] + validArgs))
         guard launch.exitCode == 0 else { throw JSONRPCError.offline("Could not launch the declared Simulator app.") }
+    }
+
+    func launchTarget(_ target: FaberManifest.Target, session: Session, launchArgs: [String]) throws {
+        let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
+        guard let platform = LivePlatform(rawValue: target.platform.rawValue) else {
+            throw JSONRPCError.offline("Unsupported target platform.")
+        }
+        guard let live = manager(for: session).activeSession(for: platform, sessionId: session.session) else {
+            throw JSONRPCError.offline("Missing live session")
+        }
+        guard let rawApp = target.app?.trimmingCharacters(in: .whitespacesAndNewlines), !rawApp.isEmpty else {
+            throw JSONRPCError.invalid("Target must declare an app identifier to launch with custom launchArgs.")
+        }
+        switch platform {
+        case .ios:
+            let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
+            guard let device = live.device, !device.isEmpty else {
+                throw JSONRPCError.offline("Missing iOS target device.")
+            }
+            if live.host == "local", UUID(uuidString: device) != nil {
+                try Self.launchInstalledSimulatorApp(
+                    live, device: device, app: bundle, launchArgs: validArgs,
+                    requireInstalled: true, executor: windows.executor
+                )
+            } else if live.metadata["deviceTransport"] == DeviceTransport.devicectl.rawValue || device.hasPrefix("physical:") {
+                let udid = live.metadata["deviceUDID"] ?? (device.hasPrefix("physical:") ? String(device.dropFirst("physical:".count)) : device)
+                let host = live.host == "local" ? nil : live.host
+                let spec = try IOSLiveAdapter(executor: windows.executor)
+                    .buildPhysicalLaunchCommand(udid: udid, bundleId: bundle, host: host, launchArgs: validArgs)
+                try windows.executor.executeChecked(spec)
+            } else {
+                throw JSONRPCError.offline("The iOS target driver does not support custom launch arguments for this session.")
+            }
+        case .android:
+            let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
+            guard let device = live.device, !device.isEmpty else {
+                throw JSONRPCError.offline("Missing Android target device.")
+            }
+            let adapter = AndroidLiveAdapter(executor: windows.executor, adbExecutable: live.metadata["adb"])
+            if live.host == "local", AndroidLiveAdapter.isEmulatorSerial(device) {
+                try adapter.launchInstalledApp(live, selection: device, app: bundle, launchArgs: validArgs)
+            } else {
+                let host = live.host == "local" ? nil : live.host
+                try adapter.resolveAndLaunchMainActivity(serial: device, bundle: bundle, host: host,
+                                                         reverifyAVDName: nil, launchArgs: validArgs)
+            }
+        case .macos:
+            let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
+            if live.metadata["mode"] == "local-window" {
+                let spec = try MacOSLiveAdapter(executor: windows.executor)
+                    .buildActivateBundleCommand(bundleId: bundle, host: nil, launchArgs: validArgs)
+                try windows.executor.executeChecked(spec)
+            } else if live.metadata["mode"] == "remote-host" {
+                let spec = try MacOSLiveAdapter(executor: windows.executor)
+                    .buildActivateBundleCommand(bundleId: bundle, host: live.host, launchArgs: validArgs)
+                try windows.executor.executeChecked(spec)
+            } else if live.host == "local", live.metadata["mode"] == "vz-vm" {
+                if let pilot = try ExportSheetPilot(platform: .macos, bundle: bundle, arguments: validArgs) {
+                    _ = try pilot.launch(live, native: native)
+                } else if let appPath = live.metadata["appPath"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !appPath.isEmpty {
+                    _ = try native.cleanLaunch(live, appPath: appPath, launchArguments: validArgs)
+                } else {
+                    throw JSONRPCError.offline("The macOS guest VM target requires appPath metadata to forward custom launch arguments.")
+                }
+            } else {
+                throw JSONRPCError.offline("The macOS target driver does not support custom launch arguments for this session.")
+            }
+        case .web, .linux, .windows, .harmony:
+            throw JSONRPCError.offline("The \(platform.rawValue) target driver does not support custom launch arguments.")
+        }
     }
 
     func start(_ request: SessionStart) throws -> LiveSession {
@@ -696,12 +775,24 @@ struct RuntimeSessions: SessionRuntime {
                 throw VerifiedBrowserRollback(failure: error)
             }
         }
+        let launchArgs = try target?.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
+        if !launchArgs.isEmpty && pilot == nil {
+            switch platform {
+            case .ios, .android:
+                break
+            case .macos:
+                throw JSONRPCError.invalid("macOS guest VM startup requires --design-scene fixture arguments or app.run launch with appPath metadata.")
+            case .web, .linux, .windows, .harmony:
+                throw JSONRPCError.invalid("The \(platform.rawValue) target driver does not support custom launch arguments.")
+            }
+        }
         let options = LiveStartOptions(
             device: device, posture: posture, host: isRemoteLinux ? remoteLinuxHost : nil,
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
-            allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false))
+            allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false),
+            launchArgs: ((platform == .ios || platform == .android) && physicalMode && !launchArgs.isEmpty) ? launchArgs : nil)
         return try lifecycle(platform) {
             let manager = manager()
             let activeSessions = try manager.loadSessions()
@@ -735,16 +826,22 @@ struct RuntimeSessions: SessionRuntime {
                 { live in try fixture.launch(live, native: self.native) }
             }
             // IOSLiveAdapter.start & AndroidLiveAdapter.start own physical app launch directly using options.bundleId.
-            if platform == .ios || platform == .android, prepare == nil, let device = options.device, let app = target?.app,
-               app == options.bundleId, !physicalMode, !device.hasPrefix("physical:") {
-                prepare = { live in
-                    if platform == .android {
-                        let adapter = AndroidLiveAdapter(executor: self.windows.executor, adbExecutable: live.metadata["adb"])
-                        try adapter.launchInstalledApp(live, selection: device, app: app)
-                    } else {
-                        try Self.launchInstalledSimulatorApp(live, device: device, app: app, executor: self.windows.executor)
+            if platform == .ios || platform == .android, prepare == nil, !physicalMode,
+               !(options.device?.hasPrefix("physical:") == true) {
+                if let device = options.device, let app = target?.app, app == options.bundleId {
+                    prepare = { live in
+                        if platform == .android {
+                            let adapter = AndroidLiveAdapter(executor: self.windows.executor, adbExecutable: live.metadata["adb"])
+                            try adapter.launchInstalledApp(live, selection: device, app: app, launchArgs: launchArgs)
+                        } else {
+                            try Self.launchInstalledSimulatorApp(live, device: device, app: app, launchArgs: launchArgs,
+                                                                 requireInstalled: !launchArgs.isEmpty,
+                                                                 executor: self.windows.executor)
+                        }
+                        return [:]
                     }
-                    return [:]
+                } else if !launchArgs.isEmpty {
+                    throw JSONRPCError.invalid("Target must declare an app matching bundleId to forward custom launchArgs.")
                 }
             }
             let isLocalHost = !isRemoteLinux && (options.host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)

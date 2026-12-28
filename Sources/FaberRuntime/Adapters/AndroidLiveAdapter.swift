@@ -146,6 +146,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
+        let launchArgs = try options.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
         let requestedDevice = options.device?.trimmingCharacters(in: .whitespacesAndNewlines)
         let explicitPhysical = requestedDevice?.hasPrefix("physical:") == true
         let normalizedRequest: String? = {
@@ -188,10 +189,15 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             validatedBundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
             if let bundle = validatedBundle {
-                try resolveAndLaunchMainActivity(serial: safeSerial, bundle: bundle, host: host, reverifyAVDName: nil)
+                try resolveAndLaunchMainActivity(serial: safeSerial, bundle: bundle, host: host, reverifyAVDName: nil, launchArgs: launchArgs)
+            } else if !launchArgs.isEmpty {
+                throw LiveRuntimeError.invalidInput("Android custom launchArgs require a target bundle identifier.")
             }
             resolvedDevice = safeSerial
         } else {
+            guard launchArgs.isEmpty else {
+                throw LiveRuntimeError.invalidInput("Android emulator custom launchArgs must be forwarded via launchInstalledApp after boot.")
+            }
             resolvedDevice = try ensureBootedDevice(
                 requestedDevice: normalizedRequest,
                 host: host,
@@ -517,12 +523,14 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return Self.parsePhysicalADBDevices(from: out.stdoutString)
     }
 
-    private func resolveAndLaunchMainActivity(
+    package func resolveAndLaunchMainActivity(
         serial: String,
         bundle: String,
         host: String?,
-        reverifyAVDName: String?
+        reverifyAVDName: String?,
+        launchArgs: [String] = []
     ) throws {
+        let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
         let intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", bundle]
         let resolve = try buildADBCommand(device: serial,
             args: ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent, host: host)
@@ -541,9 +549,12 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
               component.dropFirst(bundle.count + 1).wholeMatch(of: /[.]?[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*/) != nil else {
             throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
         }
-        let launch = try buildADBCommand(device: serial,
-            args: ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                   "-c", "android.intent.category.LAUNCHER", "-n", String(component)], host: host)
+        var startArgs = ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                         "-c", "android.intent.category.LAUNCHER", "-n", String(component)]
+        if !validArgs.isEmpty {
+            startArgs.append(contentsOf: validArgs.map(SSHCommandBuilder.shellQuote))
+        }
+        let launch = try buildADBCommand(device: serial, args: startArgs, host: host)
         let receipt = try executor.executeChecked(launch)
         guard receipt.stdoutString.split(whereSeparator: \.isNewline).contains("Status: ok") else {
             throw LiveRuntimeError.ioFailed("Android did not confirm the declared app launch.")
@@ -552,7 +563,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
     /// Resolve only the manifest package's main activity. Android may reject
     /// implicit launcher intents, so validate the class before explicit launch.
-    package func launchInstalledApp(_ live: LiveSession, selection: String, app: String) throws {
+    package func launchInstalledApp(_ live: LiveSession, selection: String, app: String, launchArgs: [String] = []) throws {
         let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
         guard live.platform == .android, live.host == "local", let serial = live.device,
               Self.isEmulatorSerial(serial), live.metadata["serial"] == serial,
@@ -561,7 +572,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
               queryRunningAVDName(serial: serial, host: nil) == name else {
             throw LiveRuntimeError.invalidInput("Android emulator or application binding changed before launch.")
         }
-        try resolveAndLaunchMainActivity(serial: serial, bundle: bundle, host: nil, reverifyAVDName: name)
+        try resolveAndLaunchMainActivity(serial: serial, bundle: bundle, host: nil, reverifyAVDName: name, launchArgs: launchArgs)
     }
 
     public func buildDeepLinkCommand(device: String?, url: String, host: String?) throws -> RuntimeCommandSpec {

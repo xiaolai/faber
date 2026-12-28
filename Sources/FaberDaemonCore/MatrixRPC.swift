@@ -10,8 +10,12 @@ extension DaemonRouter {
     }
 
     /// The manifest describes an explicit set of cells. Filters may only narrow
-    /// that set. Never start a guest or run build/install/seed commands here.
-    func matrix(_ value: JSONValue) throws -> JSONValue {
+    /// that set. Never start a guest or run build/install commands here; declared
+    /// fixture.seed hooks run isolated before capture and fail closed.
+    func matrix(
+        _ value: JSONValue,
+        executeSeed: (RuntimeCommandSpec, Int, String?) throws -> Int32 = ManifestHookRunner.runSeedHook
+    ) throws -> JSONValue {
         let allowed = ["manifestPath", "targets", "scenarios", "routes"]
         guard case .object(let fields) = value, fields.keys.allSatisfy(allowed.contains),
               let request = try? value.decode(MatrixRequest.self),
@@ -62,11 +66,12 @@ extension DaemonRouter {
 
             let sessions = candidates[scenario.target] ?? []
             let fixture = scenario.fixture.flatMap { manifest.fixtures[$0]?[scenario.target] }
+            let seedData = scenario.fixture.flatMap { binding.fixtures?[$0]?.seedData }
             let reason: String?
             let sessionStatus = faber_observe_matrix_session_v1(sessions.isEmpty, sessions.count > 1,
                 sessions.first?.platform == target.platform, target.desktop.map { sessions.first?.device == $0.defaultDevice } ?? true)
             let settings = faber_observe_matrix_settings_v1(scenario.contrast != nil || scenario.locale != nil || scenario.textScale != nil,
-                scenario.fixture != nil, fixture?.seed != nil || scenario.fixture.flatMap { binding.fixtures?[$0]?.seedData } != nil,
+                scenario.fixture != nil, fixture?.seed != nil || seedData != nil,
                 fixture?.ready != nil)
             switch (sessionStatus, settings) {
             case (1, _): reason = "TARGET_OFFLINE"
@@ -74,7 +79,35 @@ extension DaemonRouter {
             case (3, _): reason = "PLATFORM_MISMATCH"
             case (4, _): reason = "DESKTOP_MISMATCH"
             case (_, 1): reason = "UNSUPPORTED_SETTINGS"
-            case (_, 2): reason = "UNSUPPORTED_FIXTURE"
+            case (_, 2):
+                if let seedCommand = fixture?.seed {
+                    switch ManifestHookRunner.validate(
+                        hook: seedCommand,
+                        root: url.deletingLastPathComponent(),
+                        allowTarget: true,
+                        seedData: seedData
+                    ) {
+                    case .failure(let failure):
+                        reason = failure.matrixErrorCode
+                    case .success(let spec):
+                        do {
+                            let exitCode = try executeSeed(spec, seedCommand.timeoutMs, seedData)
+                            if exitCode == 0 {
+                                cell["seedExecuted"] = .bool(true)
+                                reason = captureCell(&cell, scenario: scenario, session: sessions[0], target: target,
+                                                     binding: binding, fixtureReady: fixture?.ready, seedExecuted: true)
+                            } else {
+                                reason = "SEED_FAILED"
+                            }
+                        } catch let failure as ManifestHookRunner.HookFailure {
+                            reason = failure.matrixErrorCode
+                        } catch {
+                            reason = "SEED_FAILED"
+                        }
+                    }
+                } else {
+                    reason = "UNSUPPORTED_FIXTURE"
+                }
             default:
                 reason = captureCell(&cell, scenario: scenario, session: sessions[0], target: target,
                                      binding: binding, fixtureReady: fixture?.ready)
@@ -507,7 +540,7 @@ extension DaemonRouter {
 
     private func captureCell(_ cell: inout [String: JSONValue], scenario: FaberManifest.Scenario,
                              session: Session, target: FaberManifest.Target, binding: FaberManifest.Binding,
-                             fixtureReady: String?) -> String? {
+                             fixtureReady: String?, seedExecuted: Bool = false) -> String? {
         var fields: [String: JSONValue] = ["session": .string(session.session), "routeId": .string(scenario.route)]
         if let theme = scenario.theme { fields["theme"] = .string(theme.rawValue) }
         if let fixture = scenario.fixture { fields["fixture"] = .string(fixture) }
@@ -525,9 +558,15 @@ extension DaemonRouter {
             let capture = sessions?.webCapture(session: session.session)
             let requested = sessions?.requestedWebURL(session: session.session)
             if !unverified.isEmpty {
-                guard unverified == ["fixture"], let name = scenario.fixture, fixtureReady != nil,
-                      capture?.shot.captureId == observed.snapshot, capture?.shot.measurement?.fixture == name,
-                      let requested, observed.routeObserved == requested else { return "UNSUPPORTED_SETTINGS" }
+                let fixtureSatisfiedBySeed = seedExecuted &&
+                    (capture?.shot.measurement?.fixture == nil || capture?.shot.measurement?.fixture == scenario.fixture)
+                guard unverified == ["fixture"], let name = scenario.fixture,
+                      fixtureSatisfiedBySeed || (fixtureReady != nil &&
+                          capture?.shot.captureId == observed.snapshot &&
+                          capture?.shot.measurement?.fixture == name &&
+                          requested != nil && observed.routeObserved == requested) else {
+                    return "UNSUPPORTED_SETTINGS"
+                }
             }
             cell["snapshot"] = .string(observed.snapshot)
             cell["epoch"] = .unsigned(observed.epoch)

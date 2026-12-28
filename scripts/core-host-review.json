@@ -450,9 +450,9 @@
     "sha256": "860d35c9e265274e367f5e48b1c5d7c272f0132668427f959ec33a6b787b4e50"
   },
   "Sources/FaberDaemonCore/AppRPC.swift": {
-    "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes.",
+    "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
     "role": "adapter",
-    "sha256": "e75e651be88755317bfafc9630a957422b8118b4370369aabef93a5ff6f6609d"
+    "sha256": "96b780108145050e18b3a529755e707472cab78ccad974d8009d62142eb27b65"
   },
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks. Reads and writes content-addressed bytes using native file descriptors with symlink/digest checks, fd-level maxBytes bounds (readAll/readRegularFile/readRegularFilePrefix), and EINTR retry (#3418).",
@@ -560,9 +560,9 @@
     "sha256": "6e938b8517eb35f94ba33cebd24c65b7d51bbe5edb272338a99ad38b1bffed9f"
   },
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
-    "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks.",
+    "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks. Executes declared fixture.seed hooks via ManifestHookRunner before capture with fail-closed error codes and redacted receipts (#3478).",
     "role": "adapter",
-    "sha256": "f1ddf1ae4a06c8319dd88f32d8ce317ef0d82831007ff52a985d57024592b05f"
+    "sha256": "1c0c79530b4191e297956412685f36c169519e1092f4e23703b67efde53941fd"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
     "reason": "Owns synchronized socket queues and native timers; increments shmFramesSent/shmBytesAvoidedOnSocket/socketFallbackFrames strictly after successful enqueue (Wave C, #3290).",
@@ -685,9 +685,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4).",
+    "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4). Runtime session lifecycle forwarding launchArgs on supported runners via simctl/devicectl/adb/open/cleanLaunch and failing closed on unsupported runners (#3478).",
     "role": "adapter",
-    "sha256": "6b4a62f2248cb86feec4d91fdc4627655e116c690f8ab4afaf157b454594c554"
+    "sha256": "d5cffba3ea9fb6e30db04ee4a9f9c8523ae99d43895db1405e29137d871c64bc"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1400,9 +1400,9 @@
     "sha256": "97ffb089fa0480af4d620257955db2f486a39051fd3b01d796567a8573ff507c"
   },
   "Sources/FaberProtocol/FaberManifest.swift": {
-    "reason": "Codable project records including additive optional Target.serve loopback hook and file reads; Rust validates manifest rules and serve safety invariants.",
+    "reason": "Codable project records including additive optional Target.serve loopback hook and file reads; Rust validates manifest rules and serve safety invariants. Strict schema/manifest decoding and Rust validation delegation; rejects NUL bytes in Target.launchArgs (#3478).",
     "role": "contract",
-    "sha256": "84536b53beefa2a6c557926a0c41243bc4e9f4dad3e3e9344bc106fd88a4807f"
+    "sha256": "74867514b0819130fbbff239a658130a62b118ae92385778e83ed2d35d48b682"
   },
   "Sources/FaberProtocol/FaberManifestResilient.swift": {
     "reason": "Partial-load manifest adapter that isolates invalid optional platform sections (e.g. incomplete Linux toolkit pair) while preserving fail-closed strict FaberManifest.load for gates.",
@@ -1640,19 +1640,19 @@
     "sha256": "669233932448a44c53df2a5e95f3913ada57863f3dfd1869efb3ec177391dc80"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232). Propagate throwing escapeForADBInputText control-char rejections (#3409).",
+    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232). Propagate throwing escapeForADBInputText control-char rejections (#3409). Android adapter forwarding shell-quoted launchArgs on adb shell am start and failing closed when bundleId is absent (#3478).",
     "role": "adapter",
-    "sha256": "c222f458982de948d5bc13294abd55ae185add64dbb9c88cdc8bbda28550e839"
+    "sha256": "47e8f0bb584cbb0389313942c91d5baf45c83b04c10204d262e628911d58ad17"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232). Single-quote inputText and reject CR/LF, and append/parse fail-closed __FABER_RC__ exit marker on posture shell commands (#3409).",
+    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232). Single-quote inputText and reject CR/LF, and append/parse fail-closed __FABER_RC__ exit marker on posture shell commands (#3409). HarmonyOS adapter failing closed when custom launchArgs are supplied during session start (#3478).",
     "role": "adapter",
-    "sha256": "4ca7cc885b53c518121f54fb8cc48acde61f68522c58759cf230add51ccfdbd7"
+    "sha256": "8c642908f6f4a9a420bbb5b400f70adfd24ba1c915df8a9d7ca56b2c4f98e078"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery.",
+    "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery. iOS adapter forwarding validated launchArgs via devicectl -- args on physical devices and failing closed on unforwarded simulator startup (#3478).",
     "role": "adapter",
-    "sha256": "f2ecdb2ad7caf98a87c23c4836972884ce50b4d4330add87fa9d4c12632aa0cc"
+    "sha256": "5f44761d24d07a569ae9e06e18e780870c488d54beafd9a4196cbe627e8b9fd6"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1660,9 +1660,9 @@
     "sha256": "5a3603be8c7b6280b313a7aa30ca76a80a6838a5988138ddc32108bda4e39aa5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219). Treat GTK4 AT-SPI2 SENSITIVE widgets as enabled, apply Wayland window offsets, and provide AT-SPI2 do_action click fallback (#3232).",
+    "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219). Treat GTK4 AT-SPI2 SENSITIVE widgets as enabled, apply Wayland window offsets, and provide AT-SPI2 do_action click fallback (#3232). Linux adapter failing closed when custom launchArgs are supplied during session start (#3478).",
     "role": "adapter",
-    "sha256": "642ad075faf992ad10f75c8602368267bbf3719f7490e0cc20bf3cc7db55be23"
+    "sha256": "5c15baeb5310d685d02d655a48d82dfff2f26f69f6b061ba75e1126882ddc651"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1670,19 +1670,19 @@
     "sha256": "53c0501fc20175b953c620e10a3eaeab4a7b23d8f88521f795603706fb4fc899"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
-    "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects. Terminate/reap Tart launch handle on timeout/failure, scope stop(session:) strictly to vz-vm vmName without default fallback (throwing missingTool when tart is unavailable), and require explicit per-request allowHostWindow (#3409).",
+    "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects. Terminate/reap Tart launch handle on timeout/failure, scope stop(session:) strictly to vz-vm vmName without default fallback (throwing missingTool when tart is unavailable), and require explicit per-request allowHostWindow (#3409). macOS adapter forwarding validated launchArgs via open --args on explicit local-window mode and failing closed on remote/guest startup (#3478).",
     "role": "adapter",
-    "sha256": "5f03b0c9f3484d34ed9c99b1b7a8111cfad9e7bbf1e2de9d8dd3876e7d8bbf69"
+    "sha256": "65cf6f203634cda66d8c339687a4894719c6a182a74983b871ffcdd2a9266055"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
-    "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
+    "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074). Web adapter failing closed when custom launchArgs are supplied (#3478).",
     "role": "adapter",
-    "sha256": "3c3fc047910e444f74e403799ff90a02b66548dff0a62bf776eb01b4e6df39ca"
+    "sha256": "d03ebe90bd7ceffb3bc7e042ae500691a9bbf15e2da870801ada0022e0f377f7"
   },
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
-    "reason": "QEMU and guest agent observations/commands including optional foregroundApp/foregroundWindowTitle health, start, and foreground query support (#3219). Rust checks agent proof, host isolation and reuse.",
+    "reason": "QEMU and guest agent observations/commands including optional foregroundApp/foregroundWindowTitle health, start, and foreground query support (#3219). Rust checks agent proof, host isolation and reuse. Windows adapter failing closed when custom launchArgs are supplied during session start (#3478).",
     "role": "adapter",
-    "sha256": "c8f78baeafb0cc17be70699aeb80916787c67380ec8ede930b1e5b69fc138d33"
+    "sha256": "827d1fa16ed483336cfcfe7e531c7600d3820bfe0af17c1fc74b30f143b95de6"
   },
   "Sources/FaberRuntime/BehavioralParityHarness.swift": {
     "reason": "Loads behavioral parity fixtures, validates crosswalk contract IDs, and delegates verdict/coverage math to core/ffi T2 kernels and LiveFlowRunner.",
@@ -1810,9 +1810,9 @@
     "sha256": "301c9e4825cbbafe873ddc99dfa9c404da5acae9335388787bd0bad869b6527f"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
-    "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",
+    "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring. Adapter protocol and option models carrying optional launchArgs (#3478).",
     "role": "adapter",
-    "sha256": "11cdbcdb127e0b29f556a2dd651a337cdcbea59e791cb32dcb056e04885afdb8"
+    "sha256": "47035eab24bc777d91b26f0f7cbca4e2fabc5837f625820a3c4afe6e0b8d7727"
   },
   "Sources/FaberRuntime/LiveWallStateStore.swift": {
     "reason": "Reads and atomically publishes live state using Rust binding, failure and recovery decisions.",
@@ -1935,9 +1935,9 @@
     "sha256": "810bdb9b7f926dad05f17e9b3f4a8ee03580c214c14694d0ca16d8c1141ab5d8"
   },
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
-    "reason": "Command/SSH runner with optional timeout and sub-second formatting (#3182). Add TartLaunchHandle terminate/reap handle and reject control chars (incl. CR/LF/TAB) while escaping braces in escapeForADBInputText (#3409).",
+    "reason": "Command/SSH runner with optional timeout and sub-second formatting (#3182). Add TartLaunchHandle terminate/reap handle and reject control chars (incl. CR/LF/TAB) while escaping braces in escapeForADBInputText (#3409). Safe command/SSH wrapper and input sanitizers including validateLaunchArguments rejecting NUL bytes (#3478).",
     "role": "adapter",
-    "sha256": "3f9df3a5f8cfd0a698194bc94b6e0279984789ae77274779b0bd44bdfd2d200e"
+    "sha256": "f61b374fc4664a9320df59de31cb0a120a4436672a2c2a85afeee727586e667e"
   },
   "Sources/FaberRuntime/Serve/LoopbackServeManager.swift": {
     "reason": "Pure POSIX 127.0.0.1 static file HTTP server and managed argv subprocess lifecycle helper with realpath containment and deterministic teardown.",

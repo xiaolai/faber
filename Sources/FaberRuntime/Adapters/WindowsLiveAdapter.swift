@@ -298,6 +298,9 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        guard options.launchArgs?.isEmpty != false else {
+            throw LiveRuntimeError.invalidInput("Windows runner does not support custom launchArgs during session start.")
+        }
         let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let rawHost = normalizedRemoteHost(options.host)
         let sshSpec: SSHConnectionSpec?

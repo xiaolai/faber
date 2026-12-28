@@ -93,7 +93,7 @@ struct AppRPCTests {
         guard case .object(let reply) = result else { Issue.record("Missing build receipt"); return }
         #expect(reply["ok"] == .bool(false))
         #expect(reply["exitCode"] == .integer(42))
-        for payload in [request("install"), request("seed", fixture: "seeded"), request("build", target: "phone")] {
+        for payload in [request("install"), request("build", target: "phone")] {
             #expect(throws: JSONRPCError.self) {
                 try router.app(payload) { _, _ in
                     Issue.record("Unsafe command reached host")
@@ -101,6 +101,25 @@ struct AppRPCTests {
                 }
             }
         }
+        let seedReply = try router.app(
+            request("seed", fixture: "seeded"),
+            execute: { _, _ in
+                Issue.record("Seed hook should execute via executeSeed, not execute")
+                return 0
+            },
+            executeSeed: { command, timeout, seedData in
+                #expect(command.executable == "seed")
+                #expect(command.workingDirectory == root.resolvingSymlinksInPath().path)
+                #expect(timeout == 100)
+                #expect(seedData == nil)
+                return 17
+            }
+        )
+        guard case .object(let seedReceipt) = seedReply else { Issue.record("Missing seed receipt"); return }
+        #expect(seedReceipt["ok"] == .bool(false))
+        #expect(seedReceipt["exitCode"] == .integer(17))
+        #expect(seedReceipt["commands"] == .array([.string("manifest.seed")]))
+        #expect(seedReceipt["detail"] == .string("Command failed."))
         let yaml = try String(contentsOf: manifest, encoding: .utf8)
         for (old, new) in [("npm", "VAR=value"), ("1300", "3600001"), ("npm", #"npm\u0000"#)] {
             try yaml.replacingOccurrences(of: old, with: new).write(to: manifest, atomically: true, encoding: .utf8)
@@ -111,6 +130,125 @@ struct AppRPCTests {
                 }
             }
         }
+    }
+
+    @Test("Target launchArgs are forwarded after on: target seed hooks and rejected on unsupported platforms")
+    func launchArgsAndPreLaunchSeed() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let surface = Surface(image: root.appendingPathComponent("frame.png"))
+        let router = try DaemonRouter(paths: DaemonPaths(rootURL: root), runtime: surface)
+        let secret = "loopback-token-never-log"
+        let seedDataSecret = "seed-secret-never-log"
+        let scriptURL = root.appendingPathComponent("seed.sh")
+        let markerURL = root.appendingPathComponent("seed-marker.txt")
+        let envDumpURL = root.appendingPathComponent("seed-env.txt")
+        try """
+        #!/bin/sh
+        printf '%s\n' "${FABER_SEED_DATA:-}" > "\(markerURL.path)"
+        printf 'HOME=%s\nTMPDIR=%s\nFABER_HOME=%s\nFABER_SEED_DIR=%s\nHOST_SECRET=%s\n' "$HOME" "$TMPDIR" "$FABER_HOME" "$FABER_SEED_DIR" "${FABER_TEST_SECRET:-unset}" > "\(envDumpURL.path)"
+        exit "${1:-0}"
+        """.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        try """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets:
+          native:
+            platform: macos
+            app: com.example.native
+            launchArgs: ["--loopback-port", "18432", "--token", "\(secret)"]
+          webCustom:
+            platform: web
+            app: "http://127.0.0.1:3000"
+            launchArgs: ["--loopback-port", "18432"]
+        fixtures:
+          okSeed:
+            native: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+          failSeed:
+            native: {seed: {on: target, argv: ["./seed.sh", "9"], timeoutMs: 2000}}
+          timeoutSeed:
+            native: {seed: {on: target, argv: ["/bin/sleep", "2"], timeoutMs: 120}}
+          webSeed:
+            webCustom: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+        routes:
+          home:
+            title: Home
+            native:
+              open: /home
+              fixtures:
+                okSeed: {seedData: "\(seedDataSecret)"}
+            webCustom: {open: /home}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+
+        _ = try router.ledger.startSession(targetId: "native", platform: .macos, manifestPath: manifest.path)
+        _ = try router.ledger.startSession(targetId: "webCustom", platform: .web, manifestPath: manifest.path)
+
+        // Unsupported platform fails closed without executing seed or applyTarget.
+        #expect(throws: JSONRPCError.self) {
+            try router.app(
+                request("launch", target: "webCustom", route: "home", fixture: "webSeed"),
+                executeSeed: { _, _, _ in
+                    Issue.record("Seed must not run for unsupported launchArgs platform")
+                    return 0
+                },
+                launchTarget: { _, _, _ in
+                    Issue.record("Unsupported platform must not launch")
+                }
+            )
+        }
+        #expect(surface.applied.withLock { $0.isEmpty })
+
+        // Pre-launch seed failure aborts launch and applyTarget cleanly.
+        let failReply = try router.app(
+            request("launch", target: "native", route: "home", fixture: "failSeed"),
+            launchTarget: { _, _, _ in
+                Issue.record("Target must not launch when seed hook fails")
+            }
+        )
+        guard case .object(let failObj) = failReply else { Issue.record("Missing fail seed receipt"); return }
+        #expect(failObj["ok"] == .bool(false))
+        #expect(failObj["exitCode"] == .integer(9))
+        #expect(surface.applied.withLock { $0.isEmpty })
+
+        // Pre-launch seed timeout fails closed without launching.
+        #expect(throws: JSONRPCError.self) {
+            try router.app(
+                request("launch", target: "native", route: "home", fixture: "timeoutSeed"),
+                launchTarget: { _, _, _ in
+                    Issue.record("Target must not launch when seed hook times out")
+                }
+            )
+        }
+
+        // Successful seed runs in isolated temp dir, then launchArgs are forwarded verbatim, and receipt redacts secrets.
+        let events = Mutex<[String]>([])
+        let okReply = try router.app(
+            request("launch", target: "native", route: "home", fixture: "okSeed"),
+            launchTarget: { target, _, args in
+                #expect(target.platform == .macos)
+                #expect(args == ["--loopback-port", "18432", "--token", secret])
+                let marker = try String(contentsOf: markerURL, encoding: .utf8)
+                #expect(marker.trimmingCharacters(in: .whitespacesAndNewlines) == seedDataSecret)
+                events.withLock { $0.append("launched") }
+            }
+        )
+        #expect(events.withLock { $0 } == ["launched"])
+        #expect(surface.applied.withLock { $0.count } == 1)
+        let encoded = String(decoding: try JSONEncoder().encode(okReply), as: UTF8.self)
+        #expect(!encoded.contains(secret))
+        #expect(!encoded.contains(seedDataSecret))
+        let envDump = try String(contentsOf: envDumpURL, encoding: .utf8)
+        let envMap = Dictionary(uniqueKeysWithValues: envDump.split(separator: "\n").compactMap { line -> (String, String)? in
+            guard let eq = line.firstIndex(of: "=") else { return nil }
+            return (String(line[..<eq]), String(line[line.index(after: eq)...]))
+        })
+        let seedDir = try #require(envMap["FABER_SEED_DIR"])
+        #expect(envMap["HOME"] == seedDir)
+        #expect(envMap["TMPDIR"] == seedDir)
+        #expect(envMap["FABER_HOME"] == seedDir + "/.faber")
+        #expect(envMap["HOST_SECRET"] == "unset")
+        #expect(!FileManager.default.fileExists(atPath: seedDir))
     }
 
     private final class Surface: SessionRuntime {
@@ -132,7 +270,7 @@ struct AppRPCTests {
             let frame = try InspectFrame(clean: .init(image: image.path, px: [1, 1]), unit: .csspx,
                                          toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
             return try InspectObservation(session: session.session, epoch: session.epoch, snapshot: "p\(session.epoch)",
-                revision: session.epoch, platform: .web, routeObserved: route.withLock { $0 }, frame: frame,
+                revision: session.epoch, platform: session.platform, routeObserved: route.withLock { $0 }, frame: frame,
                 nodes: [], consistency: .instrumented, settle: .stable)
         }
     }

@@ -66,6 +66,7 @@ struct FaberManifestTests {
         ("0.12, 0.03", "-1, 0.03"), ("0.12, 0.03", "1, 0.03"),
         ("0.12, 0.03", "0.12"), ("textScale: 1.0", "textScale: 0"),
         ("timeoutMs: 5000", "timeoutMs: -2"), ("[node, seed.mjs]", "[]"),
+        (#""--es", "mode", "harness""#, #""--es", "mode\u0000bad", "harness""#),
         ("cwd: \"web\"", "shell: true"), ("fixture: populated", "fixture: unknown"),
         ("target: webDesktop", "target: typo"), ("androidFold: {open:", "typo: {open:"),
     ])

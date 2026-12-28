@@ -120,6 +120,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        let launchArgs = try options.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
         let rawRequested = options.device?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let isExplicitPhysical = rawRequested.hasPrefix("physical:")
         let machinesDoc = MachinesRegistry.loadOrDefault().document
@@ -157,9 +158,11 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let safeUDID = try RuntimeInputSanitizer.validateDeviceIdentifier(physical.hardwareUDID ?? physical.udid)
             var commands: [String] = []
             if let bundle {
-                let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host)
+                let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host, launchArgs: launchArgs)
                 commands.append(launchSpec.displayString)
                 try executor.executeChecked(launchSpec)
+            } else if !launchArgs.isEmpty {
+                throw LiveRuntimeError.invalidInput("iOS custom launchArgs require a target bundle identifier.")
             }
             var metadata: [String: String] = [
                 "deviceTransport": DeviceTransport.devicectl.rawValue,
@@ -186,6 +189,9 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
         }
         var executedCommands: [String] = []
+        guard launchArgs.isEmpty else {
+            throw LiveRuntimeError.invalidInput("iOS Simulator custom launchArgs must be forwarded via simctl launch after boot.")
+        }
         let targetDevice = try ensureBootedSimulator(
             requestedDevice: options.device,
             posture: options.posture,
@@ -709,12 +715,18 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    public func buildPhysicalLaunchCommand(udid: String, bundleId: String, host: String?) throws -> RuntimeCommandSpec {
+    public func buildPhysicalLaunchCommand(udid: String, bundleId: String, host: String?, launchArgs: [String] = []) throws -> RuntimeCommandSpec {
         let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(udid)
         let safeBundle = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
+        var arguments = ["devicectl", "device", "process", "launch", "--device", safeDevice, safeBundle]
+        if !validArgs.isEmpty {
+            arguments.append("--")
+            arguments.append(contentsOf: validArgs)
+        }
         let local = RuntimeCommandSpec(
             executable: "xcrun",
-            arguments: ["devicectl", "device", "process", "launch", "--device", safeDevice, safeBundle]
+            arguments: arguments
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

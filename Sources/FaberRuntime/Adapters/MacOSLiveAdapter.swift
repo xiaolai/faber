@@ -356,6 +356,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.isEmpty ? nil : $0 }
             .map(RuntimeInputSanitizer.validateBundleIdentifier)
+        let launchArgs = try options.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
 
         let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
             opMutates: false,
@@ -368,6 +369,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             permitted: hostDecision == .host
         )
         if target == .remote, let host {
+            guard launchArgs.isEmpty else {
+                throw LiveRuntimeError.invalidInput("Remote macOS attach does not support custom launchArgs.")
+            }
             // Remote macOS build mini offload: verify reachability via `sw_vers -productVersion`.
             let pingSpec = try buildRemoteAttachCommand(host: host)
             let out = try executor.execute(pingSpec)
@@ -401,7 +405,16 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
 
         // Explicit opt-in ONLY: allowHostWindow (--allow-host-window) targets local host desktop windows.
         if target == .host {
-            if let cleanBundleId {
+            if !launchArgs.isEmpty {
+                guard let cleanBundleId else {
+                    throw LiveRuntimeError.invalidInput("macOS custom launchArgs require a target bundle identifier.")
+                }
+                guard (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil else {
+                    throw LiveRuntimeError.invalidInput("Target app '\(cleanBundleId)' is already running; quit it before launching with custom launchArgs.")
+                }
+                let activateSpec = try buildActivateBundleCommand(bundleId: cleanBundleId, host: nil, launchArgs: launchArgs)
+                try executor.executeChecked(activateSpec)
+            } else if let cleanBundleId {
                 if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
                    let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
                     _ = try? executor.execute(activateSpec)
@@ -428,6 +441,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         // Default local-first isolated macOS VM (`tart` / Virtualization.framework); NEVER hijack host desktop.
+        guard launchArgs.isEmpty else {
+            throw LiveRuntimeError.invalidInput("macOS guest VM startup requires RuntimeSessions cleanLaunch to forward custom launchArgs.")
+        }
         let prober = ToolProber(executor: executor)
         guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
             throw LiveRuntimeError.invalidInput(Self.noLocalVMProvisionedMessage)
@@ -1079,11 +1095,17 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    public func buildActivateBundleCommand(bundleId: String, host: String?) throws -> RuntimeCommandSpec {
+    public func buildActivateBundleCommand(bundleId: String, host: String?, launchArgs: [String] = []) throws -> RuntimeCommandSpec {
         let cleanBundleId = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
+        var arguments = ["--env", "FABER_CAPTURE=1", "-b", cleanBundleId]
+        if !validArgs.isEmpty {
+            arguments.append("--args")
+            arguments.append(contentsOf: validArgs)
+        }
         let local = RuntimeCommandSpec(
             executable: "/usr/bin/open",
-            arguments: ["--env", "FABER_CAPTURE=1", "-b", cleanBundleId]
+            arguments: arguments
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

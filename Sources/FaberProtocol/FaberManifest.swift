@@ -329,6 +329,9 @@ extension FaberManifest.Target {
         build = try c.decodeIfPresent(FaberManifest.Command.self, forKey: .build)
         install = try c.decodeIfPresent(FaberManifest.Command.self, forKey: .install)
         launchArgs = try c.decodeIfPresent([String].self, forKey: .launchArgs)
+        if launchArgs?.contains(where: { $0.contains("\0") }) == true {
+            throw ManifestError("launchArgs must not contain NUL bytes")
+        }
         serve = try c.decodeIfPresent(FaberManifest.Serve.self, forKey: .serve)
     }
 }

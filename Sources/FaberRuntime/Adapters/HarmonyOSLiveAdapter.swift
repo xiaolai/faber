@@ -114,6 +114,9 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     }
 
     func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
+        guard options.launchArgs?.isEmpty != false else {
+            throw LiveRuntimeError.invalidInput("HarmonyOS runner does not support custom launchArgs during session start.")
+        }
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let selector = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
