@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "7e98c2d0a2e797fab22a1bf2d0e847569a23451208cfbff13e53511ea801bb8c"
+    "sha256": "65c7daf1bf2d22302355f8755ec704681a46db0ceb80eca4c50fcd13cf1f279b"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -27,7 +27,7 @@
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
     "role": "presentation",
-    "sha256": "abb77c7a2347e1a0b29bd2e3c631eb15e713e1804ce5ab220416ecce7fe5ad3b"
+    "sha256": "c37670094b25647f09a1e778898005edaa7a1dba4f2a47ea9ac6da731245d79b"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
     "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, and coordinates daemon update safety/paths strictly via FaberDaemonUpdateProviding (Wave C, #3290).",
@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "7aca2fb9540e7d5043c625443569b718fdfc4a5def5b857538a6920de8fc07ce"
+    "sha256": "df6b1501d44d7a60a296c07ee74db01c3772c28963dd7e31dbfdf22d12d9648e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -942,7 +942,7 @@
   "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift": {
     "reason": "Pure 3-column SwiftUI workspace shell extracted from FaberApp.swift so host and plugin previews share one implementation.",
     "role": "presentation",
-    "sha256": "d1793b6791888d90ff78660b10cfe97053517f6af3f8b804a0dbcae1ac33d4d9"
+    "sha256": "903620ed638c5b8fe2c935b2863dcf1ac3e879b5a4d3e4fc71cfa23d41c85531"
   },
   "Sources/FaberPluginHostUI/Shell/FaberStageGeometryCalculator.swift": {
     "reason": "Restored window geometry, live canvas scaling and display readouts.",
@@ -2162,7 +2162,7 @@
   "Sources/FaberStageRenderer/FaberStageSwiftUIRenderer.swift": {
     "reason": "Pure declarative macOS 26/27 SwiftUI renderer for all 22 stage.mock.v1 native control kinds.",
     "role": "presentation",
-    "sha256": "94b6515b3bbdf3ad2397546f91d4d7f47d75c7a7d2b4251821278d89afd834b7"
+    "sha256": "d35120295b33daef00e346649b87646aea6ceead179de4dee66c23756882a3d4"
   },
   "Sources/FaberStageRenderer/FaberStageTokens.swift": {
     "reason": "Centralized layout, radius, typography, and opacity design tokens for FaberStage.",
@@ -2172,7 +2172,7 @@
   "Sources/FaberStageUI/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "c3e9c221abbcc811542410bd9c417bef4deb647434b6350dd763cbed474e3439"
+    "sha256": "af73dacdbaf65257b205832616a445ca8f1b8483922e7d46c5711b293af46b16"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",
