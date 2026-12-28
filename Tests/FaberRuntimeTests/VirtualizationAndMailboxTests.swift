@@ -1102,6 +1102,8 @@ struct VirtualizationAndMailboxTests {
         #expect(bundledLinuxYAML?.hasSuffix("stacks/linux/faber-linux.yaml") == true)
         let linuxSetup = try vmManager.setup(platform: .linux)
         #expect(linuxSetup.commands.contains { $0.contains("stacks/linux/faber-linux.yaml") })
+        // Release the mock Linux reservation before setting up the mock Windows VM so 32 GiB hosts stay under the 60% RAM ceiling.
+        vmManager.releaseGovernorWorkload(platform: .linux, name: LocalVMManager.defaultVMName(for: .linux))
         let firmwareDir = tmpRoot.appending(path: "windows")
         try FileManager.default.createDirectory(at: firmwareDir, withIntermediateDirectories: true)
         for name in ["AAVMF_CODE.ms.fd", "AAVMF_VARS.ms.fd"] {
