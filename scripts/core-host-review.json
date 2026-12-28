@@ -455,9 +455,9 @@
     "sha256": "e75e651be88755317bfafc9630a957422b8118b4370369aabef93a5ff6f6609d"
   },
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
-    "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks.",
+    "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks. Reads and writes content-addressed bytes using native file descriptors with symlink/digest checks, fd-level maxBytes bounds (readAll/readRegularFile/readRegularFilePrefix), and EINTR retry (#3418).",
     "role": "adapter",
-    "sha256": "a3ecf794d5cf2e57112d1d0a35dc08affa42346183da15fe1b07a4b3812add2b"
+    "sha256": "4b8e2c82e8c929066d9450610082743ba7c2923e5e885878d7e4e135b7322d10"
   },
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
@@ -465,9 +465,9 @@
     "sha256": "f71146a755e9ec9746c359f1ec11a5c1d34311aa87d94cbc7e54260b4a4b6ddf"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
-    "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
+    "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290). Fail-closed BladePacketMailbox staging (reject missing/symlink/nested S_IFLNK paths, openat O_NOFOLLOW + fstat S_IFREG + fdopendir + DirID cycle guard + bounded 0o400 copy) alongside Seatbelt sandbox runner (#3418).",
     "role": "adapter",
-    "sha256": "a952f549e35cd77e04d1c71eea0703b76db32d899bbcb53fb736237d1856d875"
+    "sha256": "8effa44fa6ffb7f52f5b08902b022dc0058ce496e0711f76bac59539a7e05719"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
@@ -515,9 +515,9 @@
     "sha256": "f68bd738327505381f6b040352721dd517053f76c945fd7f9933f4ad3e6f6b7e"
   },
   "Sources/FaberDaemonCore/FaberDaemonClient.swift": {
-    "reason": "Unix RPC client preserving non-zero JSON-RPC error envelopes (#3182). Preserve structured non-retryable error codes and retryable flags from faberd (#3232).",
+    "reason": "Unix RPC client preserving non-zero JSON-RPC error envelopes (#3182). Preserve structured non-retryable error codes and retryable flags from faberd (#3232). Unix RPC client with inode-tracked UnixSocketPool eviction across server restarts and pool drain on recycled socket failure (#3418).",
     "role": "transport",
-    "sha256": "3fa84d8277663526423b16f65a8c5ffc42740c34201357693c82acfeb828204b"
+    "sha256": "9e3c180889ab0b035add0b08a9a710e48df29b96e4251d8b8fca44438f5d095d"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "RPC dispatch including `review.v2.run`, read-only capped `artifact.read` CAS blob endpoint, `blade.evict`, and `blade.worker.pid` (Wave C, #3290).",
@@ -660,9 +660,9 @@
     "sha256": "10a2c04f70618189bfc0907bec43ba14bef7a9e630718f965e006dfe9ac8e1f1"
   },
   "Sources/FaberDaemonCore/ReviewServeServer.swift": {
-    "reason": "Loopback 127.0.0.1 HTTP/Range streaming bridge with constant-time 256-bit bearer auth, strict CSP sandbox shell, and MochieAnchorChip event endpoints.",
+    "reason": "Loopback 127.0.0.1 HTTP/Range streaming bridge with constant-time 256-bit bearer auth, strict CSP sandbox shell, and MochieAnchorChip event endpoints. Loopback 127.0.0.1 HTTP/Range bridge with bounded concurrent client queue, SO_NOSIGPIPE/timeouts, EINTR retry, setCancelHandler close, HTTP 413 >1MiB/overflow, and lowercase-only hex digest validation (#3418).",
     "role": "transport",
-    "sha256": "d030d43d972ae3f4e0337f86ba7a04b8fd3dd058018871c66bfd8ea50025acc3"
+    "sha256": "91be5c00073572d03cdb219f2d492751694a3ad039ecb99ef84c64efc4bf531a"
   },
   "Sources/FaberDaemonCore/ReviewStatement.swift": {
     "reason": "Maps statement identifiers to the SQL text supplied by Rust.",
@@ -675,9 +675,9 @@
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
-    "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
+    "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290). Routes readArtifactBlob through bounded ArtifactStore.read, unifies tallyCheckCounts across open/inspect/attention/approve, hardens mutable reads with O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC + fstat, and keeps packetless .icon outputId parity (#3418).",
     "role": "adapter",
-    "sha256": "dbc0ae37d5744d991eebed5ddc79c3c4d1b6e175dfaa4c064cecfdac539b7082"
+    "sha256": "b85b48648f5dc7496b058f9801b9add1a4e1edf20ce71719dce6b3b12e931c54"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -1565,9 +1565,9 @@
     "sha256": "11b57c0ae26a37779e35402585553a1a427c234a7b8b62d5566ce72d8b778d7e"
   },
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
-    "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
+    "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286). Clamps ReviewCheckReceiptV2 blocking/advisory >= 0 in init and decoder alongside ReviewFindingV2 disambiguation (#3418).",
     "role": "contract",
-    "sha256": "c2284f369296f9e1c2a994aefaaa2c5d984ee1020e96073327b37b42e6d247c7"
+    "sha256": "e838123238720ce0248d35934ef0c61c1a7a1f4c7f9ecff92045732ef24f5813"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",

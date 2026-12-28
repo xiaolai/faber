@@ -88,16 +88,45 @@ public enum ReviewBundleManifestDigest {
 
         var totalBytes: UInt64 = 0
         var manifestFiles: [ReviewBundleManifestFileV1] = []
+        var buffer = [UInt8](repeating: 0, count: 65_536)
         for entry in collected {
+            let fd = open(entry.entryURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { return nil }
+            defer { close(fd) }
             var leafStat = stat()
-            guard lstat(entry.entryURL.path, &leafStat) == 0,
-                  (leafStat.st_mode & S_IFMT) == S_IFREG else { return nil }
-            let declaredSize = UInt64(max(leafStat.st_size, 0))
+            guard fstat(fd, &leafStat) == 0,
+                  (leafStat.st_mode & S_IFMT) == S_IFREG,
+                  leafStat.st_size >= 0 else { return nil }
+            let declaredSize = UInt64(leafStat.st_size)
             if let maxTotalBytes {
                 let (nextTotal, overflow) = totalBytes.addingReportingOverflow(declaredSize)
                 if overflow || nextTotal > maxTotalBytes { return nil }
             }
-            guard let data = try? Data(contentsOf: entry.entryURL) else { return nil }
+            var data = Data()
+            while true {
+                let toRead: Int
+                if let maxTotalBytes {
+                    let remaining = maxTotalBytes - totalBytes
+                    if UInt64(data.count) > remaining { return nil }
+                    let allowed = remaining - UInt64(data.count)
+                    toRead = allowed >= UInt64(buffer.count) ? buffer.count : Int(allowed) + 1
+                } else {
+                    toRead = buffer.count
+                }
+                let n = Darwin.read(fd, &buffer, toRead)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return nil
+                }
+                if n == 0 { break }
+                let (nextFileSize, fileOverflow) = UInt64(data.count).addingReportingOverflow(UInt64(n))
+                if fileOverflow { return nil }
+                if let maxTotalBytes {
+                    let (nextTotal, totalOverflow) = totalBytes.addingReportingOverflow(nextFileSize)
+                    if totalOverflow || nextTotal > maxTotalBytes { return nil }
+                }
+                data.append(contentsOf: buffer[0..<n])
+            }
             let actualSize = UInt64(data.count)
             let (nextTotal, overflow) = totalBytes.addingReportingOverflow(actualSize)
             if overflow { return nil }
@@ -382,8 +411,8 @@ public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
     ) {
         self.source = source
         self.status = status
-        self.blocking = blocking
-        self.advisory = advisory
+        self.blocking = max(0, blocking)
+        self.advisory = max(0, advisory)
         self.digest = digest
         self.summary = summary
         self.findings = findings
@@ -398,8 +427,8 @@ public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         source = try c.decode(String.self, forKey: .source)
         status = try c.decode(ReviewCheckStatus.self, forKey: .status)
-        blocking = try c.decode(Int.self, forKey: .blocking)
-        advisory = try c.decode(Int.self, forKey: .advisory)
+        blocking = max(0, try c.decode(Int.self, forKey: .blocking))
+        advisory = max(0, try c.decode(Int.self, forKey: .advisory))
         digest = try c.decode(String.self, forKey: .digest)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         let decodedFindings = try c.decodeIfPresent([ReviewFindingV2].self, forKey: .findings) ?? []

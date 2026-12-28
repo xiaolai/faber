@@ -16,10 +16,16 @@ public final class ReviewServeServer: @unchecked Sendable {
     public private(set) var port: UInt16 = 0
     private let engine: ReviewV2Engine
     private let artifacts: ArtifactStore
+    private static let maxActiveClients = 32
+    private static let maxRequestBodyBytes = 1_048_576
+    private static let clientTimeoutSeconds = 10
+
     private let queue = DispatchQueue(label: "faber.review.serve", qos: .userInitiated)
+    private let clientQueue = DispatchQueue(label: "faber.review.serve.clients", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
+    private var activeClients = 0
     private var recentChips: [MochieAnchorChip] = []
 
     public init(engine: ReviewV2Engine, artifacts: ArtifactStore, token: String? = nil) {
@@ -71,13 +77,15 @@ public final class ReviewServeServer: @unchecked Sendable {
             self.port = UInt16(bigEndian: assigned.sin_port)
             self.listenFD = fd
             let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-            src.setEventHandler { [weak self] in
+            src.setEventHandler { [weak self, fd] in
                 guard let self else { return }
                 let clientFD = Darwin.accept(fd, nil, nil)
                 if clientFD >= 0 {
-                    self.queue.async { self.handle(clientFD) }
+                    self.dispatchClient(clientFD)
                 }
             }
+            // Keep listenFD alive until Dispatch has deregistered it from kqueue.
+            src.setCancelHandler { Darwin.close(fd) }
             src.activate()
             self.acceptSource = src
         }
@@ -85,12 +93,44 @@ public final class ReviewServeServer: @unchecked Sendable {
 
     public func stop() {
         lock.withLock {
-            acceptSource?.cancel()
-            acceptSource = nil
-            if listenFD >= 0 {
+            if let src = acceptSource {
+                acceptSource = nil
+                listenFD = -1
+                src.cancel()
+            } else if listenFD >= 0 {
                 Darwin.close(listenFD)
                 listenFD = -1
             }
+        }
+    }
+
+    private func dispatchClient(_ fd: Int32) {
+        var noSigPipe: Int32 = 1
+        var timeout = timeval(tv_sec: Self.clientTimeoutSeconds, tv_usec: 0)
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+            Darwin.close(fd)
+            return
+        }
+        let admitted = lock.withLock { () -> Bool in
+            guard activeClients < Self.maxActiveClients else { return false }
+            activeClients += 1
+            return true
+        }
+        guard admitted else {
+            Darwin.close(fd)
+            return
+        }
+        clientQueue.async { [weak self] in
+            guard let self else {
+                Darwin.close(fd)
+                return
+            }
+            defer {
+                self.lock.withLock { self.activeClients -= 1 }
+            }
+            self.handle(fd)
         }
     }
 
@@ -121,6 +161,7 @@ public final class ReviewServeServer: @unchecked Sendable {
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
             let n = Darwin.read(fd, &chunk, chunk.count)
+            if n < 0 && errno == EINTR { continue }
             if n <= 0 { break }
             buffer.append(contentsOf: chunk[0..<n])
             if buffer.range(of: Data("\r\n\r\n".utf8)) != nil || buffer.count > 131_072 { break }
@@ -144,11 +185,32 @@ public final class ReviewServeServer: @unchecked Sendable {
             }
         }
         var body = Data(buffer[sep.upperBound...])
-        if let lenStr = headers["content-length"], let expected = Int(lenStr), expected > 0, expected <= 1_048_576 {
+        if let lenStr = headers["content-length"] {
+            guard let expected = Int(lenStr) else {
+                if !lenStr.isEmpty && lenStr.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                    sendJSON(fd, status: "413 Payload Too Large", object: ["ok": false, "code": "payloadTooLarge"])
+                } else {
+                    sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "invalidContentLength"])
+                }
+                return
+            }
+            guard expected >= 0 else {
+                sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "invalidContentLength"])
+                return
+            }
+            if expected > Self.maxRequestBodyBytes {
+                sendJSON(fd, status: "413 Payload Too Large", object: ["ok": false, "code": "payloadTooLarge"])
+                return
+            }
             while body.count < expected {
                 let n = Darwin.read(fd, &chunk, min(chunk.count, expected - body.count))
+                if n < 0 && errno == EINTR { continue }
                 if n <= 0 { break }
                 body.append(contentsOf: chunk[0..<n])
+            }
+            guard body.count == expected else {
+                sendJSON(fd, status: "408 Request Timeout", object: ["ok": false, "code": "incompleteBody"])
+                return
             }
         }
 
@@ -202,7 +264,7 @@ public final class ReviewServeServer: @unchecked Sendable {
         default:
             if method == "GET", pathOnly.hasPrefix("/api/artifact/") {
                 let digest = String(pathOnly.dropFirst("/api/artifact/".count))
-                guard digest.count == 64, digest.allSatisfy(\.isHexDigit),
+                guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil,
                       let data = try? artifacts.read(digest) else {
                     sendJSON(fd, status: "404 Not Found", object: ["ok": false, "code": "notFound"])
                     return
@@ -254,6 +316,7 @@ public final class ReviewServeServer: @unchecked Sendable {
             var sent = 0
             while sent < packet.count {
                 let n = Darwin.write(fd, base.advanced(by: sent), packet.count - sent)
+                if n < 0 && errno == EINTR { continue }
                 if n <= 0 { break }
                 sent += n
             }

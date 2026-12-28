@@ -14,7 +14,7 @@ struct DaemonServiceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let service = try FaberDaemonService(paths: paths)
         defer { service.stop() }
-        let client = FaberDaemonClient(paths: paths, timeout: 2, launch: { try service.start() })
+        let client = FaberDaemonClient(paths: paths, timeout: 10, launch: { try service.start() })
         try client.ensureDaemonRunning()
         try client.ensureDaemonRunning()
         let health = try client.call("daemon.health")

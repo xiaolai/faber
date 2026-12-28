@@ -395,4 +395,61 @@ struct WaveCRegressionTests {
             #expect(liveResolved != "/usr/bin/python3")
         }
     }
+
+    @Test("SeatbeltSandboxRunner live sandbox-exec runs /usr/bin/python3 and resolved python3 cleanly under generated profile")
+    func seatbeltLiveSandboxExecRunsPython() throws {
+        let runner = SeatbeltSandboxRunner()
+        try #require(runner.isAvailable)
+
+        let dir = try makeTempDir("faber-wavec-sb-live")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let scriptURL = dir.appendingPathComponent("probe.py")
+        let script = """
+        import json, sys
+        passwd_blocked = False
+        try:
+            with open("/etc/passwd", "r"):
+                pass
+        except PermissionError:
+            passwd_blocked = True
+        print(json.dumps({"ok": True, "exe": sys.executable, "passwdBlocked": passwd_blocked}))
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let commands: [[String]] = FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")
+            ? [["/usr/bin/python3", scriptURL.path], ["python3", scriptURL.path]]
+            : [["python3", scriptURL.path]]
+
+        for command in commands {
+            let config = BladeSandboxConfig(
+                bladeId: "test.sb.live",
+                bladeDirectory: dir,
+                command: command,
+                permissions: .init(fs: "read-packet-only", network: false, exec: false),
+                mailboxDirectory: dir,
+                trustedBladesURL: dir.appendingPathComponent("trusted-blades.json"),
+                allowedExecPaths: nil,
+                additionalReadDataLiterals: [FileManager.default.currentDirectoryPath]
+            )
+            let wrapped = try runner.wrap(config: config)
+            if command.first == "/usr/bin/python3" {
+                let expectedReal = SeatbeltSandboxRunner.unwrapApplePythonShim("/usr/bin/python3")
+                #expect(wrapped.resolvedCommandExecutable == expectedReal)
+                if expectedReal != "/usr/bin/python3" {
+                    #expect(wrapped.resolvedCommandExecutable.contains("Python"))
+                }
+            }
+            let result = try SafeSubprocess.run(
+                executableURL: wrapped.executableURL,
+                arguments: wrapped.arguments,
+                timeout: 15
+            )
+            #expect(!result.timedOut)
+            #expect(result.exitCode == 0, "sandbox-exec (\(command[0])) stderr: \(result.stderrString)")
+            let payload = try #require(JSONSerialization.jsonObject(with: result.stdout) as? [String: Any])
+            #expect(payload["ok"] as? Bool == true)
+            #expect(payload["passwdBlocked"] as? Bool == true)
+        }
+    }
 }

@@ -62,14 +62,19 @@ public struct ReviewV2Engine: Sendable {
     ) -> Data? {
         guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
         let store = ArtifactStore(root: paths.artifactsURL)
-        guard let url = try? store.url(for: digest),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.intValue,
-              size <= maxBytes else {
-            return nil
-        }
-        guard let data = try? store.read(digest), data.count <= maxBytes else { return nil }
-        return data
+        return try? store.read(digest, maxBytes: maxBytes)
+    }
+
+    static func tallyCheckCounts(
+        findings: [ReviewFindingV2],
+        claimedBlocking: Int?,
+        claimedAdvisory: Int?
+    ) -> (blocking: Int, advisory: Int) {
+        let foundBlocking = findings.filter { $0.severity.lowercased() == "blocking" }.count
+        let foundAdvisory = findings.filter { $0.severity.lowercased() != "blocking" }.count
+        let blocking = max(max(0, claimedBlocking ?? 0), foundBlocking)
+        let advisory = max(max(0, claimedAdvisory ?? 0), foundAdvisory)
+        return (blocking, advisory)
     }
 
     private func sql(_ id: UInt32) throws -> String {
@@ -141,6 +146,7 @@ public struct ReviewV2Engine: Sendable {
     private struct PatchTarget {
         let liveDigest: String
         let baseDigest: String
+        let bundleDigest: String?
     }
 
     private static func resolvePatchTarget(
@@ -161,9 +167,19 @@ public struct ReviewV2Engine: Sendable {
             if let packet, packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }) {
                 return .failure(ReviewV2Failure(receipt: .failure("conflict", "Packet references a directory bundle; patch the bundle root rather than an individual file.")))
             }
-            let liveBytes = try Data(contentsOf: url)
+            let maxBytes = Int(min(maxBundleBytes, UInt64(Int.max)))
+            let liveBytes: Data
+            do {
+                (liveBytes, _) = try ArtifactStore.readRegularFile(at: url.path, maxBytes: maxBytes)
+            } catch ArtifactStore.Failure.objectTooLarge {
+                return .failure(ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota.")))
+            } catch ArtifactStore.Failure.corruptObject {
+                return .failure(ReviewV2Failure(receipt: .failure("denied", "Refusing to patch non-regular file '\(url.lastPathComponent)'.")))
+            } catch let err as POSIXError where err.code == .ELOOP {
+                return .failure(ReviewV2Failure(receipt: .failure("denied", "Refusing to patch symlink '\(url.lastPathComponent)'.")))
+            }
             let liveDigest = ArtifactStore.sha256(liveBytes)
-            return .success(PatchTarget(liveDigest: liveDigest, baseDigest: requestedBaseDigest ?? liveDigest))
+            return .success(PatchTarget(liveDigest: liveDigest, baseDigest: requestedBaseDigest ?? liveDigest, bundleDigest: nil))
         }
         guard mode == S_IFDIR else {
             return .failure(ReviewV2Failure(receipt: .failure("invalidRequest", "Unsupported source type for patching '\(url.lastPathComponent)'.")))
@@ -207,17 +223,21 @@ public struct ReviewV2Engine: Sendable {
         guard bundleMatchesPacket else {
             return .failure(ReviewV2Failure(receipt: .failure("conflict", "Stale .icon bundle manifest; reload artifact before patching.")))
         }
-        let fd = open(iconReal, O_RDONLY | O_NOFOLLOW)
+        let fd = open(iconReal, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
             return .failure(ReviewV2Failure(receipt: .failure("denied", "Unable to safely open icon.json inside '\(url.lastPathComponent)'.")))
         }
+        defer { close(fd) }
         var openedStat = stat()
         guard fstat(fd, &openedStat) == 0, (openedStat.st_mode & S_IFMT) == S_IFREG else {
-            close(fd)
             return .failure(ReviewV2Failure(receipt: .failure("denied", "icon.json is not a regular file.")))
         }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        let liveBytes = (try? handle.readToEnd()) ?? Data()
+        let liveBytes: Data
+        do {
+            liveBytes = try ArtifactStore.readAll(fd: fd, maxBytes: iconManifestEntry.bytes)
+        } catch {
+            return .failure(ReviewV2Failure(receipt: .failure("conflict", "icon.json changed during .icon bundle verification; reload artifact before patching.")))
+        }
         let iconJSONDigest = ArtifactStore.sha256(liveBytes)
         // Pin the opened icon.json bytes strictly to the verified bundle manifest snapshot (zero TOCTOU).
         guard liveBytes.count == iconManifestEntry.bytes, iconJSONDigest == iconManifestEntry.sha256 else {
@@ -227,11 +247,11 @@ public struct ReviewV2Engine: Sendable {
         let trimmedBase = requestedBaseDigest?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let requested = trimmedBase, !requested.isEmpty {
             if requested == liveBundle.digest || requested == iconJSONDigest {
-                return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest))
+                return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest, bundleDigest: liveBundle.digest))
             }
-            return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: requested))
+            return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: requested, bundleDigest: liveBundle.digest))
         }
-        return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest))
+        return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest, bundleDigest: liveBundle.digest))
     }
 
     private func openArtifact(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
@@ -253,11 +273,14 @@ public struct ReviewV2Engine: Sendable {
         var magicOK = true
         if !isDirOpen.boolValue {
             let head: Data
-            if let fh = try? FileHandle(forReadingFrom: url) {
-                head = (try? fh.read(upToCount: 4096)) ?? Data()
-                try? fh.close()
-            } else {
-                head = Data()
+            do {
+                head = try ArtifactStore.readRegularFilePrefix(at: url.path, maxBytes: 4096)
+            } catch ArtifactStore.Failure.corruptObject {
+                return .failure("denied", "Refusing to open non-regular artifact '\(url.lastPathComponent)'.")
+            } catch let err as POSIXError where err.code == .ELOOP {
+                return .failure("denied", "Refusing to open symlink artifact '\(url.lastPathComponent)'.")
+            } catch {
+                return .failure("gap", "Unable to read artifact header for '\(url.lastPathComponent)'.")
             }
             if let deniedReason = Self.checkMagicGate(header: head, mediaType: mediaType, trusted: blade.trusted) {
                 magicOK = false
@@ -303,13 +326,17 @@ public struct ReviewV2Engine: Sendable {
             let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
             let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
             let parsedFindings = Self.parseFindings(inspRaw["findings"])
-            let blockingCount = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
-            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity != "blocking" }.count
+            let fallbackAdvisory = parsedFindings.all.filter { $0.severity.lowercased() != "blocking" }.count
+            let counts = Self.tallyCheckCounts(
+                findings: parsedFindings.all,
+                claimedBlocking: Self.int(inspRaw["blocking"]),
+                claimedAdvisory: Self.int(inspRaw["advisory"]) ?? fallbackAdvisory
+            )
             checkReceipt = ReviewCheckReceiptV2(
                 source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
                 status: status,
-                blocking: blockingCount,
-                advisory: advisoryCount,
+                blocking: counts.blocking,
+                advisory: counts.advisory,
                 digest: Self.str(inspRaw["digest"]) ?? sourceDigest,
                 summary: Self.str(inspRaw["summary"]),
                 findings: parsedFindings.capped,
@@ -522,23 +549,38 @@ public struct ReviewV2Engine: Sendable {
                 ), computed.digest == packet.sourceRef.digest else {
                     return .failure("conflict", "Source bundle digest changed on disk; re-open the artifact before running '\(hook)'.")
                 }
-            } else {
-                var st = stat()
-                guard lstat(candidate.path, &st) == 0,
-                      (st.st_mode & S_IFMT) == S_IFREG else {
-                    return .failure("conflict", "Source artifact is no longer a regular file; re-open before running '\(hook)'.")
+                guard let stagedBundle = stageCASBundleDirectory(packet: packet) else {
+                    return .failure("conflict", "Unable to stage verified bundle snapshot for '\(hook)'.")
                 }
-                let fileSize = UInt64(max(st.st_size, 0))
-                guard fileSize == UInt64(max(packet.sourceRef.bytes, 0)) else {
+                stagedTempDir = stagedBundle.tempDir
+                sourceURL = stagedBundle.bundleURL
+            } else {
+                let expectedBytes = max(packet.sourceRef.bytes, 0)
+                let diskBytes: Data
+                let st: stat
+                do {
+                    (diskBytes, st) = try ArtifactStore.readRegularFile(at: candidate.path, maxBytes: expectedBytes)
+                } catch {
+                    return .failure("conflict", "Source artifact changed or is no longer a regular file; re-open before running '\(hook)'.")
+                }
+                guard UInt64(max(st.st_size, 0)) == UInt64(expectedBytes), diskBytes.count == expectedBytes else {
                     return .failure("conflict", "Source file size changed on disk; re-open the artifact before running '\(hook)'.")
                 }
-                let diskBytes = try Data(contentsOf: candidate)
                 let diskDigest = ArtifactStore.sha256(diskBytes)
                 guard diskDigest == packet.sourceRef.digest else {
                     return .failure("conflict", "Source file digest changed on disk; re-open the artifact before running '\(hook)'.")
                 }
+                guard let staged = Self.stageVerifiedBytes(
+                    diskBytes,
+                    digest: diskDigest,
+                    sourceTitle: candidate.lastPathComponent,
+                    mediaType: packet.sourceRef.mediaType
+                ) else {
+                    return .failure("gap", "Unable to stage verified source snapshot for '\(hook)'.")
+                }
+                stagedTempDir = staged.tempDir
+                sourceURL = staged.fileURL
             }
-            sourceURL = candidate
         } else if !isBundle,
                   let staged = stageCASBlobWithOriginalExtension(
                     digest: packet.sourceRef.digest,
@@ -564,11 +606,14 @@ public struct ReviewV2Engine: Sendable {
         var magicOK = true
         if !isDir.boolValue {
             let head: Data
-            if let fh = try? FileHandle(forReadingFrom: sourceURL) {
-                head = (try? fh.read(upToCount: 4096)) ?? Data()
-                try? fh.close()
-            } else {
-                head = Data()
+            do {
+                head = try ArtifactStore.readRegularFilePrefix(at: sourceURL.path, maxBytes: 4096)
+            } catch ArtifactStore.Failure.corruptObject {
+                return .failure("denied", "Refusing to inspect non-regular artifact '\(sourceURL.lastPathComponent)'.")
+            } catch let err as POSIXError where err.code == .ELOOP {
+                return .failure("denied", "Refusing to inspect symlink artifact '\(sourceURL.lastPathComponent)'.")
+            } catch {
+                return .failure("gap", "Unable to read artifact header for '\(sourceURL.lastPathComponent)'.")
             }
             if let deniedReason = Self.checkMagicGate(header: head, mediaType: mediaType, trusted: blade.trusted) {
                 magicOK = false
@@ -619,9 +664,14 @@ public struct ReviewV2Engine: Sendable {
             let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
             let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
             let parsedFindings = Self.parseFindings(inspRaw["findings"])
-            let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
-            let blockingCount = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
-            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity.lowercased() != "blocking" }.count
+            let fallbackAdvisory = parsedFindings.all.filter { $0.severity.lowercased() != "blocking" }.count
+            let counts = Self.tallyCheckCounts(
+                findings: parsedFindings.all,
+                claimedBlocking: Self.int(inspRaw["blocking"]),
+                claimedAdvisory: Self.int(inspRaw["advisory"]) ?? fallbackAdvisory
+            )
+            let blockingCount = counts.blocking
+            let advisoryCount = counts.advisory
             let liveReceipt = ReviewCheckReceiptV2(
                 source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
                 status: status,
@@ -786,12 +836,18 @@ public struct ReviewV2Engine: Sendable {
         for (oid, entry) in latestByOutput {
             let pkt = entry.packet
             let blockingCount = pkt.checkReceipts.reduce(0) { acc, receipt in
-                let foundBlocking = receipt.findings.filter { $0.severity.lowercased() == "blocking" }.count
-                return acc + max(max(0, receipt.blocking), foundBlocking)
+                acc + Self.tallyCheckCounts(
+                    findings: receipt.findings,
+                    claimedBlocking: receipt.blocking,
+                    claimedAdvisory: receipt.advisory
+                ).blocking
             }
             let advisoryCount = pkt.checkReceipts.reduce(0) { acc, receipt in
-                let foundAdvisory = receipt.findings.filter { $0.severity.lowercased() != "blocking" }.count
-                return acc + max(max(0, receipt.advisory), foundAdvisory)
+                acc + Self.tallyCheckCounts(
+                    findings: receipt.findings,
+                    claimedBlocking: receipt.blocking,
+                    claimedAdvisory: receipt.advisory
+                ).advisory
             }
             let checkFailed = pkt.checkReceipts.contains { $0.status == .fail }
             let checkStatus: ReviewCheckStatus = checkFailed
@@ -1234,7 +1290,13 @@ public struct ReviewV2Engine: Sendable {
             }
             approvedPacketId = candidate.packetId
             approvedRevisionId = request.revisionId ?? candidate.revisionId
-            let persistedBlocking = candidate.checkReceipts.reduce(0) { $0 + max(0, $1.blocking) }
+            let persistedBlocking = candidate.checkReceipts.reduce(0) { acc, receipt in
+                acc + Self.tallyCheckCounts(
+                    findings: receipt.findings,
+                    claimedBlocking: receipt.blocking,
+                    claimedAdvisory: receipt.advisory
+                ).blocking
+            }
             let hasPersistedFail = candidate.checkReceipts.contains { $0.status == .fail }
             if persistedBlocking > 0 || hasPersistedFail {
                 return .failure("conflict", "Approval rejected: \(max(persistedBlocking, 1)) unresolved blocking finding(s) on '\(candidate.revisionId)'.")
@@ -1303,8 +1365,11 @@ public struct ReviewV2Engine: Sendable {
                     )
                 }
                 let parsedFindings = Self.parseFindings(inspRaw["findings"])
-                let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
-                let liveBlocking = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
+                let liveBlocking = Self.tallyCheckCounts(
+                    findings: parsedFindings.all,
+                    claimedBlocking: Self.int(inspRaw["blocking"]),
+                    claimedAdvisory: Self.int(inspRaw["advisory"])
+                ).blocking
                 if status == .fail || liveBlocking > 0 {
                     let count = max(liveBlocking, status == .fail ? 1 : 0)
                     let label = actId ?? blade.manifest.id
@@ -1370,7 +1435,13 @@ public struct ReviewV2Engine: Sendable {
                 default: return 1             // AddFinding / prefer
                 }
             }()
-            let blockingUnresolved = pkt.checkReceipts.reduce(UInt64(0)) { $0 + UInt64(max(0, $1.blocking)) }
+            let blockingUnresolved = pkt.checkReceipts.reduce(UInt64(0)) { acc, receipt in
+                acc + UInt64(Self.tallyCheckCounts(
+                    findings: receipt.findings,
+                    claimedBlocking: receipt.blocking,
+                    claimedAdvisory: receipt.advisory
+                ).blocking)
+            }
             let sealVerdict = SessionAuthorityKernel.reviewSealTransition(
                 curState: curState,
                 event: event,
@@ -1440,6 +1511,7 @@ public struct ReviewV2Engine: Sendable {
         let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
         let liveDigest: String
         let baseDigest: String
+        let bundleDigest: String?
         switch try Self.resolvePatchTarget(
             url: url,
             packet: pkt,
@@ -1489,8 +1561,9 @@ public struct ReviewV2Engine: Sendable {
         case .success(let target):
             liveDigest = target.liveDigest
             baseDigest = target.baseDigest
+            bundleDigest = target.bundleDigest
         }
-        let outputId = pkt?.outputId ?? "out_\(liveDigest.prefix(12))"
+        let outputId = pkt?.outputId ?? "out_\((bundleDigest ?? liveDigest).prefix(12))"
         let inputDigest = try Self.patchInputDigest(
             outputId: outputId,
             packetId: request.packetId ?? pkt?.packetId,
@@ -1883,12 +1956,17 @@ public struct ReviewV2Engine: Sendable {
         if isDir.boolValue {
             return try storeBundleDirectory(url: url, mediaType: mediaType, quota: quota, trusted: trusted)
         }
-        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-        guard faber_review_v2_quota_fits(0, max(size, 1), quota.maxArtifactBytes) == 1 else {
+        let maxBytes = Int(min(quota.maxArtifactBytes, UInt64(Int.max)))
+        let data: Data
+        do {
+            (data, _) = try ArtifactStore.readRegularFile(at: url.path, maxBytes: maxBytes)
+        } catch ArtifactStore.Failure.objectTooLarge {
             throw ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota."))
+        } catch ArtifactStore.Failure.corruptObject {
+            throw ReviewV2Failure(receipt: .failure("denied", "Refusing to open non-regular artifact '\(url.lastPathComponent)'."))
+        } catch let err as POSIXError where err.code == .ELOOP {
+            throw ReviewV2Failure(receipt: .failure("denied", "Refusing to open symlink artifact '\(url.lastPathComponent)'."))
         }
-        let data = try Data(contentsOf: url)
         guard faber_review_v2_quota_fits(0, max(UInt64(data.count), 1), quota.maxArtifactBytes) == 1 else {
             throw ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota."))
         }
@@ -1994,26 +2072,27 @@ public struct ReviewV2Engine: Sendable {
         var leafRows: [DerivedRowEntry] = []
 
         for entry in collected {
-            var leafStat = stat()
-            guard lstat(entry.entryURL.path, &leafStat) == 0,
-                  (leafStat.st_mode & S_IFMT) == S_IFREG else {
-                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: leaf '\(entry.relPath)' is no longer a regular file."))
-            }
-            let declaredSize = UInt64(max(leafStat.st_size, 0))
-            if declaredSize > 0 {
-                guard faber_review_v2_quota_fits(totalBytes, declaredSize, quota.maxArtifactBytes) == 1 else {
-                    throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
-                }
-            } else if totalBytes > quota.maxArtifactBytes || quota.maxArtifactBytes == 0 {
+            guard totalBytes <= quota.maxArtifactBytes else {
                 throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
             }
-
-            let data = try Data(contentsOf: entry.entryURL)
+            let remaining = Int(min(quota.maxArtifactBytes - totalBytes, UInt64(Int.max)))
+            let data: Data
+            do {
+                (data, _) = try ArtifactStore.readRegularFile(at: entry.entryURL.path, maxBytes: remaining)
+            } catch ArtifactStore.Failure.objectTooLarge {
+                throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
+            } catch ArtifactStore.Failure.corruptObject {
+                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: leaf '\(entry.relPath)' is no longer a regular file."))
+            } catch let err as POSIXError where err.code == .ELOOP {
+                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: leaf '\(entry.relPath)' is a symlink."))
+            }
             let actualSize = UInt64(data.count)
             if actualSize > 0 {
                 guard faber_review_v2_quota_fits(totalBytes, actualSize, quota.maxArtifactBytes) == 1 else {
                     throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
                 }
+            } else if quota.maxArtifactBytes == 0 {
+                throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
             }
 
             let leafMedia = Self.inferredLeafMediaType(for: entry.relPath)
@@ -2354,6 +2433,15 @@ public struct ReviewV2Engine: Sendable {
         guard let verifiedBytes = try? artifacts.read(digest) else {
             return nil
         }
+        return Self.stageVerifiedBytes(verifiedBytes, digest: digest, sourceTitle: sourceTitle, mediaType: mediaType)
+    }
+
+    private static func stageVerifiedBytes(
+        _ verifiedBytes: Data,
+        digest: String,
+        sourceTitle: String?,
+        mediaType: String
+    ) -> (tempDir: URL, fileURL: URL)? {
         let rawName = sourceTitle.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
         let sanitizedBase: String
         if !rawName.isEmpty && rawName != "." && rawName != ".." && !rawName.contains("/") && !rawName.contains("\0") {

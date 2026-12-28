@@ -7,6 +7,7 @@ public struct ArtifactStore: Sendable {
     public enum Failure: Error, LocalizedError {
         case invalidDigest
         case corruptObject
+        case objectTooLarge
 
         public var errorDescription: String? {
             switch self {
@@ -14,6 +15,8 @@ public struct ArtifactStore: Sendable {
                 return "Artifact digest must be a 64-character lowercase SHA-256 hex string."
             case .corruptObject:
                 return "Artifact object is missing or failed integrity verification."
+            case .objectTooLarge:
+                return "Artifact object exceeds the maximum allowed byte limit."
             }
         }
     }
@@ -92,19 +95,100 @@ public struct ArtifactStore: Sendable {
         return digest
     }
 
-    public func read(_ digest: String) throws -> Data {
-        try withDirectory(for: digest, create: false) { try read(digest, in: $0) }
+    public func read(_ digest: String, maxBytes: Int? = nil) throws -> Data {
+        try withDirectory(for: digest, create: false) { try read(digest, in: $0, maxBytes: maxBytes) }
     }
 
-    private func read(_ digest: String, in directory: Int32) throws -> Data {
+    private func read(_ digest: String, in directory: Int32, maxBytes: Int? = nil) throws -> Data {
         let fd = openat(directory, digest, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ioError }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close() }
+        defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Failure.corruptObject }
-        let data = try file.readToEnd() ?? Data()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else {
+            throw Failure.corruptObject
+        }
+        if let maxBytes {
+            guard maxBytes >= 0, info.st_size <= Int64(maxBytes) else {
+                throw Failure.objectTooLarge
+            }
+        }
+        let data = try Self.readAll(fd: fd, maxBytes: maxBytes)
         guard Self.sha256(data) == digest else { throw Failure.corruptObject }
+        return data
+    }
+
+    /// Reads an already-opened regular-file descriptor in a bounded loop with `EINTR` retry.
+    static func readAll(fd: Int32, maxBytes: Int? = nil) throws -> Data {
+        if let maxBytes, maxBytes < 0 { throw Failure.objectTooLarge }
+        var data = Data()
+        let chunkSize = 65_536
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let toRead: Int
+            if let maxBytes {
+                if data.count > maxBytes { throw Failure.objectTooLarge }
+                let allowed = maxBytes - data.count
+                toRead = min(chunkSize, allowed == Int.max ? chunkSize : allowed + 1)
+            } else {
+                toRead = chunkSize
+            }
+            let n = Darwin.read(fd, &buffer, toRead)
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if n == 0 { break }
+            if let maxBytes, n > maxBytes - data.count {
+                throw Failure.objectTooLarge
+            }
+            data.append(contentsOf: buffer[0..<n])
+        }
+        return data
+    }
+
+    /// Opens a mutable path safely (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`), verifies `S_IFREG` via `fstat`,
+    /// and reads at most `maxBytes` directly from the descriptor to eliminate path TOCTOU races.
+    static func readRegularFile(at path: String, maxBytes: Int? = nil) throws -> (data: Data, stat: stat) {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else {
+            throw Failure.corruptObject
+        }
+        if let maxBytes {
+            guard maxBytes >= 0, info.st_size <= Int64(maxBytes) else {
+                throw Failure.objectTooLarge
+            }
+        }
+        return (try readAll(fd: fd, maxBytes: maxBytes), info)
+    }
+
+    /// Reads up to `maxBytes` prefix bytes from a regular file safely without following symlinks or blocking on FIFOs.
+    static func readRegularFilePrefix(at path: String, maxBytes: Int) throws -> Data {
+        guard maxBytes >= 0 else { throw Failure.objectTooLarge }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw Failure.corruptObject
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: min(max(maxBytes, 1), 65_536))
+        while data.count < maxBytes {
+            let n = Darwin.read(fd, &buffer, min(buffer.count, maxBytes - data.count))
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if n == 0 { break }
+            data.append(contentsOf: buffer[0..<n])
+        }
         return data
     }
 }

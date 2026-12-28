@@ -96,8 +96,9 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
         guard let rawExe = config.command.first, !rawExe.isEmpty else {
             throw BladeSandboxError.executableNotFound("")
         }
-        // Resolve cmd[0] host-side via PATH + realpath — NEVER execute /usr/bin/env inside the sandbox!
-        let resolvedExe = try Self.resolveExecutable(rawExe)
+        // Resolve cmd[0] host-side via PATH + realpath — NEVER execute /usr/bin/env or Apple's xcrun shim inside the sandbox!
+        let rawResolved = try Self.resolveExecutable(rawExe)
+        let resolvedExe = Self.unwrapApplePythonShim(rawResolved)
         let profile = try Self.buildProfile(config: config, resolvedExe: resolvedExe)
         let args = ["-p", profile, resolvedExe] + Array(config.command.dropFirst())
         return BladeSandboxedCommand(
@@ -132,6 +133,19 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
             }
         }
         return out
+    }
+
+    static func unwrapApplePythonShim(_ resolvedExe: String) -> String {
+        guard applePythonShimPaths.contains(resolvedExe) else { return resolvedExe }
+        let fm = FileManager.default
+        let candidates = [
+            "/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
+            "/Library/Developer/CommandLineTools/usr/bin/python3",
+        ]
+        for candidate in candidates where fm.isExecutableFile(atPath: candidate) {
+            return BladeMerkleDigest.realPath(of: candidate) ?? candidate
+        }
+        return resolvedExe
     }
 
     public static func resolveExecutable(_ raw: String, searchPath: String? = nil) throws -> String {
@@ -517,14 +531,25 @@ public enum BladePacketMailbox {
         }
 
         func stageURL(rawPath: String) throws -> String {
-            guard rawPath.hasPrefix("/"), !rawPath.utf8.contains(0) else { return rawPath }
+            if rawPath.utf8.contains(0) {
+                throw BladeSandboxError.stagingFailed("Refusing to stage path containing NUL byte.")
+            }
+            guard rawPath.hasPrefix("/") else { return rawPath }
             let srcURL = URL(fileURLWithPath: rawPath).standardizedFileURL
-            guard let srcReal = BladeMerkleDigest.realPath(of: srcURL.path) else { return rawPath }
             var st = stat()
-            guard lstat(srcURL.path, &st) == 0 else { return rawPath }
+            guard lstat(srcURL.path, &st) == 0 else {
+                throw BladeSandboxError.stagingFailed("lstat failed on '\(srcURL.lastPathComponent)' (errno=\(errno)).")
+            }
             // Never stage symlinks directly from untrusted callers; fail closed if symlinked.
-            guard (st.st_mode & S_IFMT) != S_IFLNK else {
+            let rootType = st.st_mode & S_IFMT
+            guard rootType != S_IFLNK else {
                 throw BladeSandboxError.stagingFailed("Refusing to stage symlink '\(srcURL.lastPathComponent)'.")
+            }
+            guard rootType == S_IFREG || rootType == S_IFDIR else {
+                throw BladeSandboxError.stagingFailed("Unsupported special file '\(srcURL.lastPathComponent)'.")
+            }
+            guard let srcReal = BladeMerkleDigest.realPath(of: srcURL.path) else {
+                throw BladeSandboxError.stagingFailed("Unable to resolve real path for '\(srcURL.lastPathComponent)'.")
             }
             try ensureReqDir()
             stagedCount += 1
@@ -534,10 +559,19 @@ public enum BladePacketMailbox {
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
-            let destURL = slotDir.appendingPathComponent(srcURL.lastPathComponent)
+            let destName = srcURL.lastPathComponent
+            let destURL = slotDir.appendingPathComponent(destName)
             var totalBytes: UInt64 = 0
-            var visitedDirs: Set<String> = []
-            try copyReadOnly(srcPath: srcReal, dstPath: destURL.path, rootReal: srcReal, remainingMaxBytes: &totalBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
+            var visitedDirs: Set<DirID> = []
+            try copyRootReadOnly(
+                srcPath: srcReal,
+                dstDirPath: slotDir.path,
+                dstName: destName,
+                expectedType: rootType,
+                remainingMaxBytes: &totalBytes,
+                maxBytes: maxBytes,
+                visitedDirs: &visitedDirs
+            )
             return destURL.path
         }
 
@@ -575,60 +609,205 @@ public enum BladePacketMailbox {
         return (rewritten, createdReqDir ? reqDir : nil)
     }
 
-    private static func copyReadOnly(
+    private struct DirID: Hashable {
+        let dev: dev_t
+        let ino: ino_t
+    }
+
+    private static func copyRootReadOnly(
         srcPath: String,
-        dstPath: String,
-        rootReal: String,
+        dstDirPath: String,
+        dstName: String,
+        expectedType: mode_t,
         remainingMaxBytes: inout UInt64,
         maxBytes: UInt64,
-        visitedDirs: inout Set<String>
+        visitedDirs: inout Set<DirID>
     ) throws {
-        var lst = stat()
-        guard lstat(srcPath, &lst) == 0 else {
-            throw BladeSandboxError.stagingFailed("lstat failed on '\(srcPath)' (errno=\(errno)).")
+        let dstDirFD = open(dstDirPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dstDirFD >= 0 else {
+            throw BladeSandboxError.stagingFailed("Unable to open staging slot (errno=\(errno)).")
         }
-        let ftype = lst.st_mode & S_IFMT
-        let rootPrefix = rootReal.hasSuffix("/") ? rootReal : rootReal + "/"
-        if ftype == S_IFLNK {
-            guard let resolved = BladeMerkleDigest.realPath(of: srcPath),
-                  resolved == rootReal || resolved.hasPrefix(rootPrefix) else {
-                throw BladeSandboxError.stagingFailed("Symlink escapes staged artifact root.")
+        defer { close(dstDirFD) }
+
+        if expectedType == S_IFREG {
+            let srcFD = open(srcPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard srcFD >= 0 else {
+                throw BladeSandboxError.stagingFailed("Unable to safely open '\(dstName)' (errno=\(errno)).")
             }
-            try copyReadOnly(srcPath: resolved, dstPath: dstPath, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
+            defer { close(srcFD) }
+            try copyFileDescriptorReadOnly(
+                srcFD: srcFD,
+                dstDirFD: dstDirFD,
+                dstName: dstName,
+                remainingMaxBytes: &remainingMaxBytes,
+                maxBytes: maxBytes
+            )
             return
         }
-        switch ftype {
-        case S_IFDIR:
-            let dirReal = BladeMerkleDigest.realPath(of: srcPath) ?? srcPath
-            guard visitedDirs.insert(dirReal).inserted else {
-                throw BladeSandboxError.stagingFailed("Directory cycle detected while staging artifact.")
+
+        let srcDirFD = open(srcPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcDirFD >= 0 else {
+            throw BladeSandboxError.stagingFailed("Unable to safely open directory '\(dstName)' (errno=\(errno)).")
+        }
+        defer { close(srcDirFD) }
+        guard mkdirat(dstDirFD, dstName, 0o700) == 0 else {
+            throw BladeSandboxError.stagingFailed("Failed to create staged directory '\(dstName)' (errno=\(errno)).")
+        }
+        let childDstFD = openat(dstDirFD, dstName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard childDstFD >= 0 else {
+            throw BladeSandboxError.stagingFailed("Failed to open staged directory '\(dstName)' (errno=\(errno)).")
+        }
+        defer { close(childDstFD) }
+        try copyDirectoryReadOnly(
+            srcDirFD: srcDirFD,
+            dstDirFD: childDstFD,
+            remainingMaxBytes: &remainingMaxBytes,
+            maxBytes: maxBytes,
+            visitedDirs: &visitedDirs
+        )
+        _ = fchmod(childDstFD, 0o500)
+    }
+
+    private static func copyDirectoryReadOnly(
+        srcDirFD: Int32,
+        dstDirFD: Int32,
+        remainingMaxBytes: inout UInt64,
+        maxBytes: UInt64,
+        visitedDirs: inout Set<DirID>
+    ) throws {
+        var dirStat = stat()
+        guard fstat(srcDirFD, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw BladeSandboxError.stagingFailed("Source directory validation failed.")
+        }
+        let dirID = DirID(dev: dirStat.st_dev, ino: dirStat.st_ino)
+        guard visitedDirs.insert(dirID).inserted else {
+            throw BladeSandboxError.stagingFailed("Directory cycle detected while staging artifact.")
+        }
+        defer { visitedDirs.remove(dirID) }
+
+        let dupFD = dup(srcDirFD)
+        guard dupFD >= 0 else {
+            throw BladeSandboxError.stagingFailed("Failed to duplicate directory descriptor (errno=\(errno)).")
+        }
+        guard let dirStream = fdopendir(dupFD) else {
+            close(dupFD)
+            throw BladeSandboxError.stagingFailed("fdopendir failed while staging artifact (errno=\(errno)).")
+        }
+        defer { closedir(dirStream) }
+
+        var children: [String] = []
+        while let entryPtr = readdir(dirStream) {
+            let name = withUnsafePointer(to: entryPtr.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(entryPtr.pointee.d_namlen) + 1) {
+                    String(cString: $0)
+                }
             }
-            defer { visitedDirs.remove(dirReal) }
-            try FileManager.default.createDirectory(
-                atPath: dstPath,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            let children = try FileManager.default.contentsOfDirectory(atPath: srcPath).sorted()
-            for child in children {
-                let sChild = "\(srcPath)/\(child)"
-                let dChild = "\(dstPath)/\(child)"
-                try copyReadOnly(srcPath: sChild, dstPath: dChild, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
+            if name == "." || name == ".." { continue }
+            children.append(name)
+        }
+        children.sort()
+
+        for child in children {
+            var cst = stat()
+            guard fstatat(srcDirFD, child, &cst, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw BladeSandboxError.stagingFailed("fstatat failed on '\(child)' (errno=\(errno)).")
             }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dstPath)
-        case S_IFREG:
-            let size = UInt64(max(0, lst.st_size))
-            guard size <= maxBytes && remainingMaxBytes <= maxBytes - size else {
+            let ftype = cst.st_mode & S_IFMT
+            switch ftype {
+            case S_IFLNK:
+                throw BladeSandboxError.stagingFailed("Refusing to stage nested symlink '\(child)'.")
+            case S_IFDIR:
+                let subSrcFD = openat(srcDirFD, child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard subSrcFD >= 0 else {
+                    throw BladeSandboxError.stagingFailed("Unable to safely open nested directory '\(child)' (errno=\(errno)).")
+                }
+                defer { close(subSrcFD) }
+                guard mkdirat(dstDirFD, child, 0o700) == 0 else {
+                    throw BladeSandboxError.stagingFailed("Failed to create nested directory '\(child)' (errno=\(errno)).")
+                }
+                let subDstFD = openat(dstDirFD, child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard subDstFD >= 0 else {
+                    throw BladeSandboxError.stagingFailed("Failed to open staged nested directory '\(child)' (errno=\(errno)).")
+                }
+                defer { close(subDstFD) }
+                try copyDirectoryReadOnly(
+                    srcDirFD: subSrcFD,
+                    dstDirFD: subDstFD,
+                    remainingMaxBytes: &remainingMaxBytes,
+                    maxBytes: maxBytes,
+                    visitedDirs: &visitedDirs
+                )
+                _ = fchmod(subDstFD, 0o500)
+            case S_IFREG:
+                let fileSrcFD = openat(srcDirFD, child, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard fileSrcFD >= 0 else {
+                    throw BladeSandboxError.stagingFailed("Unable to safely open '\(child)' (errno=\(errno)).")
+                }
+                defer { close(fileSrcFD) }
+                try copyFileDescriptorReadOnly(
+                    srcFD: fileSrcFD,
+                    dstDirFD: dstDirFD,
+                    dstName: child,
+                    remainingMaxBytes: &remainingMaxBytes,
+                    maxBytes: maxBytes
+                )
+            default:
+                throw BladeSandboxError.stagingFailed("Unsupported special file inside staged artifact.")
+            }
+        }
+    }
+
+    private static func copyFileDescriptorReadOnly(
+        srcFD: Int32,
+        dstDirFD: Int32,
+        dstName: String,
+        remainingMaxBytes: inout UInt64,
+        maxBytes: UInt64
+    ) throws {
+        var fst = stat()
+        guard fstat(srcFD, &fst) == 0, (fst.st_mode & S_IFMT) == S_IFREG, fst.st_size >= 0 else {
+            throw BladeSandboxError.stagingFailed("Refusing to stage non-regular file '\(dstName)'.")
+        }
+        let declared = UInt64(fst.st_size)
+        guard declared <= maxBytes && remainingMaxBytes <= maxBytes - declared else {
+            throw BladeSandboxError.stagingFailed("Staged artifact exceeds \(maxBytes) bytes.")
+        }
+        let dstFD = openat(dstDirFD, dstName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o400)
+        guard dstFD >= 0 else {
+            throw BladeSandboxError.stagingFailed("Failed to create staged file '\(dstName)' (errno=\(errno)).")
+        }
+        defer { close(dstFD) }
+
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let n = Darwin.read(srcFD, &buffer, buffer.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw BladeSandboxError.stagingFailed("Failed reading '\(dstName)' (errno=\(errno)).")
+            }
+            if n == 0 { break }
+            let chunk = UInt64(n)
+            guard chunk <= maxBytes && remainingMaxBytes <= maxBytes - chunk else {
                 throw BladeSandboxError.stagingFailed("Staged artifact exceeds \(maxBytes) bytes.")
             }
-            remainingMaxBytes += size
-            // Try APFS CoW clonefile first (instant, preserves source mode untouched), else copy.
-            if clonefile(srcPath, dstPath, 0) != 0 {
-                try FileManager.default.copyItem(atPath: srcPath, toPath: dstPath)
+            remainingMaxBytes += chunk
+            var written = 0
+            while written < n {
+                let w = buffer.withUnsafeBytes { raw in
+                    Darwin.write(dstFD, raw.baseAddress!.advanced(by: written), n - written)
+                }
+                if w < 0 {
+                    if errno == EINTR { continue }
+                    throw BladeSandboxError.stagingFailed("Failed writing staged file '\(dstName)' (errno=\(errno)).")
+                }
+                guard w > 0 else {
+                    throw BladeSandboxError.stagingFailed("Short write staging file '\(dstName)'.")
+                }
+                written += w
             }
-            _ = chmod(dstPath, 0o400)
-        default:
-            throw BladeSandboxError.stagingFailed("Unsupported special file inside staged artifact.")
+        }
+        guard fchmod(dstFD, 0o400) == 0 else {
+            throw BladeSandboxError.stagingFailed("Failed locking permissions on staged file '\(dstName)' (errno=\(errno)).")
         }
     }
 

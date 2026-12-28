@@ -115,47 +115,62 @@ public struct DaemonCallResult: Sendable, Equatable {
 final class UnixSocketPool: @unchecked Sendable {
     static let shared = UnixSocketPool(maxIdlePerPath: 8)
 
+    private struct Entry {
+        let socket: UnixSocket
+        let inode: ino_t
+    }
+
     private let maxIdlePerPath: Int
     private let lock = NSLock()
-    private var idle: [String: [UnixSocket]] = [:]
+    private var idle: [String: [Entry]] = [:]
 
     init(maxIdlePerPath: Int) {
         self.maxIdlePerPath = max(1, maxIdlePerPath)
     }
 
-    func checkout(path: String, timeout: TimeInterval) -> UnixSocket? {
+    static func socketInode(at path: String) -> ino_t? {
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFSOCK else { return nil }
+        return info.st_ino
+    }
+
+    func checkout(path: String, timeout: TimeInterval) -> (socket: UnixSocket, inode: ino_t)? {
+        guard let currentInode = Self.socketInode(at: path) else {
+            drain(path: path)
+            return nil
+        }
         while true {
-            let candidate: UnixSocket? = lock.withLock {
+            let candidate: Entry? = lock.withLock {
                 guard var list = idle[path], !list.isEmpty else { return nil }
-                let socket = list.removeLast()
+                let entry = list.removeLast()
                 idle[path] = list.isEmpty ? nil : list
-                return socket
+                return entry
             }
-            guard let socket = candidate else { return nil }
-            // Discard sockets closed by peer before sending any request bytes.
-            if socket.hasReachedEOF {
-                socket.close()
+            guard let entry = candidate else { return nil }
+            // Discard sockets belonging to an older server inode or closed by peer before writing.
+            if entry.inode != currentInode || entry.socket.hasReachedEOF {
+                entry.socket.close()
                 continue
             }
             do {
-                try socket.setTimeout(timeout)
-                return socket
+                try entry.socket.setTimeout(timeout)
+                return (entry.socket, entry.inode)
             } catch {
-                socket.close()
+                entry.socket.close()
                 continue
             }
         }
     }
 
-    func checkin(_ socket: UnixSocket, path: String) {
-        guard !socket.hasReachedEOF else {
+    func checkin(_ socket: UnixSocket, path: String, inode: ino_t?) {
+        guard let inode, Self.socketInode(at: path) == inode, !socket.hasReachedEOF else {
             socket.close()
             return
         }
         let drop: Bool = lock.withLock {
             var list = idle[path] ?? []
             guard list.count < maxIdlePerPath else { return true }
-            list.append(socket)
+            list.append(Entry(socket: socket, inode: inode))
             idle[path] = list
             return false
         }
@@ -165,7 +180,7 @@ final class UnixSocketPool: @unchecked Sendable {
     }
 
     func drain(path: String? = nil) {
-        let sockets: [UnixSocket] = lock.withLock {
+        let entries: [Entry] = lock.withLock {
             if let path {
                 return idle.removeValue(forKey: path) ?? []
             }
@@ -173,7 +188,7 @@ final class UnixSocketPool: @unchecked Sendable {
             idle.removeAll()
             return all
         }
-        for s in sockets { s.close() }
+        for entry in entries { entry.socket.close() }
     }
 }
 
@@ -245,15 +260,16 @@ public struct FaberDaemonClient: Sendable {
         method: String,
         autoLaunch: Bool = true,
         timeout overrideTimeout: TimeInterval? = nil
-    ) throws -> (socket: UnixSocket, recycled: Bool) {
+    ) throws -> (socket: UnixSocket, recycled: Bool, inode: ino_t?) {
         let effectiveTimeout = overrideTimeout ?? timeout
         // Only pool/reuse sockets for explicitly idempotent read-only methods so non-idempotent
         // calls never hit an idle-close race after the pre-write EOF probe.
         if Self.safeIdempotentRetryMethods.contains(method),
            let pooled = UnixSocketPool.shared.checkout(path: paths.controlURL.path, timeout: effectiveTimeout) {
-            return (pooled, true)
+            return (pooled.socket, true, pooled.inode)
         }
-        return (try connection(autoLaunch: autoLaunch, timeout: overrideTimeout), false)
+        let fresh = try connection(autoLaunch: autoLaunch, timeout: overrideTimeout)
+        return (fresh, false, UnixSocketPool.socketInode(at: paths.controlURL.path))
     }
 
     private func connection(autoLaunch: Bool = true, timeout overrideTimeout: TimeInterval? = nil) throws -> UnixSocket {
@@ -307,11 +323,11 @@ public struct FaberDaemonClient: Sendable {
         let id: JSONValue = .string(UUID().uuidString)
         let data = try JSONRPCCodec.encode(.request(id: id, method: method, params: params))
         let effectiveTimeout = overrideTimeout ?? timeout
-        let (socket, recycled) = try checkoutConnection(method: method, autoLaunch: autoLaunch, timeout: effectiveTimeout)
+        let (socket, recycled, socketInode) = try checkoutConnection(method: method, autoLaunch: autoLaunch, timeout: effectiveTimeout)
         var shouldReturnToPool = false
         defer {
             if shouldReturnToPool {
-                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path)
+                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path, inode: socketInode)
             } else {
                 socket.close()
             }
@@ -335,14 +351,16 @@ public struct FaberDaemonClient: Sendable {
         } catch let error as AgentFailure {
             throw error
         } catch {
-            // If a recycled idle socket died on an idempotent read-only RPC, discard & reconnect once.
+            // If a recycled idle socket died on an idempotent read-only RPC, evict stale pool entries & reconnect once.
             if recycled, Self.safeIdempotentRetryMethods.contains(method) {
                 socket.close()
+                UnixSocketPool.shared.drain(path: paths.controlURL.path)
                 let fresh = try connection(autoLaunch: autoLaunch, timeout: effectiveTimeout)
+                let freshInode = UnixSocketPool.socketInode(at: paths.controlURL.path)
                 var freshHealthy = false
                 defer {
                     if freshHealthy {
-                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path)
+                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path, inode: freshInode)
                     } else {
                         fresh.close()
                     }
@@ -401,11 +419,11 @@ public struct FaberDaemonClient: Sendable {
         }
         var frame = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
         frame.append(payload)
-        let (socket, recycled) = try checkoutConnection(method: method, autoLaunch: autoLaunch)
+        let (socket, recycled, socketInode) = try checkoutConnection(method: method, autoLaunch: autoLaunch)
         var shouldReturnToPool = false
         defer {
             if shouldReturnToPool {
-                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path)
+                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path, inode: socketInode)
             } else {
                 socket.close()
             }
@@ -437,11 +455,13 @@ public struct FaberDaemonClient: Sendable {
         } catch {
             if recycled, actionId == nil, Self.safeIdempotentRetryMethods.contains(method) {
                 socket.close()
+                UnixSocketPool.shared.drain(path: paths.controlURL.path)
                 let fresh = try connection(autoLaunch: autoLaunch)
+                let freshInode = UnixSocketPool.socketInode(at: paths.controlURL.path)
                 var freshHealthy = false
                 defer {
                     if freshHealthy {
-                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path)
+                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path, inode: freshInode)
                     } else {
                         fresh.close()
                     }
