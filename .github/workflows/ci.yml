@@ -36,6 +36,10 @@ jobs:
 
       - name: Check core boundaries
         run: python3 scripts/check-core-boundaries.py
+      - name: Check parity gates and gate unit tests
+        run: |
+          python3 scripts/check-parity-gates.py
+          python3 scripts/test_check_anti_toy_gates.py
       - name: Inventory code outside the Rust core
         run: |
           python3 scripts/test-core-migration.py
@@ -49,11 +53,8 @@ jobs:
           python3 verification/ux_atlas.py --check
           python3 verification/test_report.py
 
-      - name: Run Swift test suite
-        run: swift test
-
-      - name: Test the production Rust bridge
-        run: bash scripts/with-rust.sh test
+      - name: Run Swift and Rust bridge test suite (zero home drift)
+        run: python3 scripts/check-zero-home-drift.py bash scripts/with-rust.sh test
 
       - name: Exercise Rust-linked CLI and daemon in a disposable profile
         run: python3 scripts/check-linked-core.py .build/debug

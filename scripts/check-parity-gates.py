@@ -14,10 +14,17 @@ Checks fail-closed against contracts/parity-registry.json:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
 import sys
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _swift_lex import strip_comments as strip_c_style_comments  # noqa: E402
 
 HELP_AND_VERSION_TOKENS = frozenset({"-h", "--help", "help", "-v", "--version", "version"})
 BUILTIN_TIER2_LENS_MAP: dict[str, str] = {
@@ -25,68 +32,148 @@ BUILTIN_TIER2_LENS_MAP: dict[str, str] = {
     "faber.stage-mock": "stage",
 }
 
+_SUBPROCESS_FUNCS = frozenset({
+    "run",
+    "Popen",
+    "call",
+    "check_call",
+    "check_output",
+    "getoutput",
+    "getstatusoutput",
+})
+_OS_EXEC_FUNCS = frozenset({
+    "system",
+    "popen",
+    "fork",
+    "forkpty",
+    "posix_spawn",
+    "posix_spawnp",
+    "execl",
+    "execle",
+    "execlp",
+    "execlpe",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "spawnl",
+    "spawnle",
+    "spawnlp",
+    "spawnlpe",
+    "spawnv",
+    "spawnve",
+    "spawnvp",
+    "spawnvpe",
+})
+_ASYNCIO_EXEC_FUNCS = frozenset({
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+})
 
-_COMMENT_OR_STRING_RE = re.compile(
-    r'///[^\n]*|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#+"(?:"""[\s\S]*?"""|[\s\S]*?)"#+|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"'
-)
+
+def _attr_chain(node: ast.AST) -> tuple[str, list[str]] | None:
+    """Return (root_name, [attr1, attr2, ...]) for a dotted attribute expression, else None."""
+    attrs: list[str] = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        attrs.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        attrs.reverse()
+        return cur.id, attrs
+    return None
 
 
-def strip_c_style_comments(text: str) -> str:
-    """Fast regex string-literal-aware comment stripper for Swift/Rust (preserves line count)."""
-    def _repl(m: re.Match[str]) -> str:
-        tok = m.group(0)
-        if tok.startswith("//") or tok.startswith("/*"):
-            return "\n" * tok.count("\n")
-        return tok
-    return _COMMENT_OR_STRING_RE.sub(_repl, text)
+def find_python_exec_calls(source: str) -> list[str]:
+    """Return detected subprocess/exec calls via Python AST, tracking import aliases.
 
+    Raises SyntaxError if `source` is not valid Python so callers fail closed.
+    """
+    tree = ast.parse(source)
+    module_aliases: dict[str, str] = {}
+    direct_exec: dict[str, str] = {}
 
-def _strip_python_comments(text: str) -> str:
-    """Strip Python # comments outside string literals while preserving line count."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_quote: str | None = None
-    in_comment = False
-    while i < n:
-        ch = text[i]
-        if in_comment:
-            if ch == "\n":
-                in_comment = False
-                out.append("\n")
-            i += 1
-            continue
-        if in_quote is not None:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if text.startswith(in_quote, i):
-                if len(in_quote) == 3:
-                    out.append(in_quote[1:])
-                i += len(in_quote)
-                in_quote = None
-                continue
-            i += 1
-            continue
-        if ch == "#":
-            in_comment = True
-            i += 1
-            continue
-        if text.startswith('"""', i) or text.startswith("'''", i):
-            in_quote = text[i : i + 3]
-            out.append(in_quote)
-            i += 3
-            continue
-        if ch in ('"', "'"):
-            in_quote = ch
-            out.append(ch)
-            i += 1
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    def _resolve_target(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return direct_exec.get(node.id)
+        if isinstance(node, ast.Attribute):
+            chain = _attr_chain(node)
+            if chain is None:
+                return None
+            root_name, attrs = chain
+            mod = module_aliases.get(root_name)
+            if mod is None:
+                return None
+            if mod == "subprocess" and len(attrs) == 1 and attrs[0] in _SUBPROCESS_FUNCS:
+                return f"subprocess.{attrs[0]}"
+            if mod in ("os", "posix") and len(attrs) == 1 and attrs[0] in _OS_EXEC_FUNCS:
+                return f"{mod}.{attrs[0]}"
+            if mod == "pty" and attrs == ["spawn"]:
+                return "pty.spawn"
+            if mod == "asyncio":
+                if len(attrs) == 1 and attrs[0] in _ASYNCIO_EXEC_FUNCS:
+                    return f"asyncio.{attrs[0]}"
+                if len(attrs) == 2 and attrs[0] == "subprocess" and attrs[1] in _ASYNCIO_EXEC_FUNCS:
+                    return f"asyncio.subprocess.{attrs[1]}"
+            if mod == "asyncio.subprocess" and len(attrs) == 1 and attrs[0] in _ASYNCIO_EXEC_FUNCS:
+                return f"asyncio.subprocess.{attrs[0]}"
+        return None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod = alias.name
+                bound = alias.asname or mod.split(".")[0]
+                target_mod = mod if alias.asname else mod.split(".")[0]
+                module_aliases[bound] = target_mod
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                orig = alias.name
+                local = alias.asname or orig
+                if orig == "*":
+                    if mod == "subprocess":
+                        for fn in _SUBPROCESS_FUNCS:
+                            direct_exec[fn] = f"subprocess.{fn}"
+                    elif mod in ("os", "posix"):
+                        for fn in _OS_EXEC_FUNCS:
+                            direct_exec[fn] = f"{mod}.{fn}"
+                    elif mod == "pty":
+                        direct_exec["spawn"] = "pty.spawn"
+                    elif mod in ("asyncio", "asyncio.subprocess"):
+                        for fn in _ASYNCIO_EXEC_FUNCS:
+                            direct_exec[fn] = f"{mod}.{fn}"
+                    continue
+                if mod == "subprocess" and orig in _SUBPROCESS_FUNCS:
+                    direct_exec[local] = f"subprocess.{orig}"
+                elif mod in ("os", "posix") and orig in _OS_EXEC_FUNCS:
+                    direct_exec[local] = f"{mod}.{orig}"
+                elif mod == "pty" and orig == "spawn":
+                    direct_exec[local] = "pty.spawn"
+                elif mod in ("asyncio", "asyncio.subprocess") and orig in _ASYNCIO_EXEC_FUNCS:
+                    direct_exec[local] = f"{mod}.{orig}"
+                elif mod == "asyncio" and orig == "subprocess":
+                    module_aliases[local] = "asyncio.subprocess"
+
+    found: list[str] = []
+
+    class _Visitor(ast.NodeVisitor):
+        def visit_Assign(self, node: ast.Assign) -> None:
+            resolved = _resolve_target(node.value)
+            if resolved:
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        direct_exec[tgt.id] = resolved
+            self.generic_visit(node)
+
+        def visit_Call(self, node: ast.Call) -> None:
+            resolved = _resolve_target(node.func)
+            if resolved:
+                found.append(f"{resolved} (line {node.lineno})")
+            self.generic_visit(node)
+
+    _Visitor().visit(tree)
+    return found
 
 
 def _extract_balanced_block(text: str, start_idx: int, open_ch: str = "(", close_ch: str = ")") -> str:
@@ -728,8 +815,6 @@ def check_a2_honest_blade_manifests_and_tier1_engine(
     if "findingsSection(" not in urv_text or "checkReceipts" not in urv_text:
         violations.append("[A2] UniversalReviewView.swift does not render `findings[]`")
 
-    exec_call_re = re.compile(r"\b(?:subprocess\.\w+|os\.system|os\.popen|Popen)\s*\(")
-
     for manifest_path in manifests:
         rel = manifest_path.relative_to(root).as_posix()
         try:
@@ -758,11 +843,18 @@ def check_a2_honest_blade_manifests_and_tier1_engine(
             entry = str(cmd[-1])
             script_path = root / entry if (root / entry).is_file() else manifest_path.parent / Path(entry).name
             if script_path.is_file() and script_path.suffix == ".py":
-                py_clean = _strip_python_comments(script_path.read_text(encoding="utf-8", errors="replace"))
-                if not exec_allowed and exec_call_re.search(py_clean):
+                py_src = script_path.read_text(encoding="utf-8", errors="replace")
+                try:
+                    exec_calls = find_python_exec_calls(py_src)
+                except SyntaxError as exc:
                     violations.append(
-                        f"[A2] {rel}: declares permissions.exec=false but {script_path.relative_to(root).as_posix()} invokes subprocess/exec"
+                        f"[A2] {rel}: failed to parse {script_path.relative_to(root).as_posix()} as Python AST ({exc.msg} at line {exc.lineno})"
                     )
+                else:
+                    if not exec_allowed and exec_calls:
+                        violations.append(
+                            f"[A2] {rel}: declares permissions.exec=false but {script_path.relative_to(root).as_posix()} invokes subprocess/exec ({exec_calls[0]})"
+                        )
 
         # Verify every declared inspectorSchema field kind and action hook is rendered.
         schema = data.get("inspectorSchema") or {}

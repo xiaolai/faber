@@ -5,6 +5,12 @@ import re
 import subprocess
 import sys
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _swift_lex import strip_comments as strip_c_style_comments  # noqa: E402
+
 root = Path(__file__).resolve().parents[1]
 rules = {
     "conditional Rust implementation": r"\bFABER_RUST_CORE\b",
@@ -61,21 +67,6 @@ ERROR_DECL_PATTERN = re.compile(r"\b(enum|struct|class)\s+([A-Za-z_][A-Za-z0-9_]
 RATTLE_DEP = re.compile(r"\b(?:rattle|antt)\b", re.IGNORECASE)
 FORBIDDEN_BRIDGES = ("core/bridge", "core/kernel-bridge", "core/plugin-bridge")
 ACYCLIC_LEAF_CRATES = ("policy", "conformance", "icon")
-
-
-_COMMENT_OR_STRING_RE = re.compile(
-    r'///[^\n]*|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#+"(?:"""[\s\S]*?"""|[\s\S]*?)"#+|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"'
-)
-
-
-def strip_c_style_comments(text: str) -> str:
-    """Fast regex string-literal-aware comment stripper for Swift/Rust (preserves line count)."""
-    def _repl(m: re.Match[str]) -> str:
-        tok = m.group(0)
-        if tok.startswith("//") or tok.startswith("/*"):
-            return "\n" * tok.count("\n")
-        return tok
-    return _COMMENT_OR_STRING_RE.sub(_repl, text)
 
 
 def _extract_balanced(text: str, start_idx: int, open_ch: str, close_ch: str) -> str:

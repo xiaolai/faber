@@ -23,6 +23,15 @@ from pathlib import Path
 import re
 import sys
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _swift_lex import (  # noqa: E402
+    strip_comments as strip_c_style_comments,
+    strip_comments_and_strings as strip_c_style_comments_and_strings,
+)
+
 HELP_AND_VERSION_TOKENS = frozenset({"-h", "--help", "help", "-v", "--version", "version"})
 CLI_TOPLEVEL_ALIASES = frozenset({"harvest", "smoke"})
 
@@ -66,28 +75,6 @@ TEST_SETENV_RE = re.compile(r"\b(?:setenv|unsetenv)\s*\(")
 RUNNERS_JSON_IO_RE = re.compile(
     r"""(?:appendingPathComponent|contentsOf|FileManager|JSONDecoder|JSONEncoder|fileURLWithPath|String\s*\(\s*contentsOf|Data\s*\(\s*contentsOf)"""
 )
-
-
-_COMMENT_OR_STRING_RE = re.compile(
-    r'///[^\n]*|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#+"(?:"""[\s\S]*?"""|[\s\S]*?)"#+|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"'
-)
-
-
-def strip_c_style_comments(text: str) -> str:
-    """Fast regex string-literal-aware comment stripper for Swift (preserves line count)."""
-    def _repl(m: re.Match[str]) -> str:
-        tok = m.group(0)
-        if tok.startswith("//") or tok.startswith("/*"):
-            return "\n" * tok.count("\n")
-        return tok
-    return _COMMENT_OR_STRING_RE.sub(_repl, text)
-
-
-def strip_c_style_comments_and_strings(text: str) -> str:
-    """Strip Swift comments and string literals while preserving line count."""
-    def _repl(m: re.Match[str]) -> str:
-        return "\n" * m.group(0).count("\n")
-    return _COMMENT_OR_STRING_RE.sub(_repl, text)
 
 
 def _ui_swift_files(root: Path) -> list[Path]:
