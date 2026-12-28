@@ -1030,6 +1030,7 @@ struct VirtualizationAndMailboxTests {
         #expect(macStop.ok && macStop.state == "stopped")
 
         let winStart = try vmManager.start(platform: .windows)
+        defer { _ = try? vmManager.stop(platform: .windows) }
         #expect(winStart.ok && winStart.state == "running")
         #expect(state.qemuRunning == true)
 
