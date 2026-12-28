@@ -139,6 +139,43 @@ public struct DesktopSourceEvidence: Codable, Equatable, Hashable, Sendable {
     public let line: Int
 }
 
+public struct UnifiedAuditCoverage: Codable, Equatable, Hashable, Sendable {
+    public let checkedRuleCount: Int
+    public let totalPlatformRules: Int
+    public let skippedRuntimeRuleCount: Int
+
+    public init(checkedRuleCount: Int, totalPlatformRules: Int, skippedRuntimeRuleCount: Int) {
+        self.checkedRuleCount = checkedRuleCount
+        self.totalPlatformRules = totalPlatformRules
+        self.skippedRuntimeRuleCount = skippedRuntimeRuleCount
+    }
+}
+
+public struct UnifiedAuditSuppressionBudget: Codable, Equatable, Hashable, Sendable {
+    public let inlineCount: Int
+    public let allowlistCount: Int
+    public let totalSuppressed: Int
+    public let maxAllowed: Int?
+    public let exceeded: Bool
+    public let byRule: [String: Int]
+
+    public init(
+        inlineCount: Int,
+        allowlistCount: Int,
+        totalSuppressed: Int,
+        maxAllowed: Int? = nil,
+        exceeded: Bool = false,
+        byRule: [String: Int] = [:]
+    ) {
+        self.inlineCount = inlineCount
+        self.allowlistCount = allowlistCount
+        self.totalSuppressed = totalSuppressed
+        self.maxAllowed = maxAllowed
+        self.exceeded = exceeded
+        self.byRule = byRule
+    }
+}
+
 public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let schemaVersion: String
     public let verdict: AuditVerdict
@@ -146,6 +183,10 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let platform: String
     public let strict: Bool
     public let modes: UnifiedAuditModes
+    public let coverageStatus: String?
+    public let unmeasuredTiers: [String]?
+    public let coverage: UnifiedAuditCoverage?
+    public let suppressionBudget: UnifiedAuditSuppressionBudget?
     public let summary: UnifiedAuditSummary
     public let contrast: GraderContrastReport?
     public let findings: [UnifiedAuditFinding]
@@ -170,6 +211,10 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         platform: String,
         strict: Bool,
         modes: UnifiedAuditModes,
+        coverageStatus: String? = nil,
+        unmeasuredTiers: [String]? = nil,
+        coverage: UnifiedAuditCoverage? = nil,
+        suppressionBudget: UnifiedAuditSuppressionBudget? = nil,
         summary: UnifiedAuditSummary,
         contrast: GraderContrastReport? = nil,
         findings: [UnifiedAuditFinding] = [],
@@ -187,6 +232,10 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         self.platform = platform
         self.strict = strict
         self.modes = modes
+        self.coverageStatus = coverageStatus
+        self.unmeasuredTiers = unmeasuredTiers
+        self.coverage = coverage
+        self.suppressionBudget = suppressionBudget
         self.summary = summary
         self.contrast = contrast
         self.findings = findings
@@ -218,6 +267,8 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
     public let gitRef: String
     public let baselineURL: URL?
     public let allowlistURL: URL?
+    public let maxSuppressions: Int?
+    public let requireFull: Bool
 
     public init(
         targetPath: URL? = nil,
@@ -233,7 +284,9 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         changedOnly: Bool = false,
         gitRef: String = "HEAD",
         baselineURL: URL? = nil,
-        allowlistURL: URL? = nil
+        allowlistURL: URL? = nil,
+        maxSuppressions: Int? = nil,
+        requireFull: Bool = false
     ) {
         self.targetPath = targetPath
         self.inspectJSONURL = inspectJSONURL
@@ -249,6 +302,8 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         self.gitRef = gitRef
         self.baselineURL = baselineURL
         self.allowlistURL = allowlistURL
+        self.maxSuppressions = maxSuppressions
+        self.requireFull = requireFull
     }
 }
 
@@ -329,6 +384,12 @@ public struct UnifiedAuditBridge: Sendable {
         }
         if let allowlistURL = options.allowlistURL {
             args.append(contentsOf: ["--allowlist", allowlistURL.path])
+        }
+        if let maxSuppressions = options.maxSuppressions {
+            args.append(contentsOf: ["--max-suppressions", String(maxSuppressions)])
+        }
+        if options.requireFull {
+            args.append("--require-full")
         }
 
         let output = try runner.run(scriptName: "audit.py", arguments: args)

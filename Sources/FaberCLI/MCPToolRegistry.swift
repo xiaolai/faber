@@ -7,7 +7,7 @@ import Foundation
 enum MCPToolRegistry {
     static let legacyMacToolNames = [
         "faber_status", "faber_doctor", "faber_onboard", "faber_target", "faber_app", "faber_inspect", "faber_act",
-        "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_hig", "faber_pins",
+        "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_check", "faber_hig", "faber_pins",
         "faber_icon", "faber_spec",
     ]
 
@@ -105,6 +105,7 @@ enum MCPToolRegistry {
         "diff": "faber_diff",
         "baseline": "faber_baseline",
         "audit": "faber_audit",
+        "check": "faber_check",
         "hig": "faber_hig",
         "pins": "faber_pins",
         "targets": "faber_icon",
@@ -132,9 +133,9 @@ enum MCPToolRegistry {
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper
         "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
-        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 20-registered / 19-enabled MCP catalog; faber_design_source staged)
+        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 21-registered / 20-enabled MCP catalog; faber_design_source staged)
         "blade",          // Backward-compatible alias for `faber plugin`
-        "stage",          // CLI-first native UX/UI mocking studio (preserves 20-registered / 19-enabled MCP catalog; faber_design_source staged)
+        "stage",          // CLI-first native UX/UI mocking studio (preserves 21-registered / 20-enabled MCP catalog; faber_design_source staged)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
@@ -776,6 +777,24 @@ enum MCPToolRegistry {
                     "strict": boolProp("Fail on measured violations.", defaultValue: false),
                     "changedOnly": boolProp("Limit to changed files.", defaultValue: false),
                     "baseline": stringProp("Ratchet baseline file."),
+                    "maxSuppressions": intProp("Fail if active faber-allow/allowlist suppressions exceed N.", min: 0),
+                    "requireFull": boolProp("Fail if coverageStatus != FULL.", defaultValue: false),
+                ],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_check",
+                "Run unified honest UI check: static audit (with faber.yaml token_prefixes and suppression ratchet) + binary/icon asset gate + optional Wave 2 native OS hook.",
+                [
+                    "dir": stringProp("Target repository directory (defaults to current working directory)."),
+                    "path": stringProp("Alias for dir."),
+                    "platform": enumProp(allPlatforms, "Optional explicit platform filter."),
+                    "changedOnly": boolProp("Limit static audit to git-changed files.", defaultValue: false),
+                    "noAssets": boolProp("Skip Stage 2 binary & icon asset gate.", defaultValue: false),
+                    "native": boolProp("Run Stage 3 native OS audit hook (honestly UNMEASURED until Wave 2 drivers land).", defaultValue: false),
+                    "updateSnapshots": boolProp("Record intent to update visual snapshots via faber matrix/baseline.", defaultValue: false),
+                    "maxSuppressions": intProp("Fail if active faber-allow/allowlist suppressions exceed N.", min: 0),
+                    "strict": boolProp("Treat measured warnings as failures.", defaultValue: false),
                 ],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
             ),

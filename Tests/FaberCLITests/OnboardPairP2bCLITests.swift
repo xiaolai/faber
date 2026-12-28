@@ -93,7 +93,7 @@ struct OnboardPairP2bCLITests {
     @Test("MCP faber_target keeps 19 enabled MCP tools and exposes discover flag on onboard.pair")
     func mcpToolLockIncludesDiscover() throws {
         let tools = MCPToolRegistry.toolDefinitions()
-        #expect(tools.count == 19)
+        #expect(tools.count == 20)
         let targetTool = try #require(tools.first { ($0["name"] as? String) == "faber_target" })
         let props = ((targetTool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
         let reqProps = props?["onboardRequest"]?["properties"] as? [String: [String: Any]]

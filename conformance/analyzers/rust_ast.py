@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..core_adapter import evaluate
 
@@ -27,6 +27,7 @@ from .common import (
     is_generated_token_file,
     is_test_file,
     line_at_offset,
+    merge_token_prefixes,
     split_top_level_args,
     strip_rust_cfg_test_blocks,
     try_fold_numeric_expr,
@@ -124,10 +125,13 @@ def _extract_rust_constants(
     return consts
 
 
-def _metrics_module(name: str, body: str) -> bool:
+def _metrics_module(name: str, body: str, extra_token_prefixes: Sequence[str] = ()) -> bool:
     metrics = re.search(r"(?:metrics|spacing|layout|sizes|paddings|radii)", name, re.IGNORECASE)
     numeric = re.search(r"\bconst\s+[A-Z0-9_]+\s*:\s*(?:i32|u32|f32|f64|usize)\s*=\s*\d", body)
-    return evaluate("source-metrics", name == "ds_tokens", bool(metrics), bool(numeric))
+    is_declared = name == "ds_tokens" or any(
+        p.strip().rstrip(":").split("::")[0] == name for p in extra_token_prefixes if isinstance(p, str) and p.strip()
+    )
+    return evaluate("source-metrics", is_declared, bool(metrics), bool(numeric))
 
 
 def _check_laundering_modules(
@@ -137,6 +141,7 @@ def _check_laundering_modules(
     *,
     root: Optional[Any] = None,
     source_bytes: bytes = b"",
+    extra_token_prefixes: Sequence[str] = (),
 ) -> None:
     if root is not None and source_bytes:
         found_any = False
@@ -147,7 +152,7 @@ def _check_laundering_modules(
                 if not m:
                     continue
                 name = m.group(1)
-                if _metrics_module(name, text):
+                if _metrics_module(name, text, extra_token_prefixes=extra_token_prefixes):
                     ln, _ = node_lines(node)
                     found_any = True
                     findings.append(
@@ -165,7 +170,7 @@ def _check_laundering_modules(
     for m in re.finditer(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code):
         name = m.group(1)
         body, _ = extract_brace_block(code, m.end() - 1)
-        if _metrics_module(name, body):
+        if _metrics_module(name, body, extra_token_prefixes=extra_token_prefixes):
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -257,10 +262,21 @@ def _color(path: Path, raw: List[str], findings: List[Finding], line: int, text:
         )
 
 
-def _check_css(path: Path, css: str, raw: List[str], findings: List[Finding], first_line: int) -> None:
+def _check_css(
+    path: Path,
+    css: str,
+    raw: List[str],
+    findings: List[Finding],
+    first_line: int,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> None:
+    css_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip().startswith("--"))
     css = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), css, flags=re.S)
-    for definition in re.finditer(r"@define-color\s+[\w-]+\s+([^;]+)", css):
-        for color in _FIXED_COLOR.finditer(definition[1]):
+    for definition in re.finditer(r"@define-color\s+([\w-]+)\s+([^;]+)", css):
+        if any(definition[1].startswith(p.lstrip("-")) for p in extra_token_prefixes if isinstance(p, str) and p.strip()):
+            continue
+        for color in _FIXED_COLOR.finditer(definition[2]):
             _color(path, raw, findings, first_line + css.count("\n", 0, definition.start()), color.group())
     css = re.sub(r"@(?:import|define-color)\b[^;]*;", lambda m: "\n" * m.group().count("\n"), css)
     for block in _CSS_BLOCK.finditer(css):
@@ -310,16 +326,23 @@ def _check_css(path: Path, css: str, raw: List[str], findings: List[Finding], fi
                         declaration.group(),
                     )
             # A CSS ID selector, URL fragment, or icon name is not a color.
+            if css_prefixes and prop.startswith(css_prefixes):
+                continue
             if prop.startswith("--") or re.search(r"color|background|border|shadow|outline|fill|stroke", prop):
                 for color in _FIXED_COLOR.finditer(re.sub(r"url\([^)]*\)", "", value)):
                     _color(path, raw, findings, decl_line, color.group())
 
 
-def analyze_gtk_css(path: Path, source: str) -> List[Finding]:
+def analyze_gtk_css(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Check GTK styles separately from Web CSS, including generated-token exemptions."""
     findings: List[Finding] = []
     if not is_generated_token_file(path, source):
-        _check_css(path, source, source.splitlines(), findings, 1)
+        _check_css(path, source, source.splitlines(), findings, 1, extra_token_prefixes=extra_token_prefixes)
     return findings
 
 
@@ -546,10 +569,16 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
                 suggested[window].add(action)
 
 
-def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict[str, Any]]:
+def analyze_rust_with_meta(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze Rust GTK4 / Libadwaita files for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(RUST_TOKEN_PREFIXES, extra_token_prefixes)
 
     if generated_source("rust", path):
         return findings, {"parser_backend": get_parser_backend()}
@@ -570,7 +599,7 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
     local_consts = _extract_rust_constants(code, root=root, source_bytes=source_bytes)
 
     # TOK-001: Local metrics laundering module (e.g., `mod local_metrics { pub const PAD: i32 = 12; }`)
-    _check_laundering_modules(code, file_str, findings, root=root, source_bytes=source_bytes)
+    _check_laundering_modules(code, file_str, findings, root=root, source_bytes=source_bytes, extra_token_prefixes=extra_token_prefixes)
 
     # TOK-001: Layout builder calls (multiline, constant-folded, indirect const, token arithmetic)
     # Inspect every link of a builder chain, even when other layout calls
@@ -582,9 +611,10 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
             val_expr = arg.strip()
             folded = try_fold_numeric_expr(val_expr, local_consts)
             numeric = evaluate("numeric", "gtk", folded if folded is not None else "none")
-            issue = evaluate("token-source", has_token_arithmetic(val_expr, RUST_TOKEN_PREFIXES),
-                             bool(re.search(r"\b[a-z_]*metrics::", val_expr, re.IGNORECASE)),
-                             "ds_tokens::" in val_expr, numeric, folded == 0, False)
+            is_extra_tok = any(p in val_expr for p in extra_token_prefixes if isinstance(p, str) and p.strip())
+            issue = evaluate("token-source", has_token_arithmetic(val_expr, token_prefixes),
+                             bool(re.search(r"\b[a-z_]*metrics::", val_expr, re.IGNORECASE)) and not is_extra_tok,
+                             any(p in val_expr for p in token_prefixes), numeric, folded == 0, False)
             if issue == 1:
                 findings.append(
                     make_finding(
@@ -633,7 +663,12 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
     return findings, {"parser_backend": backend}
 
 
-def analyze_rust(path: Path, source: str) -> List[Finding]:
+def analyze_rust(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Analyze Rust GTK4 / Libadwaita files for Tier 1 scar rules."""
-    findings, _ = analyze_rust_with_meta(path, source)
+    findings, _ = analyze_rust_with_meta(path, source, extra_token_prefixes=extra_token_prefixes)
     return findings

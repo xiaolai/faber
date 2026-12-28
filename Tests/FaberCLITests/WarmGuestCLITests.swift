@@ -63,9 +63,9 @@ struct WarmGuestCLITests {
         #expect(drainReceipt.ok)
         #expect(drainReceipt.drainedPlatforms == [.macos])
 
-        // Verify MCP tool catalog remains strictly locked at 15 legacy / 19 total (incl. faber_onboard).
-        #expect(MCPToolRegistry.legacyMacToolNames.count == 15)
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
+        // Verify MCP tool catalog remains strictly locked at 16 legacy / 20 total (incl. faber_onboard & faber_check).
+        #expect(MCPToolRegistry.legacyMacToolNames.count == 16)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 20)
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("vm"))
     }
 

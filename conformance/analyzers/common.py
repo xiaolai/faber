@@ -159,10 +159,13 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
 
 
 def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
-    """Read optional `exclude`, `token_files`, and macOS `targetOS` plus manifest directory from the nearest faber.yaml."""
+    """Read optional `exclude`, `token_files`, `token_prefixes`, `audit.max_suppressions`, and macOS `targetOS` from the nearest faber.yaml."""
     result: Dict[str, Any] = {
         "exclude": [],
         "token_files": [],
+        "token_prefixes": [],
+        "token_prefixes_by_platform": {},
+        "max_suppressions": None,
         "manifest_dir": None,
         "macos_target_os": None,
     }
@@ -192,6 +195,55 @@ def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
             raw = parsed.get(key)
             if isinstance(raw, list):
                 result["token_files"].extend(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+
+        def _append_unique(target: List[str], values: Any) -> None:
+            if not isinstance(values, list):
+                return
+            for item in values:
+                if isinstance(item, str):
+                    cleaned = item.strip()
+                    if cleaned and cleaned not in target:
+                        target.append(cleaned)
+
+        def _merge_by_platform(raw_map: Any) -> None:
+            if not isinstance(raw_map, dict):
+                return
+            by_plat: Dict[str, List[str]] = result["token_prefixes_by_platform"]
+            for plat_k, plat_vals in raw_map.items():
+                if not isinstance(plat_k, str):
+                    continue
+                norm = plat_k.strip().lower()
+                if norm == "harmonyos":
+                    norm = "harmony"
+                if norm:
+                    _append_unique(by_plat.setdefault(norm, []), plat_vals)
+
+        for key in ("token_prefixes", "tokenPrefixes"):
+            _append_unique(result["token_prefixes"], parsed.get(key))
+        _merge_by_platform(parsed.get("token_prefixes_by_platform"))
+        _merge_by_platform(parsed.get("tokenPrefixesByPlatform"))
+
+        tokens_cfg = parsed.get("tokens")
+        if isinstance(tokens_cfg, dict):
+            _append_unique(result["token_prefixes"], tokens_cfg.get("prefixes"))
+            _merge_by_platform(tokens_cfg.get("byPlatform"))
+            _merge_by_platform(tokens_cfg.get("by_platform"))
+
+        audit_cfg = parsed.get("audit")
+        raw_max_sup: Any = None
+        if isinstance(audit_cfg, dict):
+            for key in ("max_suppressions", "maxSuppressions"):
+                if key in audit_cfg:
+                    raw_max_sup = audit_cfg.get(key)
+                    break
+        if raw_max_sup is None:
+            for key in ("max_suppressions", "maxSuppressions"):
+                if key in parsed:
+                    raw_max_sup = parsed.get(key)
+                    break
+        if isinstance(raw_max_sup, int) and not isinstance(raw_max_sup, bool) and raw_max_sup >= 0:
+            result["max_suppressions"] = raw_max_sup
+
         platforms = parsed.get("platforms")
         if isinstance(platforms, dict):
             for plat_key in ("macos", "apple"):
@@ -206,6 +258,39 @@ def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
     except Exception:
         return result
     return result
+
+
+def resolve_token_prefixes(cfg: Dict[str, Any], platform: Optional[str] = None) -> Tuple[str, ...]:
+    """Return deduplicated project-declared token prefixes for an optional platform."""
+    out: List[str] = []
+    for item in cfg.get("token_prefixes") or ():
+        if isinstance(item, str):
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned)
+    if platform:
+        norm = platform.strip().lower()
+        if norm == "harmonyos":
+            norm = "harmony"
+        by_plat = cfg.get("token_prefixes_by_platform") or {}
+        if isinstance(by_plat, dict):
+            for item in by_plat.get(norm) or ():
+                if isinstance(item, str):
+                    cleaned = item.strip()
+                    if cleaned and cleaned not in out:
+                        out.append(cleaned)
+    return tuple(out)
+
+
+def merge_token_prefixes(base: Sequence[str], extra: Sequence[str] = ()) -> Tuple[str, ...]:
+    """Merge built-in and project-declared token prefixes preserving order."""
+    out: List[str] = list(base)
+    for item in extra:
+        if isinstance(item, str):
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned)
+    return tuple(out)
 
 
 def is_path_excluded(

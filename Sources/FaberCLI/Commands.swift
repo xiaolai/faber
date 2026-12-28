@@ -322,6 +322,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.matrix(command)
             case .higAudit(let command):
                 return try OrthogonalCommands.higAudit(command)
+            case .check(let command):
+                return CheckCommands.run(command)
             case .hig(let verb):
                 return try OrthogonalCommands.hig(verb)
             case .assetAudit(let command):

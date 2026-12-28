@@ -135,7 +135,7 @@ struct StageCLITests {
     @Test("CLI stage demo/validate/variants/export preserve 19 enabled MCP tools")
     func cliStageRoundtripAndMCPLock() throws {
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("stage"))
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 20)
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-stage-cli-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

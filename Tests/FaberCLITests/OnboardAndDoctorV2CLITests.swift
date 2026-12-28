@@ -113,7 +113,7 @@ struct OnboardAndDoctorV2CLITests {
     @Test("MCP faber_doctor and faber_target serve onboard ops while preserving 19 enabled MCP tools (incl. faber_onboard)")
     func mcpOnboardRoutingPreserves18Tools() throws {
         let tools = MCPToolRegistry.toolDefinitions()
-        #expect(tools.count == 19)
+        #expect(tools.count == 20)
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { def -> (String, [String: Any])? in
             guard let name = def["name"] as? String else { return nil }
             return (name, def)

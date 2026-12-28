@@ -55,6 +55,7 @@ if __package__ in (None, ""):
     from conformance.analyzers.common import (  # type: ignore[import-not-found]
         is_token_definition_file,
         load_faber_yaml_config,
+        resolve_token_prefixes,
     )
     from conformance.analyzers.rust_ast import analyze_gtk_css
     from conformance.analyzers.swift_ast import is_swift_file_for_platform
@@ -91,7 +92,7 @@ else:
         grade_bundle,
         grade_inspect_payload,
     )
-    from .analyzers.common import is_token_definition_file, load_faber_yaml_config
+    from .analyzers.common import is_token_definition_file, load_faber_yaml_config, resolve_token_prefixes
     from .analyzers.rust_ast import analyze_gtk_css
     from .analyzers.swift_ast import is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
@@ -285,6 +286,79 @@ def _load_unified_baseline(baseline_path: Path, platform: str) -> List[str]:
     return [_baseline_row(item) for item in data if isinstance(item, dict)]
 
 
+def _compute_coverage(
+    rule_meta: Dict[str, Dict[str, Any]],
+    excluded: Set[str],
+    *,
+    static: bool,
+    live: bool,
+    rubric: bool,
+) -> tuple[str, List[str], Dict[str, int]]:
+    unique_rules: Dict[str, Dict[str, Any]] = {}
+    for rule in rule_meta.values():
+        if not isinstance(rule, dict):
+            continue
+        rid = str(rule.get("id") or "").strip()
+        engine_id = str(rule.get("engine_id") or "").strip()
+        if not rid or rid in excluded or (engine_id and engine_id in excluded):
+            continue
+        unique_rules[rid] = rule
+    static_total = sum(1 for r in unique_rules.values() if r.get("tier") == "static")
+    runtime_total = sum(1 for r in unique_rules.values() if r.get("tier") == "runtime")
+    rubric_total = sum(1 for r in unique_rules.values() if r.get("tier") == "rubric")
+    total_rules = len(unique_rules)
+    checked = (static_total if static else 0) + (runtime_total if live else 0) + (rubric_total if rubric else 0)
+    skipped_runtime = 0 if live else runtime_total
+    if static and live:
+        status = "FULL"
+    elif static:
+        status = "STATIC_ONLY_PARTIAL"
+    elif live:
+        status = "LIVE_ONLY_PARTIAL"
+    else:
+        status = "RUBRIC_ONLY"
+    unmeasured: List[str] = ["assets"]
+    if not static:
+        unmeasured.append("static")
+    if not live:
+        unmeasured.append("runtime")
+    return (
+        status,
+        sorted(set(unmeasured)),
+        {
+            "checkedRuleCount": checked,
+            "totalPlatformRules": total_rules,
+            "skippedRuntimeRuleCount": skipped_runtime,
+        },
+    )
+
+
+def _build_suppression_budget(
+    suppressed: Sequence[Dict[str, Any]],
+    max_allowed: Optional[int],
+) -> Dict[str, Any]:
+    inline_count = 0
+    allowlist_count = 0
+    by_rule: Dict[str, int] = {}
+    for item in suppressed:
+        if item.get("reason") == "faber.allowlist.json":
+            allowlist_count += 1
+        else:
+            inline_count += 1
+        rid = str(item.get("ruleId") or "unknown")
+        by_rule[rid] = by_rule.get(rid, 0) + 1
+    total = len(suppressed)
+    exceeded = max_allowed is not None and total > max_allowed
+    return {
+        "inlineCount": inline_count,
+        "allowlistCount": allowlist_count,
+        "totalSuppressed": total,
+        "maxAllowed": max_allowed,
+        "exceeded": exceeded,
+        "byRule": dict(sorted(by_rule.items())),
+    }
+
+
 def run_unified_audit(
     *,
     target_path: Optional[Path] = None,
@@ -303,6 +377,8 @@ def run_unified_audit(
     allowlist_path: Optional[Path] = None,
     advisory_findings: Optional[Sequence[Dict[str, Any]]] = None,
     project_rules: Optional[Dict[str, Any]] = None,
+    max_suppressions: Optional[int] = None,
+    require_full: bool = False,
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
     if static is None:
@@ -332,6 +408,10 @@ def run_unified_audit(
     elements_inspected = 0
     contrast_report: Optional[Dict[str, Any]] = None
     reason: Optional[str] = None
+    cfg_max_suppressions: Optional[int] = None
+    coverage_status, unmeasured_tiers, coverage_info = _compute_coverage(
+        rule_meta, excluded, static=static, live=live, rubric=rubric
+    )
 
     # 1. Static pass
     if static and target_path is not None:
@@ -344,6 +424,10 @@ def run_unified_audit(
                 "platform": platform,
                 "strict": strict,
                 "modes": {"static": static, "live": live, "rubric": rubric},
+                "coverageStatus": coverage_status,
+                "unmeasuredTiers": unmeasured_tiers,
+                "coverage": coverage_info,
+                "suppressionBudget": _build_suppression_budget(suppressed, max_suppressions),
                 "summary": {
                     "totalFindings": 0,
                     "measuredCount": 0,
@@ -377,6 +461,8 @@ def run_unified_audit(
 
         faber_cfg = load_faber_yaml_config(root)
         extra_token_files = faber_cfg["token_files"]
+        extra_token_prefixes = resolve_token_prefixes(faber_cfg, platform)
+        cfg_max_suppressions = faber_cfg.get("max_suppressions")
         inline = {}
         files_scanned = 0
         for fpath in files:
@@ -390,11 +476,19 @@ def run_unified_audit(
                     inline[(item["path"], item["line"], item["ruleId"])] = item
                     suppressed.append(item)
             if ext == ".swift":
-                file_findings = analyze_swift(fpath, src, platform=platform, mask_platform_branches=True)
+                file_findings = analyze_swift(
+                    fpath,
+                    src,
+                    platform=platform,
+                    mask_platform_branches=True,
+                    extra_token_prefixes=extra_token_prefixes,
+                )
             elif platform == "linux" and ext == ".css":
-                file_findings = analyze_gtk_css(fpath, src)
+                file_findings = analyze_gtk_css(fpath, src, extra_token_prefixes=extra_token_prefixes)
             else:
-                file_findings = EXTENSION_ANALYZERS[ext](fpath, src)
+                file_findings = EXTENSION_ANALYZERS[ext](
+                    fpath, src, extra_token_prefixes=extra_token_prefixes
+                )
             if extra_token_files and is_token_definition_file(fpath, src, extra_token_files):
                 file_findings = [f for f in file_findings if f.rule_id != "TOK-002"]
             raw_static.extend(file_findings)
@@ -468,6 +562,7 @@ def run_unified_audit(
                     live_report.get("verdict") == Verdict.INFRA_ERROR.value,
                     live_report.get("verdict") == Verdict.SKIPPED.value):
             reason = str(live_report.get("reason") or "INFRA_ERROR")
+            effective_max_early = max_suppressions if max_suppressions is not None else cfg_max_suppressions
             return {
                 "schemaVersion": "1.0",
                 "verdict": live_report.get("verdict", Verdict.SKIPPED.value),
@@ -475,6 +570,10 @@ def run_unified_audit(
                 "platform": platform,
                 "strict": strict,
                 "modes": {"static": static, "live": live, "rubric": rubric},
+                "coverageStatus": coverage_status,
+                "unmeasuredTiers": unmeasured_tiers,
+                "coverage": coverage_info,
+                "suppressionBudget": _build_suppression_budget(suppressed, effective_max_early),
                 "summary": {
                     "totalFindings": len(findings),
                     "measuredCount": sum(1 for f in findings if f["confidence"] == "measured"),
@@ -578,6 +677,52 @@ def run_unified_audit(
             "resolvedCount": result["resolved"],
         }
 
+    # 6. Suppression budget ratchet & --require-full honesty gate (never waived by baseline)
+    effective_max_suppressions = max_suppressions if max_suppressions is not None else cfg_max_suppressions
+    suppression_budget = _build_suppression_budget(suppressed, effective_max_suppressions)
+    if suppression_budget["exceeded"]:
+        findings.append(
+            {
+                "ruleId": "AUD-SUPPRESSION-BUDGET",
+                "legacyAlias": None,
+                "source": "static",
+                "tier": "static",
+                "severity": "error",
+                "confidence": "measured",
+                "message": (
+                    f"Suppression budget exceeded: {suppression_budget['totalSuppressed']} active suppression(s) "
+                    f"> max allowed {effective_max_suppressions}."
+                ),
+                "path": "",
+                "line": 0,
+                "snippet": "",
+                "elementId": "",
+                "officialCitation": None,
+                "nativeFix": "Remove faber-allow comments/allowlist entries or raise audit.max_suppressions in faber.yaml.",
+            }
+        )
+    if require_full and coverage_status != "FULL":
+        findings.append(
+            {
+                "ruleId": "AUD-INCOMPLETE-COVERAGE",
+                "legacyAlias": None,
+                "source": "audit",
+                "tier": "runtime" if "runtime" in unmeasured_tiers else "static",
+                "severity": "error",
+                "confidence": "measured",
+                "message": (
+                    f"Incomplete audit coverage ({coverage_status}); "
+                    f"unmeasured tiers: {', '.join(unmeasured_tiers)}."
+                ),
+                "path": "",
+                "line": 0,
+                "snippet": "",
+                "elementId": "",
+                "officialCitation": None,
+                "nativeFix": "Run both static and live audits (or use `faber check`) for full coverage.",
+            }
+        )
+
     measured_count = sum(1 for f in findings if f["confidence"] == "measured")
     inferred_count = sum(1 for f in findings if f["confidence"] == "inferred")
     advisory_count = sum(1 for f in findings if f["confidence"] == "advisory")
@@ -594,6 +739,10 @@ def run_unified_audit(
         "platform": platform,
         "strict": strict,
         "modes": {"static": static, "live": live, "rubric": rubric},
+        "coverageStatus": coverage_status,
+        "unmeasuredTiers": unmeasured_tiers,
+        "coverage": coverage_info,
+        "suppressionBudget": suppression_budget,
         "summary": {
             "totalFindings": len(findings),
             "measuredCount": measured_count,
@@ -636,8 +785,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--include-inferred", action="store_true", help="Include inferred findings (exit 0)")
     parser.add_argument("--changed-only", action="store_true", help="Scan only git-changed files")
     parser.add_argument("--git-ref", type=str, default="HEAD", help="Git ref for --changed-only")
+    def _non_negative_int(raw: str) -> int:
+        val = int(raw)
+        if val < 0:
+            raise argparse.ArgumentTypeError("must be a non-negative integer")
+        return val
+
     parser.add_argument("--baseline", type=Path, default=None, help="Baseline ratchet JSON file")
     parser.add_argument("--allowlist", type=Path, default=None, help="Optional faber.allowlist.json")
+    parser.add_argument("--max-suppressions", type=_non_negative_int, default=None, help="Fail if active suppressions exceed N")
+    parser.add_argument("--require-full", action="store_true", help="Fail if coverageStatus != FULL")
     parser.add_argument("--project-rules", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
@@ -677,6 +834,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         baseline_path=args.baseline,
         allowlist_path=args.allowlist,
         project_rules=json.loads(args.project_rules.read_text(encoding="utf-8")) if args.project_rules else None,
+        max_suppressions=args.max_suppressions,
+        require_full=args.require_full,
     )
 
     if args.json:
@@ -687,6 +846,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"findings={receipt['summary']['totalFindings']} "
             f"suppressed={receipt['summary']['suppressedCount']}"
         )
+        cov_status = receipt.get("coverageStatus", "FULL")
+        sup_count = receipt["summary"]["suppressedCount"]
+        cov = receipt.get("coverage") or {}
+        if cov_status != "FULL" or sup_count > 0:
+            clauses: List[str] = []
+            skipped_rt = int(cov.get("skippedRuntimeRuleCount") or 0)
+            if skipped_rt > 0:
+                clauses.append(f"{skipped_rt} runtime rules UNMEASURED")
+            unmeasured = receipt.get("unmeasuredTiers") or []
+            if unmeasured:
+                clauses.append(f"unmeasured tiers: {', '.join(unmeasured)}")
+            if sup_count > 0:
+                clauses.append(f"{sup_count} faber-allow suppressions active")
+            print(f"WARNING: {cov_status} — {'; '.join(clauses)}")
         for f in receipt["findings"]:
             loc = f"{f['path']}:{f['line']}" if f.get("line") else (f.get("elementId") or f.get("path") or "-")
             print(f"  {f['ruleId']} ({f['confidence']}/{f['severity']}) {loc}: {f['message']}")

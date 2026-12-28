@@ -163,6 +163,7 @@ enum CLICommand: Equatable, Sendable {
     case act(ActCommand)
     case matrix(MatrixCommand)
     case higAudit(HIGAuditCommand)
+    case check(CheckCommand)
     case hig(HIGVerb)
     case assetAudit(AssetAuditCommand)
     case higImmunity(HIGImmunityVerb)
@@ -229,6 +230,8 @@ enum CLIParser {
                 return try HIGImmunityCommands.parseAssetAudit(auditArgs)
             }
             return try parseAudit(auditArgs)
+        case "check":
+            return try CheckCommands.parse(Array(arguments.dropFirst()))
         case "doctor":
             return try parseDoctor(Array(arguments.dropFirst()))
         case "onboard":
@@ -409,8 +412,8 @@ enum CLIParser {
     // MARK: - Helpers
 
     static func isOrthogonalAudit(_ args: [String]) -> Bool {
-        args.contains("--static") || args.contains("--live") || args.contains("--rubric")
-            || args.contains { ["--platform", "--bundle", "--inspect-json", "--geometry-json", "--image"].contains(splitFlag($0)?.flag ?? "") }
+        args.contains("--static") || args.contains("--live") || args.contains("--rubric") || args.contains("--require-full")
+            || args.contains { ["--platform", "--bundle", "--inspect-json", "--geometry-json", "--image", "--max-suppressions"].contains(splitFlag($0)?.flag ?? "") }
     }
 
     static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {

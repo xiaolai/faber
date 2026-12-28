@@ -50,19 +50,24 @@
     "sha256": "df6b1501d44d7a60a296c07ee74db01c3772c28963dd7e31dbfdf22d12d9648e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Command syntax and help text including faber check and deprecated faber routes notice (#3524).",
     "role": "presentation",
-    "sha256": "f31d066a4ff6af3c5e9cb5482a2bee678e67bc26584bee10c9a102e8563764d8"
+    "sha256": "ef099066302b4172060e9c37493b174b624428262cf362350a591bd3eda07919"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
-    "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Parses and routes CLI verbs including faber check and orthogonal audit honesty flags (#3524).",
     "role": "transport",
-    "sha256": "2cb0f75ed14272e051afe18df5034d3c91a7dba589cdd5d39ca60027d55b9c89"
+    "sha256": "a2fe9a807d55c535c8524f6e615c8c6fcf144771adde2560896b0459cfabad51"
+  },
+  "Sources/FaberCLI/CheckCommands.swift": {
+    "reason": "CLI parser and orchestrator for faber check combining static audit, asset_gate.py, suppression ratchet, and Wave 2 native hook (#3524).",
+    "role": "adapter",
+    "sha256": "06dcc7d98b9f6c1960d87bd52d272a13406c6d85029e43a4d16f7ebebee028b4"
   },
   "Sources/FaberCLI/Commands.swift": {
-    "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Dispatches typed commands including faber check (#3524).",
     "role": "transport",
-    "sha256": "b36636865ee916478e20930def6ed2f825490ef42f81e8642eb846879b3c5a9f"
+    "sha256": "7e4c67e63ebf699088c305b6fce5dc28d88fbfcc17f930c47c369ef7c8efc172"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -100,9 +105,9 @@
     "sha256": "d4795a7a86aff608cd66b05659acbcb01866a402134ffe03131f7846ce4967d3"
   },
   "Sources/FaberCLI/HIGCommands.swift": {
-    "reason": "Collects measurements and formats the Rust audit scope, evidence and occurrence pairing results; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Collects measurements, threads --max-suppressions/--require-full, emits partial-coverage warnings, and shares platform discovery (#3524).",
     "role": "adapter",
-    "sha256": "9e06f7959c98fde19de88b2f7c5bd7438959c7e21735c7c7f09b0b0355d0957c"
+    "sha256": "4be460e7147307b15df097cf1ad642ac29b03a95bea6d4fa85c1cafbf17011a5"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -155,14 +160,14 @@
     "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
-    "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Maps typed MCP arguments including faber_check and faber_audit maxSuppressions/requireFull to CLI commands (#3524).",
     "role": "adapter",
-    "sha256": "36f5c1128e18dd609b6ea4cd6d4125fd0f7debab6821395e804b346002e5c791"
+    "sha256": "346c8ce25d1e31f03690f2faa38451ae8dedd36aa06d0893a5b75b46c60428f4"
   },
   "Sources/FaberCLI/MCPServer.swift": {
-    "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Frames RPC requests and dispatches faber_check alongside existing MCP tools (#3524).",
     "role": "adapter",
-    "sha256": "1211199d9a4f13c90c91ada0d445dfd2158de5d7a2f138f1069a98bd2015ae1a"
+    "sha256": "873787eb787944dc6e4721085bf8d05a894f52d152cd836ae3ac1fa8fee426c1"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
@@ -170,9 +175,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes 20-registered / 19-enabled MCP schemas (faber_design_source staged) including review.v2 read/run schema parity while keeping accessClass==0 ops local-only (#3286).",
+    "reason": "Publishes 21-registered / 20-enabled MCP schemas including faber_check and faber_audit honesty flags (#3524).",
     "role": "contract",
-    "sha256": "37948f40882a136e75895e9281e3dd768bda50279e8f47db4944a603b273bb9b"
+    "sha256": "71939d4fa33d94b695dcb2d6a8fad6c4ff2df9e24b3ee3f22423148015c308d3"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -235,9 +240,9 @@
     "sha256": "91099ea1b9a9532a45a017f336922a8087df68ae3663f32850850b766c62a129"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
-    "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",
+    "reason": "Legacy read-only routes CLI adapter emitting [DEPRECATED \u2014 use faber.yaml] stderr notice (#3524).",
     "role": "adapter",
-    "sha256": "c807917c2e7b837ace0acab2d8808fe0d9ffcd63d28ed258381646ce07bc789b"
+    "sha256": "a62f737dfac844f853ae99fb71eb931c69b4c995862cb1900e2c239ace9e7877"
   },
   "Sources/FaberCLI/ScreenSharingCommand.swift": {
     "reason": "Adapts CLI flags (--host/--machine/--guest/--protocol/--ssh-tunnel/--probe), TTY/signal handling, RDP probe app-install gating, X.224 TPKT probe, and auto-mode RDP SSH tunnel lease reuse (#3096, #3117).",
@@ -345,9 +350,9 @@
     "sha256": "6b4bf2da59397e631605f79a05e9c15372bfa8b2da5bfcaea5517a4a53d329e2"
   },
   "Sources/FaberConformance/UnifiedAuditBridge.swift": {
-    "reason": "Maps audit receipt fields and decodes missing-pack exit policy from Rust.",
+    "reason": "Maps audit receipt honesty/suppressionBudget fields, passes --max-suppressions/--require-full, and decodes missing-pack exit policy from Rust (#3524).",
     "role": "adapter",
-    "sha256": "b8403a65da6c470c7f8c537e6969b862df634a3241c7717752939e7f8eb359e8"
+    "sha256": "b542c3d7fff0c6b4101a09003750f4f7773fb8c4b6b119ad9c8aba9ec766bba4"
   },
   "Sources/FaberCore/AtomicLockedJSONStore.swift": {
     "reason": "Re-exports AtomicLockedJSONStore, AtomicStoreError, and FaberProcessLeases from FaberProtocol for FaberCore consumers.",
@@ -2180,34 +2185,34 @@
     "sha256": "a82569a51382edb9433d5bf9b4231f4cdb769428bf44d4b24fc0fcced256163a"
   },
   "conformance/analyzers/arkts_ast.py": {
-    "reason": "Extracts ArkTS API calls and syntax facts, dispatches Rust control and IME checks and formats findings.",
+    "reason": "Extracts ArkTS API calls, syntax facts, and project-declared token_prefixes for Rust control and IME checks (#3524).",
     "role": "adapter",
-    "sha256": "90aa3d362da7467384a9c1277590751230f2e32b99aaafb488dc98b76eaf6b6a"
+    "sha256": "0090af3f31ba512524bf0c50820c00c600fb0ee2a004d1b6be40227bdde7bb23"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Lexical, expression, and faber.yaml macOS targetOS extraction for Rust waiver, source, and measurement checks.",
+    "reason": "Lexical, expression, and faber.yaml token_prefixes/audit.max_suppressions/targetOS extraction for Rust waiver, source, and measurement checks (#3524).",
     "role": "adapter",
-    "sha256": "8767631d9a7f1f56c309a70d4afee03e0abede895b9601b440a762b4c3318e0f"
+    "sha256": "a943472e8ca8af4ce6819b2875741b8c4b854c586618896cb88d3bf3962a76bc"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Translates C# syntax facts to shared analyzer policy and maps diagnostics.",
+    "reason": "Translates C# syntax facts and project-declared token_prefixes to shared analyzer policy and diagnostics (#3524).",
     "role": "adapter",
-    "sha256": "2543a081e89580e206c4a41b8632be775fbaca9bfc63749f8564f1177f4af4c7"
+    "sha256": "14eef1d08d057eeca3083c9de76da762f65c521f93d29b5ae0ffe42afc808c41"
   },
   "conformance/analyzers/kotlin_ast.py": {
-    "reason": "Native Kotlin syntax matching and diagnostic spans for shared Compose control and input decisions.",
+    "reason": "Native Kotlin syntax matching, diagnostic spans, and project-declared token_prefixes for shared Compose checks (#3524).",
     "role": "adapter",
-    "sha256": "50e0460513dee4a07cb4027cb83c1db61b69d32fa0940eed3feb37029a7574a7"
+    "sha256": "288838a619476efaf0018bcc9ec2b579570ef21d0472aa83664c7798db0c1b26"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Extracts Rust and GTK syntax facts for core toolkit and source rules.",
+    "reason": "Extracts Rust/GTK syntax facts and project-declared token_prefixes for core toolkit and source rules (#3524).",
     "role": "adapter",
-    "sha256": "4550d529a7a910b699afd312cd30b05d9b591ac577d32350a805c0989cba81a2"
+    "sha256": "5d1adcddb5305f81de7a73f5f48e248a1dc8b6a03509ff2d59018bad82bb5ef5"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Extracts Swift syntax, literals, call sites, and sidebar-List-scoped view modifier chains (incl. 2-hop helpers) for core source checks.",
+    "reason": "Extracts Swift syntax, literals, call sites, sidebar-List chains, and project-declared token_prefixes for core source checks (#3524).",
     "role": "adapter",
-    "sha256": "3aeec81ee161003dacf4224b998d0bd0365c25ecd21135dda5aa758f3af9b723"
+    "sha256": "f4eb1c9e4bf2a1ad114dc1bedeee9d199510bc06211a1cb5aeecf0f9a977c2aa"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2215,14 +2220,14 @@
     "sha256": "4c51c2da93915505e0e09c9830ec6c986719ec761d11ef989e3d921d8b2e2354"
   },
   "conformance/analyzers/web_ast.py": {
-    "reason": "Reports markup, theme, accessibility and paste facts to core web checks.",
+    "reason": "Reports markup, theme, accessibility, paste facts, and project-declared token_prefixes to core web checks (#3524).",
     "role": "adapter",
-    "sha256": "898f8142bc26e2be6947ae538590ae0e50cb96416af72cd13464618473506f98"
+    "sha256": "4f0bcf5ddb179ae8d9ad476cb4584f76875f3ff39f9f4b2264081940b8268c48"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Parses XAML syntax and emits diagnostics for shared control and suppression verdicts.",
+    "reason": "Parses XAML syntax with project-declared token_prefixes and emits diagnostics for shared control and suppression verdicts (#3524).",
     "role": "adapter",
-    "sha256": "c31e8b54f9ae2fb99d2eedea45261b6fb5f41cf710de4a71ff977bcc95b764d6"
+    "sha256": "c003a1eeb422ea99afa77ac62f1a38fc1c0dbcaf4545f93764eae3ad2ed68bc0"
   },
   "conformance/asset_gate.py": {
     "reason": "Pillow, SVG, bundle, and pure-Python Mach-O SDK decoding (incl. SwiftPM .build product dirs, gated by explicit targetOS >= 26.0 and faber.yaml excludes) for Rust layer, ink, scale, SDK-compat, and platform gate outcomes.",
@@ -2230,9 +2235,9 @@
     "sha256": "11cd844def37b8ce04ca0b1e1aad7484c1477627cf2553cac45e8e17526d7d84"
   },
   "conformance/audit.py": {
-    "reason": "Collects findings and formats Rust occurrence pairing, baseline, provenance and severity decisions.",
+    "reason": "Collects findings, coverageStatus, unmeasuredTiers, suppressionBudget, and formats Rust occurrence pairing, baseline, provenance, and severity decisions (#3524).",
     "role": "adapter",
-    "sha256": "0c981e72da5668b3d373441d53e23cc6886cbc79aab63d278646af487e6f8a99"
+    "sha256": "fdbbdbabd967d70f2ac33e7d7fdc2f74bc0fe6ac0f5b7551fb71599d44483247"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",
@@ -2325,9 +2330,9 @@
     "sha256": "f7dec141e14541c4d6d8cfe2320e50b43dbdb50aa943fca6f56a68e23cc4a48f"
   },
   "conformance/gate.py": {
-    "reason": "Collects source and git metadata and emits Rust scope, required proof, blocking and tier outcomes.",
+    "reason": "Collects source, faber.yaml token_prefixes, and git metadata and emits Rust scope, required proof, blocking, and tier outcomes (#3524).",
     "role": "adapter",
-    "sha256": "1337e9b3963c4994b0c2543f795b8a4d0a29a197484ba277e6de4d852573b11c"
+    "sha256": "f42fdcf41d3cf0014e45147c98eef7f600a103d161755a3dd3eec4595927b753"
   },
   "conformance/geometry.py": {
     "reason": "Decodes measured geometry, walks the native tree and presents Rust eligibility and threshold flags.",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Sequence, Set
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
@@ -14,6 +14,7 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
+    merge_token_prefixes,
     mobile_dimension,
     is_non_color_hex_literal,
     is_token_definition_file,
@@ -51,10 +52,16 @@ def _extract_arkts_constants(code: str) -> Dict[str, float]:
     return consts
 
 
-def analyze_arkts(path: Path, source: str) -> List[Finding]:
+def analyze_arkts(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Analyze HarmonyOS NEXT ArkTS (.ets) files for Tier 1 scar rules."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(ARKTS_TOKEN_PREFIXES, extra_token_prefixes)
 
     if generated_source("arkts", path):
         return findings
@@ -77,7 +84,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
                 k, val_expr = entry.split(":", 1)
                 k = k.strip()
                 val_expr = val_expr.strip()
-                action, folded = mobile_dimension("arkts", k, val_expr, ARKTS_TOKEN_PREFIXES, local_consts)
+                action, folded = mobile_dimension("arkts", k, val_expr, token_prefixes, local_consts)
                 if action == 1:
                     findings.append(
                         make_finding(
@@ -103,7 +110,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
 
         # Direct argument
         val_expr = args_text
-        action, folded = mobile_dimension("arkts", None, val_expr, ARKTS_TOKEN_PREFIXES, local_consts)
+        action, folded = mobile_dimension("arkts", None, val_expr, token_prefixes, local_consts)
         if action == 1:
             findings.append(
                 make_finding(

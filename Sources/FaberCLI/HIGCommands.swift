@@ -22,6 +22,8 @@ struct HIGAuditCommand: Equatable, Sendable {
     var strict: Bool
     var changedOnly: Bool
     var baseline: String?
+    var maxSuppressions: Int? = nil
+    var requireFull: Bool = false
     var json: Bool
     var mode: String? = nil
 }
@@ -232,10 +234,27 @@ extension OrthogonalCommands {
             strict: command.strict,
             includeInferred: command.includeInferred,
             changedOnly: command.changedOnly,
-            baselineURL: command.baseline.map { URL(fileURLWithPath: $0) }
+            baselineURL: command.baseline.map { URL(fileURLWithPath: $0) },
+            maxSuppressions: command.maxSuppressions,
+            requireFull: command.requireFull
         ))
         let exit = Int32(receipt.exitCode)
         var lines = ["\(receipt.verdict.rawValue) exit \(receipt.exitCode)"]
+        let covStatus = receipt.coverageStatus ?? "FULL"
+        let supCount = receipt.summary.suppressedCount
+        if covStatus != "FULL" || supCount > 0 {
+            var clauses: [String] = []
+            if let skippedRT = receipt.coverage?.skippedRuntimeRuleCount, skippedRT > 0 {
+                clauses.append("\(skippedRT) runtime rules UNMEASURED")
+            }
+            if let tiers = receipt.unmeasuredTiers, !tiers.isEmpty {
+                clauses.append("unmeasured tiers: \(tiers.joined(separator: ", "))")
+            }
+            if supCount > 0 {
+                clauses.append("\(supCount) faber-allow suppressions active")
+            }
+            lines.append("WARNING: \(covStatus) — \(clauses.joined(separator: "; "))")
+        }
         if let reason = receipt.reason { lines.append(reason) }
         if command.rubric {
             lines += receipt.findings.map { "\($0.ruleId) (\($0.confidence)) \($0.message)" }
@@ -251,7 +270,7 @@ extension OrthogonalCommands {
         return emit(receipt, exit: exit, json: command.json, plain: lines.joined(separator: "\n"))
     }
 
-    private struct StaticPlatformTarget {
+    struct StaticPlatformTarget {
         let platform: FaberPlatform
         let dirs: [URL]
     }
@@ -272,7 +291,7 @@ extension OrthogonalCommands {
         return kept.map(\.orig).sorted { $0.path < $1.path }
     }
 
-    private static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {
+    static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: baseDir.path, isDirectory: &isDir), isDir.boolValue else {
@@ -766,6 +785,8 @@ extension CLIParser {
         var strict = false
         var changedOnly = false
         var baseline: String?
+        var maxSuppressions: Int?
+        var requireFull = false
         var mode: String?
         var json = false
         var i = 0
@@ -778,6 +799,7 @@ extension CLIParser {
             if arg == "--rubric" { rubric = true; i += 1; continue }
             if arg == "--strict" { strict = true; i += 1; continue }
             if arg == "--changed-only" { changedOnly = true; i += 1; continue }
+            if arg == "--require-full" { requireFull = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "audit") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
@@ -785,6 +807,12 @@ extension CLIParser {
                     platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     platformExplicit = true
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--max-suppressions":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    guard let parsed = Int(raw), parsed >= 0 else {
+                        throw CLIError.usage("Option '--max-suppressions' requires a non-negative integer.")
+                    }
+                    maxSuppressions = parsed
                 case "--mode":
                     let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     guard val == "fast" || val == "evidence" else {
@@ -838,6 +866,8 @@ extension CLIParser {
             strict: strict,
             changedOnly: changedOnly,
             baseline: baseline,
+            maxSuppressions: maxSuppressions,
+            requireFull: requireFull,
             json: json,
             mode: mode
         ))

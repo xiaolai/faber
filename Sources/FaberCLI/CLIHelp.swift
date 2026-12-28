@@ -181,11 +181,20 @@ extension CLIParser {
             Generated/DS.* provenance, Tier 1 21-rule AST/structural scar lint, Tier 2 evidence).
             Exits 0 on PASS, 1 on FAIL.
             """
+        case "check":
+            return """
+            Usage: faber check [dir] [--platform <p>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
+
+            Unified honest UI check running:
+              1. Static HIG & token audit (with faber.yaml token_prefixes and suppression budget ratchet)
+              2. Binary & icon asset gate (unless --no-assets; catches APPLE-DOCK-INK, APPLE-MACOS-SDK-COMPAT, etc.)
+              3. Native OS audits hook (when --native; honestly reported UNMEASURED until Wave 2 drivers land)
+            """
         case "audit":
             return """
             Usage:
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--baseline <file>] [--changed-only] [--strict] [--include-inferred] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--baseline <file>] [--changed-only] [--max-suppressions <N>] [--require-full] [--strict] [--include-inferred] [--json]
               faber audit --live|--rubric [--bundle <dir> | --inspect-json <file> [--image <png>]] [--platform <os>] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
               faber audit --assets --path <dir> [--platform macos|ios|windows|android|harmonyos|linux|web] [--json]
@@ -196,13 +205,14 @@ extension CLIParser {
             """
         case "routes":
             return """
+            [DEPRECATED — use faber.yaml]
             Usage:
               faber routes init --repo <path> [--app <name>] [--scheme <scheme>] [--force] [--json]
               faber routes list --repo <path> [--json]
               faber routes validate --repo <path> [--json]
 
-            Manages and strictly validates the declarative route & fixture graph at
-            <repo>/contracts/faber.routes.json.
+            [DEPRECATED — use faber.yaml] Manages and strictly validates the legacy
+            declarative route & fixture graph at <repo>/contracts/faber.routes.json.
             """
         case "screen-sharing":
             return """
@@ -334,9 +344,10 @@ extension CLIParser {
               faber targets [--json]
 
             Living Spec & Conformance Commands:
+              faber check [dir] [--platform <p>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
               faber spec list | inspect <platform> | status | lock | check-freshness | harvest | refresh [--json]
               faber gate <target-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--strict] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--max-suppressions <N>] [--require-full] [--strict] [--json]
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Operate Runtime & Verification Commands:
@@ -369,7 +380,7 @@ extension CLIParser {
               faber mcp                 Start stdio JSON-RPC 2.0 MCP server
 
             Legacy Live & VM Commands (v3):
-              faber routes init | list | validate --repo <path> [--json]
+              faber routes init | list | validate --repo <path> [--json] [DEPRECATED — use faber.yaml]
               faber screen-sharing --machine <id|platform> | --host <host> [--protocol auto|vnc|rdp] [--ssh-tunnel] [--probe] | --guest <windows|linux> --name <vm> [--json]
               faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
               faber live <open|status|state|errors|pins|runners|start|stop|install|route|tap|type|key|swipe|wait|posture|capture|snapshot|ax-tree|flow|diff|grid> [--json]

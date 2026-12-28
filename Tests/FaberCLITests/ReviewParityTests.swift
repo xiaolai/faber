@@ -43,8 +43,8 @@ struct ReviewParityTests {
         let registeredToolCount = MCPToolRegistry.legacyMacToolNames.count
             + MCPToolRegistry.allDesignToolNames.count
             + MCPToolRegistry.reviewToolNames.count
-        #expect(registeredToolCount == 20)
-        #expect(tools.count == 19)
+        #expect(registeredToolCount == 21)
+        #expect(tools.count == 20)
         for (name, ops, readOnly) in [("faber_review_read", read + v2Read, true), ("faber_review_run", run + v2Run, false)] {
             let tool = try #require(tools.first { $0["name"] as? String == name })
             let annotations = try #require(tool["annotations"] as? [String: Bool])

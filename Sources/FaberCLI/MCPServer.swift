@@ -710,6 +710,9 @@ enum MCPServer {
         case "faber_audit":
             return try buildAuditCommand(arguments)
 
+        case "faber_check":
+            return try buildCheckCommand(arguments)
+
         case "faber_hig":
             return try buildHIGCommand(arguments)
 

@@ -84,7 +84,7 @@ struct MachinesCLIMCPTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let tools = MCPToolRegistry.toolDefinitions()
-        #expect(tools.count == 19)
+        #expect(tools.count == 20)
         let onboard = try #require(tools.first { $0["name"] as? String == "faber_onboard" })
         let props = try #require((onboard["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
         let ops = try #require(props["op"]?["enum"] as? [String])

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Sequence, Set, Tuple
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
@@ -21,6 +21,7 @@ from .common import (
     is_test_file,
     is_token_definition_file,
     line_at_offset,
+    merge_token_prefixes,
     strip_c_comments,
 )
 from .ts_backend import (
@@ -50,15 +51,25 @@ IME_GUARD_RE = re.compile(
 )
 
 
+CSHARP_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.")
+
+
 def get_parser_backend() -> str:
     """Return 'tree-sitter' when tree_sitter_c_sharp is available, else 'fallback'."""
     return get_backend_name("c_sharp")
 
 
-def analyze_csharp_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict[str, Any]]:
+def analyze_csharp_with_meta(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze Windows WinUI 3 C# files for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(CSHARP_TOKEN_PREFIXES, extra_token_prefixes)
+    extra_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
 
     if generated_source("csharp", path):
         return findings, {"parser_backend": get_parser_backend()}
@@ -92,22 +103,33 @@ def analyze_csharp_with_meta(path: Path, source: str) -> Tuple[List[Finding], Di
                       f"Hardcoded color construction '{text}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                       "raw-color", **facts)
 
+    def _is_declared_token_expr(text: str) -> bool:
+        return bool(extra_prefixes) and any(p in text for p in extra_prefixes)
+
     ast_found = False
     literals = []
     if root is not None:
         for call in extract_calls_from_tree(root, source_bytes, CSHARP_COLOR_CALLEES, {"invocation_expression"}):
-            ast_found |= color("color", call.start_line, call.raw, hit="Color" in call.raw)
+            ast_found |= color(
+                "color",
+                call.start_line,
+                call.raw,
+                hit=("Color" in call.raw and not _is_declared_token_expr(call.raw)),
+            )
         literals = [(line, lit) for line, lit, _, _ in extract_string_literals_from_tree(
             root, source_bytes, {"string_literal", "verbatim_string_literal", "interpolated_string_expression"})]
     for m in HARDCODED_COLOR_RE.finditer(code):
-        color("fallback", line_at_offset(code, m.start()), m.group(), ast=ast_found)
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        line_end = code.find("\n", m.end())
+        line_slice = code[line_start : len(code) if line_end == -1 else line_end]
+        color("fallback", line_at_offset(code, m.start()), m.group(), ast=ast_found, hit=not _is_declared_token_expr(line_slice))
 
     if not literals:
         literals = [(line_at_offset(code, m.start()), m.group())
                     for m in re.finditer(r'"([^"]*#[0-9a-fA-F]{6,8}[^"]*)"', code)]
     for line, lit in literals:
         match = HEX_COLOR_RE.search(lit)
-        if match:
+        if match and not (any(lit.strip('"\'').startswith(p) for p in token_prefixes if p in extra_prefixes)):
             report("hex", line, lit[:100],
                    f"Raw hex color '{match.group()}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                    "raw-color")
@@ -124,7 +146,12 @@ def analyze_csharp_with_meta(path: Path, source: str) -> Tuple[List[Finding], Di
     return findings, {"parser_backend": backend}
 
 
-def analyze_csharp(path: Path, source: str) -> List[Finding]:
+def analyze_csharp(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Analyze Windows WinUI 3 C# files for Tier 1 scar rules."""
-    findings, _ = analyze_csharp_with_meta(path, source)
+    findings, _ = analyze_csharp_with_meta(path, source, extra_token_prefixes=extra_token_prefixes)
     return findings

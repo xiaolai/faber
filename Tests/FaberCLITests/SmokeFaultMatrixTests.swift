@@ -24,7 +24,7 @@ struct SmokeFaultMatrixTests {
         #expect(bpTop == .target(.smokeMatrix(parity: false, faultMatrix: false, behavioralParity: true)))
         #expect(bpTarget == bpTop)
         #expect(bpMCP == bpTop)
-        #expect(MCPServer.toolDefinitions().count == 19)
+        #expect(MCPServer.toolDefinitions().count == 20)
     }
 
     @Test("faber smoke --behavioral-parity --json reports 10/10 pilots, 5/5 FAIL, 5/5 INCONCLUSIVE while keeping 19 enabled MCP tools")

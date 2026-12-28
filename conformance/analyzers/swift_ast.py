@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
@@ -27,6 +27,7 @@ from .common import (
     is_test_file,
     is_token_definition_file,
     line_at_offset,
+    merge_token_prefixes,
     PLACEHOLDER_PATTERNS,
     SANITIZER_AFTER_RE,
     SANITIZER_CALL_BEFORE_RE,
@@ -592,9 +593,12 @@ def _extract_local_constants(code: str, root: Optional[Any] = None, source_bytes
     return consts
 
 
-def _metrics_container(name: str, body: str) -> bool:
+def _metrics_container(name: str, body: str, extra_token_prefixes: Sequence[str] = ()) -> bool:
     numeric = re.search(r"\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*(?:CGFloat|Double|Float|Int))?\s*=\s*[-+]?\d", body)
-    return evaluate("source-metrics", name in {"DS", "DSTokens", "Tokens"},
+    is_declared = name in {"DS", "DSTokens", "Tokens"} or any(
+        p.strip().rstrip(".").split(".")[0] == name for p in extra_token_prefixes if isinstance(p, str) and p.strip()
+    )
+    return evaluate("source-metrics", is_declared,
                     bool(LAUNDERING_CONTAINER_RE.search(name)), bool(numeric))
 
 
@@ -605,6 +609,7 @@ def _check_laundering_containers(
     *,
     root: Optional[Any] = None,
     source_bytes: bytes = b"",
+    extra_token_prefixes: Sequence[str] = (),
 ) -> None:
     """Detect private structs/enums/classes like `StudioMetrics` defining numeric layout constants."""
     seen_lines: Set[int] = set()
@@ -616,7 +621,7 @@ def _check_laundering_containers(
                 if not m:
                     continue
                 name = m.group(1)
-                if _metrics_container(name, text):
+                if _metrics_container(name, text, extra_token_prefixes=extra_token_prefixes):
                     ln, _ = node_lines(node)
                     seen_lines.add(ln)
                     findings.append(
@@ -635,7 +640,7 @@ def _check_laundering_containers(
     for m in decl_re.finditer(code):
         name = m.group(1)
         body, _ = extract_brace_block(code, m.end() - 1)
-        if _metrics_container(name, body):
+        if _metrics_container(name, body, extra_token_prefixes=extra_token_prefixes):
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -1185,6 +1190,7 @@ def _check_apple_hig_rules(
     file_str: str,
     findings: List[Finding],
     *, macos: bool,
+    token_prefixes: Sequence[str] = SWIFT_TOKEN_PREFIXES,
 ) -> None:
     """High-severity Apple HIG rules ported from `audit_apple.py`."""
     is_swiftui_view = bool(SWIFTUI_VIEW_FILE_RE.search(code))
@@ -1340,7 +1346,7 @@ def _check_apple_hig_rules(
     if is_swiftui_view and not is_token_file:
         for m in LOCAL_CGFLOAT_SIZE_RE.finditer(code):
             rhs = m.group(2).strip()
-            if any(p in rhs for p in SWIFT_TOKEN_PREFIXES):
+            if any(p in rhs for p in token_prefixes):
                 continue
             folded = try_fold_numeric_expr(rhs, local_consts)
             if evaluate("numeric", "swift", folded if folded is not None else "none"):
@@ -1457,10 +1463,12 @@ def analyze_swift_with_meta(
     *,
     platform: str = "macos",
     mask_platform_branches: bool = False,
+    extra_token_prefixes: Sequence[str] = (),
 ) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(SWIFT_TOKEN_PREFIXES, extra_token_prefixes)
 
     # Generated/DS.swift is verified by Tier 0 SHA-256 lock, not scanned as UI consumer code
     if generated_source("swift", path):
@@ -1558,10 +1566,10 @@ def analyze_swift_with_meta(
         )
 
     # High-severity Apple HIG rules ported from audit_apple.py
-    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings, macos=macos)
+    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings, macos=macos, token_prefixes=token_prefixes)
 
     # TOK-001: Laundering containers (e.g. StudioMetrics)
-    _check_laundering_containers(code, file_str, findings, root=root, source_bytes=source_bytes)
+    _check_laundering_containers(code, file_str, findings, root=root, source_bytes=source_bytes, extra_token_prefixes=extra_token_prefixes)
 
     # TOK-001: Multiline layout calls, constant folding, indirect local constants, token arithmetic
     if root is not None:
@@ -1582,7 +1590,7 @@ def analyze_swift_with_meta(
                 if m_sys:
                     size_expr = m_sys.group(1).strip()
                     folded_sz = try_fold_numeric_expr(size_expr, local_consts)
-                    font_issue = evaluate("swift-font", has_token_arithmetic(size_expr, SWIFT_TOKEN_PREFIXES),
+                    font_issue = evaluate("swift-font", has_token_arithmetic(size_expr, token_prefixes),
                                           folded_sz is not None)
                     if font_issue == 1:
                         findings.append(
@@ -1625,9 +1633,10 @@ def analyze_swift_with_meta(
                 continue
 
             folded = try_fold_numeric_expr(val_expr, local_consts)
-            issue = evaluate("token-source", has_token_arithmetic(val_expr, SWIFT_TOKEN_PREFIXES),
-                             bool(LAUNDERING_CONTAINER_RE.search(val_expr)),
-                             any(p in val_expr for p in SWIFT_TOKEN_PREFIXES), folded is not None,
+            is_extra_tok = any(p in val_expr for p in extra_token_prefixes if isinstance(p, str) and p.strip())
+            issue = evaluate("token-source", has_token_arithmetic(val_expr, token_prefixes),
+                             bool(LAUNDERING_CONTAINER_RE.search(val_expr)) and not is_extra_tok,
+                             any(p in val_expr for p in token_prefixes), folded is not None,
                              folded == 0, label in {"x", "y"})
             if issue == 1:
                 findings.append(
@@ -1776,9 +1785,14 @@ def analyze_swift(
     *,
     platform: str = "macos",
     mask_platform_branches: bool = False,
+    extra_token_prefixes: Sequence[str] = (),
 ) -> List[Finding]:
     """Analyze a Swift source file for Tier 1 scar rules."""
     findings, _ = analyze_swift_with_meta(
-        path, source, platform=platform, mask_platform_branches=mask_platform_branches
+        path,
+        source,
+        platform=platform,
+        mask_platform_branches=mask_platform_branches,
+        extra_token_prefixes=extra_token_prefixes,
     )
     return findings

@@ -147,7 +147,7 @@ struct PluginCLITests {
 
     @Test("19 enabled MCP tools lock remains untouched after adding faber plugin & blade")
     func mcpLockPreserved() {
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 20)
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("plugin"))
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("blade"))
     }

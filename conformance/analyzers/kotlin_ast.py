@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Sequence, Set
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
@@ -15,6 +15,7 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
+    merge_token_prefixes,
     mobile_dimension,
     is_token_definition_file,
     line_at_offset,
@@ -51,10 +52,16 @@ def _extract_kt_constants(code: str) -> Dict[str, float]:
     return consts
 
 
-def analyze_kotlin(path: Path, source: str) -> List[Finding]:
+def analyze_kotlin(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Analyze Kotlin / Compose source for Tier 1 scar rules."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(KT_TOKEN_PREFIXES, extra_token_prefixes)
 
     if generated_source("kotlin", path):
         return findings
@@ -68,7 +75,10 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
         name = m.group(1)
         body, _ = extract_brace_block(code, m.end() - 1)
         raw = re.search(r"\bval\s+\w+\s*=\s*\d+(?:\.\d+)?(?:\.(?:dp|sp))?", body)
-        if evaluate("mobile-container", name, bool(LAUNDERING_CONTAINER_RE.search(name)), bool(raw)):
+        is_declared = any(
+            p.strip().rstrip(".").split(".")[0] == name for p in extra_token_prefixes if isinstance(p, str) and p.strip()
+        )
+        if not is_declared and evaluate("mobile-container", name, bool(LAUNDERING_CONTAINER_RE.search(name)), bool(raw)):
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -90,7 +100,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 label = None
                 val_expr = arg.strip()
 
-            action, folded = mobile_dimension("kotlin", label, val_expr, KT_TOKEN_PREFIXES, local_consts)
+            action, folded = mobile_dimension("kotlin", label, val_expr, token_prefixes, local_consts)
             if action == 1:
                 findings.append(
                     make_finding(

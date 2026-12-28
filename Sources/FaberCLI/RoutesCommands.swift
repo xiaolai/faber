@@ -33,15 +33,23 @@ struct RoutesInitReceipt: Codable, Sendable {
 // MARK: - Routes Command Handlers
 
 enum RoutesCommands {
+    private static let deprecationNotice = "WARNING: 'faber routes' and contracts/faber.routes.json are [DEPRECATED — use faber.yaml].\n"
+
     static func run(_ subcommand: RoutesSubcommand) throws -> CLIOutput {
+        let output: CLIOutput
         switch subcommand {
         case .list(let repoPath, let json):
-            return try runList(repoPath: repoPath, json: json)
+            output = try runList(repoPath: repoPath, json: json)
         case .validate(let repoPath, let json):
-            return try runValidate(repoPath: repoPath, json: json)
+            output = try runValidate(repoPath: repoPath, json: json)
         case .initManifest(let repoPath, let appName, let scheme, let force, let json):
-            return try runInit(repoPath: repoPath, appName: appName, scheme: scheme, force: force, json: json)
+            output = try runInit(repoPath: repoPath, appName: appName, scheme: scheme, force: force, json: json)
         }
+        return CLIOutput(
+            stdout: output.stdout,
+            stderr: deprecationNotice + output.stderr,
+            exitCode: output.exitCode
+        )
     }
 
     private static func resolveManifestURL(from path: String) -> URL {

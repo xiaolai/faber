@@ -7,11 +7,20 @@ import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from pathlib import Path
 from urllib.parse import quote
-from typing import Dict, List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
-from .common import generated_source, HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_token_definition_file
+from .common import (
+    generated_source,
+    has_token_arithmetic,
+    HEX_COLOR_RE,
+    is_token_definition_file,
+    merge_token_prefixes,
+    PLACEHOLDER_PATTERNS,
+)
+
+XAML_TOKEN_PREFIXES = ("DS", "DSTokens", "FaberTokens")
 
 
 def _local_tag(tag: str) -> str:
@@ -20,15 +29,27 @@ def _local_tag(tag: str) -> str:
     return tag
 
 
-def _is_resource_ref(val: str) -> bool:
+def _is_resource_ref(val: str, token_prefixes: Sequence[str] = XAML_TOKEN_PREFIXES) -> bool:
     v = val.strip()
-    return v.startswith("{StaticResource ") or v.startswith("{ThemeResource ") or v.startswith("{x:Bind ")
+    if v.startswith("{StaticResource ") or v.startswith("{ThemeResource ") or v.startswith("{x:Bind "):
+        return True
+    return any(p and v.startswith(p) for p in token_prefixes)
 
 
-def _is_raw_numeric_thickness(val: str) -> bool:
+def _is_declared_xaml_token_ref(val: str, extra_token_prefixes: Sequence[str]) -> bool:
+    v = val.strip()
+    prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
+    if not prefixes:
+        return False
+    m = re.match(r"^\{(?:StaticResource|ThemeResource)\s+([^}\s]+)\s*\}$", v)
+    target = m.group(1) if m else v
+    return any(target.startswith(p) for p in prefixes)
+
+
+def _is_raw_numeric_thickness(val: str, token_prefixes: Sequence[str] = XAML_TOKEN_PREFIXES) -> bool:
     """Detect raw numeric values like '12', '12,8', '12,8,12,8' (ignoring exact '0')."""
     v = val.strip()
-    if _is_resource_ref(v) or v.lower() == "auto":
+    if _is_resource_ref(v, token_prefixes) or v.lower() == "auto":
         return False
     parts = [p.strip() for p in re.split(r"[,\s]+", v) if p.strip()]
     if not parts:
@@ -98,10 +119,16 @@ def _find_attr_line(raw_bytes: bytes, elem_byte_offset: int, elem_line: int, att
     return elem_line + tag_slice[: m.start()].count(b"\n")
 
 
-def analyze_xaml(path: Path, source: str) -> List[Finding]:
+def analyze_xaml(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Parse XAML with xml.etree.ElementTree (real XML AST) and enforce Tier 1 scar rules."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(XAML_TOKEN_PREFIXES, extra_token_prefixes)
 
     if generated_source("xaml", path):
         return findings
@@ -194,12 +221,15 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
             attr_name = _local_tag(attr_key)
             attr_line = _find_attr_line(raw_bytes, elem_byte_offset, elem_line, attr_name)
 
+            is_declared_tok = _is_declared_xaml_token_ref(attr_val, extra_token_prefixes)
+            is_tok_arith = has_token_arithmetic(attr_val, token_prefixes) and not is_declared_tok
             hex_match = HEX_COLOR_RE.search(attr_val)
             facts, color = evaluate(
                 "xaml-attr", quote(attr_name), hex_match.group().upper() if hex_match else "-",
-                bool(attr_val.strip()), "AutomationProperties" in attr_key, _is_raw_numeric_thickness(attr_val),
+                bool(attr_val.strip()), "AutomationProperties" in attr_key,
+                (_is_raw_numeric_thickness(attr_val, token_prefixes) and not is_declared_tok) or is_tok_arith,
                 attr_val.strip() in {"None", "True"}, "trafficlight" in attr_val.lower().replace("_", "").replace("-", ""),
-                exempt_tok002, any(pat.search(attr_val) for pat in PLACEHOLDER_PATTERNS),
+                exempt_tok002 or is_declared_tok, any(pat.search(attr_val) for pat in PLACEHOLDER_PATTERNS),
             )
             icon, text, accessible, numeric, frameless, traffic_name, placeholder = facts
             has_icon |= icon

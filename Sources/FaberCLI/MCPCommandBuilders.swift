@@ -301,8 +301,43 @@ extension MCPServer {
             strict: (try MCPTransport.strictBoolArg(arguments["strict"], name: "strict")) == true,
             changedOnly: (try MCPTransport.strictBoolArg(arguments["changedOnly"], name: "changedOnly")) == true,
             baseline: MCPTransport.nonEmptyString(arguments["baseline"]),
+            maxSuppressions: try {
+                let val = try MCPTransport.strictIntArg(arguments["maxSuppressions"], name: "maxSuppressions")
+                if let val, val < 0 {
+                    throw MCPDispatchError("Argument 'maxSuppressions' must be a non-negative integer.", code: "USAGE_ERROR", retryable: false, exitCode: 2)
+                }
+                return val
+            }(),
+            requireFull: (try MCPTransport.strictBoolArg(arguments["requireFull"], name: "requireFull")) == true,
             json: true,
             mode: auditMode
+        ))
+    }
+
+    static func buildCheckCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        let dir = MCPTransport.nonEmptyString(arguments["dir"] ?? arguments["path"])
+        let rawPlatform = MCPTransport.nonEmptyString(arguments["platform"])
+        var mappedPlatform: String?
+        if let rawPlatform {
+            let norm = rawPlatform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let mapped = norm == "harmonyos" ? "harmony" : norm
+            _ = try CLIParser.parsePlatformID(mapped)
+            mappedPlatform = mapped
+        }
+        let maxSuppressions = try MCPTransport.strictIntArg(arguments["maxSuppressions"], name: "maxSuppressions")
+        if let maxSuppressions, maxSuppressions < 0 {
+            throw MCPDispatchError("Argument 'maxSuppressions' must be a non-negative integer.", code: "USAGE_ERROR", retryable: false, exitCode: 2)
+        }
+        return .check(CheckCommand(
+            directory: dir,
+            platform: mappedPlatform,
+            changedOnly: (try MCPTransport.strictBoolArg(arguments["changedOnly"], name: "changedOnly")) == true,
+            noAssets: (try MCPTransport.strictBoolArg(arguments["noAssets"], name: "noAssets")) == true,
+            native: (try MCPTransport.strictBoolArg(arguments["native"], name: "native")) == true,
+            updateSnapshots: (try MCPTransport.strictBoolArg(arguments["updateSnapshots"], name: "updateSnapshots")) == true,
+            maxSuppressions: maxSuppressions,
+            strict: (try MCPTransport.strictBoolArg(arguments["strict"], name: "strict")) == true,
+            json: true
         ))
     }
 

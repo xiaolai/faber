@@ -20,9 +20,12 @@ from .common import (
     is_test_file,
     is_token_definition_file,
     line_at_offset,
+    merge_token_prefixes,
     strip_c_comments,
     try_fold_numeric_expr,
 )
+
+WEB_TOKEN_PREFIXES = ("--ds-", "var(--")
 
 CSS_LAYOUT_PROPS = frozenset({
     "padding",
@@ -1305,10 +1308,14 @@ def analyze_css(
     *,
     line_offset: int = 0,
     raw_lines_override: Optional[Sequence[str]] = None,
+    extra_token_prefixes: Sequence[str] = (),
 ) -> List[Finding]:
     """Structural CSS rule/declaration analyzer (handles multiline values, calc(), :focus, dividers)."""
     findings: List[Finding] = []
     file_str = str(path)
+    token_prefixes = merge_token_prefixes(WEB_TOKEN_PREFIXES, extra_token_prefixes)
+    extra_css_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip().startswith("--"))
+    extra_all_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
 
     if generated_source("web", path):
         return findings
@@ -1523,8 +1530,8 @@ def analyze_css(
 
             for prop, val, line_no in parsed_decls:
 
-                # Skip custom property definitions inside :root
-                if is_root_token_block and prop.startswith("--"):
+                # Skip custom property definitions inside :root or project-declared token prefixes
+                if (is_root_token_block and prop.startswith("--")) or (extra_css_prefixes and prop.startswith(extra_css_prefixes)):
                     continue
 
                 if prop in {"animation", "animation-name", "transition", "transition-property"}:
@@ -1533,7 +1540,7 @@ def analyze_css(
                         first_motion_line = line_no
 
                 # TOK-001: calc(...) token arithmetic (e.g., calc(var(--ds-space-md) + 4px))
-                if "calc(" in val and "var(--" in val and re.search(r"[+\-*/]\s*\d", val):
+                if "calc(" in val and any(p in val for p in token_prefixes) and re.search(r"[+\-*/]\s*\d", val):
                     if not has_allow_comment(raw_lines, line_no, "TOK-001"):
                         findings.append(
                             make_finding(
@@ -1549,6 +1556,9 @@ def analyze_css(
                 # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
                 if prop in CSS_LAYOUT_PROPS and not exempt_tok001:
                     without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
+                    for pfx in extra_all_prefixes:
+                        if not pfx.startswith("--"):
+                            without_vars = without_vars.replace(pfx, "")
                     if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
                         if not (
                             has_allow_comment(raw_lines, line_no, "gtk4-14-css")
@@ -1753,12 +1763,19 @@ def _extract_ts_constants(code: str) -> Dict[str, float]:
     return consts
 
 
-def analyze_ts_html(path: Path, source: str) -> List[Finding]:
+def analyze_ts_html(
+    path: Path,
+    source: str,
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> List[Finding]:
     """Analyze TypeScript / TSX / HTML files for Tier 1 scar and Web HIG rules."""
     findings: List[Finding] = []
     file_str = str(path)
     raw_lines = source.splitlines()
     is_html = path.suffix.lower() in {".html", ".htm"}
+    token_prefixes = merge_token_prefixes(WEB_TOKEN_PREFIXES, extra_token_prefixes)
+    extra_all_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
 
     code = _strip_html_comments(source) if is_html else source
     code = strip_c_comments(code, nested_block=False)
@@ -1775,6 +1792,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                     style_inner,
                     line_offset=style_start_line - 1,
                     raw_lines_override=raw_lines,
+                    extra_token_prefixes=extra_token_prefixes,
                 )
             )
         # Strip <style> bodies before scanning HTML markup for JS/JSX/hex tokens
@@ -1785,7 +1803,8 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
     # TOK-001: Local metrics laundering objects
     for m in re.finditer(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{", code_markup):
         name = m.group(1)
-        if LAUNDERING_CONTAINER_RE.search(name):
+        is_declared = any(p.rstrip(".").split(".")[0] == name for p in extra_all_prefixes)
+        if not is_declared and LAUNDERING_CONTAINER_RE.search(name):
             body, _ = extract_brace_block(code_markup, m.end() - 1)
             line_no = line_at_offset(code_markup, m.start())
             if re.search(r":\s*\d+(?:\.\d+)?", body) and not has_allow_comment(raw_lines, line_no, "TOK-001"):
@@ -1824,7 +1843,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                 continue
             if k not in TS_STYLE_NUMERIC_KEYS:
                 continue
-            if "var(--" in v_clean:
+            if any(p in v_clean for p in token_prefixes):
                 continue
             folded = try_fold_numeric_expr(v_clean, local_consts)
             if evaluate("numeric", "layout", folded if folded is not None else "none") and not has_allow_comment(raw_lines, line_no, "TOK-001"):

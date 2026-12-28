@@ -44,6 +44,7 @@ if __package__ in (None, ""):
         is_test_file,
         is_token_definition_file,
         load_faber_yaml_config,
+        resolve_token_prefixes,
         walk_files,
     )
     from conformance.analyzers.rust_ast import analyze_gtk_css  # type: ignore[import-not-found]
@@ -75,6 +76,7 @@ else:
         is_test_file,
         is_token_definition_file,
         load_faber_yaml_config,
+        resolve_token_prefixes,
         walk_files,
     )
     from .analyzers.rust_ast import analyze_gtk_css
@@ -575,6 +577,7 @@ def run_gate(
     files = _collect_source_files(target, changed_paths=changed_paths, platform=norm_platform)
     faber_cfg = load_faber_yaml_config(root)
     extra_token_files = faber_cfg["token_files"]
+    extra_token_prefixes = resolve_token_prefixes(faber_cfg, norm_platform)
     observed_backends: Dict[str, str] = dict(default_backends)
     used_backends: Set[str] = set()
     scanned_count = 0
@@ -595,22 +598,26 @@ def run_gate(
         scanned_count += 1
         if ext == ".swift" and norm_platform is not None:
             f_list, meta = analyze_swift_with_meta(
-                fpath, src, platform=norm_platform, mask_platform_branches=True
+                fpath,
+                src,
+                platform=norm_platform,
+                mask_platform_branches=True,
+                extra_token_prefixes=extra_token_prefixes,
             )
             b_name = str(meta.get("parser_backend", "fallback"))
             observed_backends["swift"] = b_name
             used_backends.add(b_name)
         elif ext in META_ANALYZERS:
             lang_key, meta_fn = META_ANALYZERS[ext]
-            f_list, meta = meta_fn(fpath, src)
+            f_list, meta = meta_fn(fpath, src, extra_token_prefixes=extra_token_prefixes)
             b_name = str(meta.get("parser_backend", "fallback"))
             observed_backends[lang_key] = b_name
             used_backends.add(b_name)
         elif norm_platform == "linux" and ext == ".css":
-            f_list = analyze_gtk_css(fpath, src)
+            f_list = analyze_gtk_css(fpath, src, extra_token_prefixes=extra_token_prefixes)
         else:
             analyzer = EXTENSION_ANALYZERS[ext]
-            f_list = analyzer(fpath, src)
+            f_list = analyzer(fpath, src, extra_token_prefixes=extra_token_prefixes)
         if extra_token_files and is_token_definition_file(fpath, src, extra_token_files):
             f_list = [f for f in f_list if f.rule_id != "TOK-002"]
         tier1_findings.extend(f_list)
