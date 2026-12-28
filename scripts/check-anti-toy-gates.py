@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate B anti-toy static checks for Faber (B1-B11).
+"""Gate B anti-toy static checks for Faber (B1-B12).
 
 Blocks:
   B1: Dead / write-only @State variables in Sources/FaberApp & Sources/FaberPlugin*
@@ -14,6 +14,7 @@ Blocks:
   B9: Duplicate .keyboardShortcut(...) collisions across CommandGroups, lenses, and plugin shortcutHints
   B10: Sticky hostWindowOptIn persistence (including variable-bound mode) in Sources/
   B11: Process-global setenv(/unsetenv( calls in Tests/**/*.swift (use @TaskLocal / TestFaberEnvironment)
+  B12: Unisolated faber/faberd subprocess launches in Tests/**/*.swift (must set FABER_HOME or use TestFaberEnvironment.isolated)
 """
 from __future__ import annotations
 
@@ -72,6 +73,18 @@ STICKY_HOST_WINDOW_PERSIST_RE = re.compile(
     re.I,
 )
 TEST_SETENV_RE = re.compile(r"\b(?:setenv|unsetenv)\s*\(")
+FABER_CLI_EXEC_RE = re.compile(
+    r"(?:\b(?:currentBuildCLI|locateFaberBinary|cliExecutableURL|resolveBuiltFaberBinary)\s*\("
+    r"|\bappendingPathComponent\s*\(\s*\"faberd?\"\s*\)"
+    r"|\bappending\s*\(\s*path\s*:\s*\"faberd?\"\s*\)"
+    r"|/faberd?\"(?:\s*[,)\]]|$))"
+)
+FABER_ISOLATION_RE = re.compile(r'\bTestFaberEnvironment\.isolated\s*\(|"FABER_HOME"')
+PROCESS_INIT_RE = re.compile(
+    r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*Process\s*)?=\s*Process\s*\(\s*\)"
+)
+SAFE_SUBPROCESS_RUN_RE = re.compile(r"\bSafeSubprocess\.run\s*\(")
+FUNC_DECL_RE = re.compile(r"\b(?:func\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>{]*>)?|init)\s*\(")
 RUNNERS_JSON_IO_RE = re.compile(
     r"""(?:appendingPathComponent|contentsOf|FileManager|JSONDecoder|JSONEncoder|fileURLWithPath|String\s*\(\s*contentsOf|Data\s*\(\s*contentsOf)"""
 )
@@ -508,6 +521,318 @@ def check_b11_no_test_setenv(root: Path) -> list[str]:
     return violations
 
 
+def _line_offsets(text: str) -> list[int]:
+    offsets = [0]
+    for idx, ch in enumerate(text):
+        if ch == "\n":
+            offsets.append(idx + 1)
+    return offsets
+
+
+def _offset_to_line(offsets: list[int], pos: int) -> int:
+    lo, hi = 0, len(offsets) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if offsets[mid] <= pos:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return hi + 1
+
+
+def _parse_swift_param_names(param_sig: str) -> tuple[str, ...]:
+    names: list[str] = []
+    depth = 0
+    start = 0
+    parts: list[str] = []
+    for idx, ch in enumerate(param_sig):
+        if ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(param_sig[start:idx])
+            start = idx + 1
+    parts.append(param_sig[start:])
+    for part in parts:
+        head = part.split(":", 1)[0].strip()
+        tokens = [t for t in head.split() if t != "_"]
+        if tokens:
+            names.append(tokens[-1])
+    return tuple(names)
+
+
+def _extract_swift_func_scopes(code_only: str) -> list[tuple[int, int, str, tuple[str, ...]]]:
+    offsets = _line_offsets(code_only)
+    scopes: list[tuple[int, int, str, tuple[str, ...]]] = []
+    n = len(code_only)
+    for m in FUNC_DECL_RE.finditer(code_only):
+        name = m.group(1) or "init"
+        open_paren = code_only.find("(", m.start())
+        if open_paren < 0:
+            continue
+        pdepth = 0
+        close_paren = -1
+        for i in range(open_paren, n):
+            if code_only[i] == "(":
+                pdepth += 1
+            elif code_only[i] == ")":
+                pdepth -= 1
+                if pdepth == 0:
+                    close_paren = i
+                    break
+        if close_paren < 0:
+            continue
+        params = _parse_swift_param_names(code_only[open_paren + 1 : close_paren])
+        # Find opening '{' for function body (skip return type parens/arrows).
+        sig_paren = 0
+        open_brace = -1
+        for i in range(close_paren + 1, n):
+            ch = code_only[i]
+            if ch == "(":
+                sig_paren += 1
+            elif ch == ")":
+                sig_paren -= 1
+            elif ch == "{" and sig_paren == 0:
+                open_brace = i
+                break
+            elif ch in (";", "}") and sig_paren == 0:
+                break
+        if open_brace < 0:
+            continue
+        bdepth = 0
+        close_brace = -1
+        for i in range(open_brace, n):
+            if code_only[i] == "{":
+                bdepth += 1
+            elif code_only[i] == "}":
+                bdepth -= 1
+                if bdepth == 0:
+                    close_brace = i
+                    break
+        if close_brace < 0:
+            continue
+        start_line = _offset_to_line(offsets, m.start())
+        end_line = _offset_to_line(offsets, close_brace)
+        scopes.append((start_line, end_line, name, params))
+    return scopes
+
+
+def _scope_own_text(
+    lines: list[str],
+    scope: tuple[int, int, str, tuple[str, ...]],
+    all_scopes: list[tuple[int, int, str, tuple[str, ...]]],
+    target_line: int,
+) -> str:
+    start, end, _, _ = scope
+    excluded: list[tuple[int, int]] = [
+        (s[0], s[1])
+        for s in all_scopes
+        if s is not scope and s[0] >= start and s[1] <= end and not (s[0] <= target_line <= s[1])
+    ]
+    out: list[str] = []
+    for ln in range(start, end + 1):
+        if any(a <= ln <= b for a, b in excluded):
+            continue
+        out.append(lines[ln - 1])
+    return "\n".join(out)
+
+
+def _enclosing_scope_chain_text(
+    lines: list[str],
+    scopes: list[tuple[int, int, str, tuple[str, ...]]],
+    target_line: int,
+) -> tuple[list[tuple[int, int, str, tuple[str, ...]]], str]:
+    enclosing = sorted(
+        (s for s in scopes if s[0] <= target_line <= s[1]),
+        key=lambda s: (s[1] - s[0], -s[0]),
+    )
+    parts = [_scope_own_text(lines, s, scopes, target_line) for s in enclosing]
+    return enclosing, "\n".join(parts)
+
+
+def _expr_targets_faber_cli(expr: str, scope_text: str) -> bool:
+    if FABER_CLI_EXEC_RE.search(expr):
+        return True
+    cleaned = expr.strip()
+    ident_m = re.match(r"^(?:(?:try|await)\s+)*([A-Za-z_][A-Za-z0-9_]*)\b", cleaned)
+    if not ident_m:
+        return False
+    ident = ident_m.group(1)
+    if ident in ("URL", "Self", "FileManager", "ProcessInfo"):
+        return False
+    assign_m = re.search(rf"\b(?:let|var)\s+{re.escape(ident)}\b[^=\n]*=\s*([^\n]+)", scope_text)
+    if assign_m and FABER_CLI_EXEC_RE.search(assign_m.group(1)):
+        return True
+    return False
+
+
+def _expr_or_source_isolates_faber(
+    expr: str,
+    caller_text: str,
+    lines: list[str],
+    scopes: list[tuple[int, int, str, tuple[str, ...]]],
+    depth: int = 0,
+) -> bool:
+    if depth > 2:
+        return False
+    if FABER_ISOLATION_RE.search(expr):
+        return True
+    root_ident_m = re.match(r"^(?:(?:try|await)\s+)*([A-Za-z_][A-Za-z0-9_]*)\b", expr.strip())
+    if not root_ident_m:
+        return False
+    ident = root_ident_m.group(1)
+    if ident in ("ProcessInfo", "nil"):
+        return False
+    assign_m = re.search(rf"\b(?:let|var)\s+{re.escape(ident)}\b[^=\n]*=\s*([^\n]+)", caller_text)
+    if assign_m:
+        rhs = assign_m.group(1)
+        if FABER_ISOLATION_RE.search(rhs):
+            return True
+        call_m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", rhs)
+        if call_m:
+            helper_name = call_m.group(1)
+            for s in scopes:
+                if s[2] == helper_name:
+                    body = "\n".join(lines[s[0] - 1 : s[1]])
+                    if FABER_ISOLATION_RE.search(body):
+                        return True
+    return False
+
+
+def _extract_named_arg(call_args: str, label: str) -> str | None:
+    if not (call_args.startswith("(") and call_args.endswith(")")):
+        return None
+    inner = call_args[1:-1]
+    depth = 0
+    in_str = False
+    escaped = False
+    parts: list[str] = []
+    start = 0
+    for idx, ch in enumerate(inner):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(inner[start:idx])
+            start = idx + 1
+    parts.append(inner[start:])
+    pat = re.compile(rf"^\s*{re.escape(label)}\s*:\s*(.+)$", re.S)
+    for part in parts:
+        m = pat.match(part)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def _helper_callers_isolated(
+    inner: tuple[int, int, str, tuple[str, ...]],
+    env_param: str,
+    code_only: str,
+    no_comments: str,
+    lines: list[str],
+    scopes: list[tuple[int, int, str, tuple[str, ...]]],
+) -> bool:
+    helper_start, helper_end, helper_name, _ = inner
+    if helper_name == "init":
+        return False
+    offsets = _line_offsets(no_comments)
+    call_pat = re.compile(rf"(?<!func\s)\b{re.escape(helper_name)}\s*\(")
+    found_caller = False
+    for m in call_pat.finditer(no_comments):
+        call_line = _offset_to_line(offsets, m.start())
+        if helper_start <= call_line <= helper_end:
+            continue
+        # Confirm it's code, not inside a string literal.
+        code_line = code_only.splitlines()[call_line - 1]
+        if helper_name not in code_line:
+            continue
+        found_caller = True
+        open_idx = no_comments.find("(", m.start())
+        args_text = _extract_call_args(no_comments, open_idx)
+        env_arg = _extract_named_arg(args_text, env_param)
+        if env_arg is None:
+            return False
+        _, caller_text = _enclosing_scope_chain_text(lines, scopes, call_line)
+        if not _expr_or_source_isolates_faber(env_arg, caller_text, lines, scopes):
+            return False
+    return found_caller
+
+
+def check_b12_no_unisolated_faber_subprocess(root: Path) -> list[str]:
+    violations: list[str] = []
+    tests_dir = root / "Tests"
+    if not tests_dir.is_dir():
+        return violations
+    for path in sorted(tests_dir.rglob("*.swift")):
+        rel = path.relative_to(root).as_posix()
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        no_comments = strip_c_style_comments(raw)
+        code_only = strip_c_style_comments_and_strings(raw)
+        lines = no_comments.splitlines()
+        code_lines = code_only.splitlines()
+        scopes = _extract_swift_func_scopes(code_only)
+
+        # 1. Process() instances
+        for ln, code_line in enumerate(code_lines, 1):
+            for pm in PROCESS_INIT_RE.finditer(code_line):
+                var_name = pm.group(1)
+                enclosing, chain_text = _enclosing_scope_chain_text(lines, scopes, ln)
+                if not enclosing:
+                    chain_text = no_comments
+                exec_m = re.search(rf"\b{re.escape(var_name)}\.executableURL\s*=\s*([^\n;]+)", chain_text)
+                if not exec_m or not _expr_targets_faber_cli(exec_m.group(1), chain_text):
+                    continue
+                env_m = re.search(rf"\b{re.escape(var_name)}\.environment\s*=\s*([^\n;]+)", chain_text)
+                if env_m and FABER_ISOLATION_RE.search(chain_text):
+                    continue
+                if env_m and enclosing:
+                    rhs = env_m.group(1).strip()
+                    inner = enclosing[0]
+                    if rhs in inner[3] and _helper_callers_isolated(inner, rhs, code_only, no_comments, lines, scopes):
+                        continue
+                violations.append(
+                    f"[B12] {rel}:{ln} faber/faberd Process() '{var_name}' lacks FABER_HOME or TestFaberEnvironment.isolated(...) isolation"
+                )
+
+        # 2. SafeSubprocess.run(...) calls
+        offsets = _line_offsets(no_comments)
+        for sm in SAFE_SUBPROCESS_RUN_RE.finditer(no_comments):
+            ln = _offset_to_line(offsets, sm.start())
+            if "SafeSubprocess" not in code_lines[ln - 1]:
+                continue
+            open_idx = no_comments.find("(", sm.start())
+            call_args = _extract_call_args(no_comments, open_idx)
+            enclosing, chain_text = _enclosing_scope_chain_text(lines, scopes, ln)
+            if not enclosing:
+                chain_text = no_comments
+            exec_arg = _extract_named_arg(call_args, "executableURL") or _extract_named_arg(call_args, "executable")
+            if not exec_arg or not _expr_targets_faber_cli(exec_arg, chain_text):
+                continue
+            env_arg = _extract_named_arg(call_args, "environment")
+            if env_arg and _expr_or_source_isolates_faber(env_arg, chain_text, lines, scopes):
+                continue
+            if env_arg and enclosing:
+                inner = enclosing[0]
+                if env_arg.strip() in inner[3] and _helper_callers_isolated(inner, env_arg.strip(), code_only, no_comments, lines, scopes):
+                    continue
+            violations.append(
+                f"[B12] {rel}:{ln} faber/faberd SafeSubprocess.run(...) lacks FABER_HOME or TestFaberEnvironment.isolated(...) isolation"
+            )
+    return violations
+
+
 def run_all_checks(root: Path, baseline_path: Path) -> list[str]:
     cache = _load_swift_cache(root)
     violations: list[str] = []
@@ -522,6 +847,7 @@ def run_all_checks(root: Path, baseline_path: Path) -> list[str]:
     violations.extend(check_b9_duplicate_keyboard_shortcuts(root, cache))
     violations.extend(check_b10_no_sticky_host_window_opt_in(root, cache))
     violations.extend(check_b11_no_test_setenv(root))
+    violations.extend(check_b12_no_unisolated_faber_subprocess(root))
     return violations
 
 
@@ -549,7 +875,7 @@ def main() -> int:
             print(v, file=sys.stderr)
         print(f"Anti-toy Gate B FAILED ({len(violations)} violation(s))", file=sys.stderr)
         return 1
-    print("Anti-toy Gate B (B1-B11) passed")
+    print("Anti-toy Gate B (B1-B12) passed")
     return 0
 
 

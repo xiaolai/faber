@@ -137,6 +137,103 @@ class AntiToyGateB11Tests(unittest.TestCase):
         self.assertIn(":8 ", violations[0])
 
 
+class AntiToyGateB12Tests(unittest.TestCase):
+    def _run_b12(self, swift_source: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "Tests" / "FaberCLITests" / "SampleCLITests.swift"
+            target.parent.mkdir(parents=True)
+            target.write_text(swift_source, encoding="utf-8")
+            return MOD.check_b12_no_unisolated_faber_subprocess(root)
+
+    def test_rejects_unisolated_faber_process(self) -> None:
+        violations = self._run_b12(
+            """
+            struct SampleTests {
+                func isolatedSibling() throws {
+                    let p = Process()
+                    p.executableURL = try currentBuildCLI()
+                    p.environment = try TestFaberEnvironment.isolated(root: URL(fileURLWithPath: "/tmp/ok"))
+                    try p.run()
+                }
+                func leaky() throws {
+                    let proc = Process()
+                    proc.executableURL = try currentBuildCLI()
+                    proc.arguments = ["mcp"]
+                    try proc.run()
+                }
+            }
+            """
+        )
+        self.assertEqual(len(violations), 1)
+        self.assertIn("[B12]", violations[0])
+        self.assertIn("proc", violations[0])
+
+    def test_accepts_test_faber_environment_isolated(self) -> None:
+        violations = self._run_b12(
+            """
+            struct SampleTests {
+                func safe() throws {
+                    let env = try TestFaberEnvironment.isolated(root: URL(fileURLWithPath: "/tmp/ok"))
+                    let proc = Process()
+                    proc.executableURL = try currentBuildCLI()
+                    proc.arguments = ["status", "--json"]
+                    proc.environment = env
+                    try proc.run()
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_accepts_explicit_faber_home(self) -> None:
+        violations = self._run_b12(
+            """
+            struct SampleTests {
+                func safeExplicit() throws {
+                    let proc = Process()
+                    proc.executableURL = try Self.locateFaberBinary()
+                    proc.arguments = ["status", "--json"]
+                    proc.environment = ["FABER_HOME": "/tmp/custom", "FABER_CONTROL_MODE": "local"]
+                    try proc.run()
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_ignores_non_faber_process_helpers(self) -> None:
+        violations = self._run_b12(
+            """
+            struct SampleTests {
+                func nonFaber() throws {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+                    try p.run()
+                    // let q = Process(); q.executableURL = try currentBuildCLI()
+                    let s = "let r = Process(); r.executableURL = try currentBuildCLI()"
+                    _ = s
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_rejects_unisolated_safe_subprocess_and_direct_faberd_path(self) -> None:
+        violations = self._run_b12(
+            """
+            struct SampleTests {
+                func leakySafeSubprocess() throws {
+                    let bin = URL(fileURLWithPath: "/tmp/bin").appendingPathComponent("faberd")
+                    _ = try SafeSubprocess.run(executableURL: bin, arguments: ["--version"], timeout: 5)
+                }
+            }
+            """
+        )
+        self.assertEqual(len(violations), 1)
+        self.assertIn("SafeSubprocess.run", violations[0])
+
+
 class SwiftLexTests(unittest.TestCase):
     def test_preserves_line_numbers_across_nested_comments_and_raw_strings(self) -> None:
         src = (

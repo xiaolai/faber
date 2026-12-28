@@ -56,6 +56,26 @@ def active_review_shm_profiles(home: Path) -> tuple[str, ...]:
     return tuple(profile for profile in PROFILE_DIRS if live_faberd_active(home, profile))
 
 
+def running_live_faber_app_pids() -> list[int]:
+    try:
+        proc = subprocess.run(
+            ["pgrep", "-x", "FaberApp"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    if proc.returncode != 0:
+        return []
+    pids: list[int] = []
+    for line in proc.stdout.splitlines():
+        token = line.strip()
+        if token.isdigit():
+            pids.append(int(token))
+    return pids
+
+
 def snapshot(home: Path, *, skip_review_shm_profiles: tuple[str, ...] = ()) -> dict[str, tuple[str, int, int, str]]:
     state: dict[str, tuple[str, int, int, str]] = {}
     skip_dirs = {home / profile for profile in skip_review_shm_profiles}
@@ -120,6 +140,14 @@ def main() -> int:
         f"created={len(created)} modified={len(modified)} deleted={len(deleted)}"
     )
     if created or modified or deleted:
+        pids = running_live_faber_app_pids()
+        if pids:
+            pid_list = ", ".join(str(pid) for pid in pids)
+            print(
+                f"zero-home-drift: note: concurrent live FaberApp process(es) detected (PID {pid_list}); "
+                "external GUI/CLI activity on this host may have modified ~/.faber or "
+                "~/Library/Caches/review.faber.app during the test run"
+            )
         for label, items in (("CREATED", created), ("MODIFIED", modified), ("DELETED", deleted)):
             for item in items[:20]:
                 print(f"  {label}: ~/{item}")

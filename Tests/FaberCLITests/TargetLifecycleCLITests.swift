@@ -94,11 +94,14 @@ struct TargetLifecycleCLITests {
             let proc = Process()
             proc.executableURL = cli
             proc.arguments = ["target", "up", "--id", "linux", "--platform", "linux", "--json"]
-            var env = ProcessInfo.processInfo.environment
-            env["FABER_CONTROL_MODE"] = "daemon"
-            env["FABER_CONTROL_SOCK"] = paths.controlURL.path
-            env["FABER_DAEMON_DIR"] = dir.path
-            proc.environment = env
+            proc.environment = try TestFaberEnvironment.isolated(
+                root: dir,
+                overrides: [
+                    "FABER_CONTROL_MODE": "daemon",
+                    "FABER_CONTROL_SOCK": paths.controlURL.path,
+                    "FABER_DAEMON_DIR": dir.path,
+                ]
+            )
             let outPipe = Pipe()
             let errPipe = Pipe()
             proc.standardOutput = outPipe
@@ -164,12 +167,15 @@ struct TargetLifecycleCLITests {
             let proc = Process()
             proc.executableURL = cli
             proc.arguments = ["target", "up", "--id", "linux", "--platform", "linux", "--manifest", manifestURL.path, "--json"] + extra
-            var env = ProcessInfo.processInfo.environment
-            env["FABER_CONTROL_MODE"] = "daemon"
-            env["FABER_CONTROL_SOCK"] = paths.controlURL.path
-            env["FABER_DAEMON_DIR"] = dir.path
-            env["FABER_MACHINES_CONFIG_PATH"] = machinesURL.path
-            proc.environment = env
+            proc.environment = try TestFaberEnvironment.isolated(
+                root: dir,
+                overrides: [
+                    "FABER_CONTROL_MODE": "daemon",
+                    "FABER_CONTROL_SOCK": paths.controlURL.path,
+                    "FABER_DAEMON_DIR": dir.path,
+                    "FABER_MACHINES_CONFIG_PATH": machinesURL.path,
+                ]
+            )
             proc.standardOutput = Pipe()
             proc.standardError = Pipe()
             try proc.run()

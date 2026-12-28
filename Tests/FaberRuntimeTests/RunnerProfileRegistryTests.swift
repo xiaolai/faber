@@ -287,9 +287,8 @@ struct RunnerProfileRegistryTests {
         try imgA.write(to: aCopyURL)
         try imgB.write(to: bURL)
 
-        let baseEnv = ["FABER_HOME": dir.path]
         // 1. faber live diff (identical -> exit 0, pixelDiffRatio == 0)
-        let sameRes = try Self.runCLI(executable: executable, args: ["live", "diff", aURL.path, aCopyURL.path, "--json"], extraEnvironment: baseEnv)
+        let sameRes = try Self.runCLI(executable: executable, args: ["live", "diff", aURL.path, aCopyURL.path, "--json"], faberHome: dir)
         #expect(sameRes.exitCode == 0)
         let sameJSON = try #require(try JSONSerialization.jsonObject(with: Data(sameRes.stdout.utf8)) as? [String: Any])
         #expect(sameJSON["passed"] as? Bool == true)
@@ -304,7 +303,7 @@ struct RunnerProfileRegistryTests {
             "--out", sheetURL.path,
             "--threshold", "0.01",
             "--json",
-        ], extraEnvironment: baseEnv)
+        ], faberHome: dir)
         #expect(diffRes.exitCode == 1)
         let diffJSON = try #require(try JSONSerialization.jsonObject(with: Data(diffRes.stdout.utf8)) as? [String: Any])
         #expect(diffJSON["passed"] as? Bool == false)
@@ -313,7 +312,7 @@ struct RunnerProfileRegistryTests {
         #expect(FileManager.default.fileExists(atPath: sheetURL.path))
 
         // 3. faber audit diff (direct files -> JSON receipt)
-        let auditRes = try Self.runCLI(executable: executable, args: ["audit", "diff", aURL.path, aCopyURL.path, "--json"], extraEnvironment: baseEnv)
+        let auditRes = try Self.runCLI(executable: executable, args: ["audit", "diff", aURL.path, aCopyURL.path, "--json"], faberHome: dir)
         #expect(auditRes.exitCode == 0)
         let auditJSON = try #require(try JSONSerialization.jsonObject(with: Data(auditRes.stdout.utf8)) as? [String: Any])
         #expect(auditJSON["passed"] as? Bool == true)
@@ -336,12 +335,11 @@ struct RunnerProfileRegistryTests {
         try encodedDoc.write(to: customRunnersURL, options: .atomic)
 
         let runnersEnv = [
-            "FABER_HOME": dir.path,
             "FABER_RUNNERS_CONFIG_PATH": customRunnersURL.path,
             "FABER_LIVE_SESSIONS_PATH": dir.appendingPathComponent("sessions.json").path,
             "FABER_LIVE_WALL_STATE_PATH": dir.appendingPathComponent("wall-state.json").path,
         ]
-        let runnersRes = try Self.runCLI(executable: executable, args: ["live", "runners", "--json"], extraEnvironment: runnersEnv)
+        let runnersRes = try Self.runCLI(executable: executable, args: ["live", "runners", "--json"], faberHome: dir, extraEnvironment: runnersEnv)
         #expect(runnersRes.exitCode == 0)
         let runnersReport = try JSONDecoder().decode(LiveRunnersReport.self, from: Data(runnersRes.stdout.utf8))
         #expect(runnersReport.runners.count == LivePlatform.allCases.count)
@@ -376,6 +374,7 @@ struct RunnerProfileRegistryTests {
     private static func runCLI(
         executable: URL,
         args: [String],
+        faberHome: URL,
         extraEnvironment: [String: String] = [:]
     ) throws -> (exitCode: Int32, stdout: String, stderr: String) {
         let process = Process()
@@ -383,10 +382,19 @@ struct RunnerProfileRegistryTests {
         process.arguments = args
         process.currentDirectoryURL = packageRootURL
         var env = ProcessInfo.processInfo.environment
-        if !extraEnvironment.isEmpty {
-            for (k, v) in extraEnvironment {
-                env[k] = v
-            }
+        for key in [
+            "FABER_HOME", "FABER_CONFIG_HOME", "XDG_CONFIG_HOME", "FABER_DAEMON_DIR",
+            "FABER_CONTROL_SOCK", "FABER_PINS_PATH", "FABER_MACHINES_CONFIG_PATH",
+            "FABER_RUNNERS_CONFIG_PATH", "FABER_AI_PROVIDERS_CONFIG_PATH",
+            "FABER_ARTIFACTS_DIR", "FABER_WEB_DAEMON_DIR", "FABER_STUDIO_SESSION_DIR",
+            "FABER_ICON_CACHE_DIR", "FABER_LIVE_SESSIONS_PATH", "FABER_LIVE_WALL_STATE_PATH",
+            "FABER_VM_ROOT", "FABER_BASELINES_DIR",
+        ] {
+            env.removeValue(forKey: key)
+        }
+        env["FABER_HOME"] = faberHome.path
+        for (k, v) in extraEnvironment {
+            env[k] = v
         }
         process.environment = env
 

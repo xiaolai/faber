@@ -100,9 +100,12 @@ struct MCPParityTests {
 
     @Test("Persistent MCP clients receive each reply before writing the next request or closing stdin")
     func persistentPipe() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-mcp-pipe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = try Self.locateFaberBinary()
         process.arguments = ["mcp"]
+        process.environment = try TestFaberEnvironment.isolated(root: root)
         process.standardInput = input
         process.standardOutput = output
         try process.run()
@@ -153,10 +156,16 @@ struct MCPParityTests {
         // Run the planner in a separate process. A live developer daemon and
         // concurrent tests may both change the caller's default control mode.
         func plan(_ arguments: [String: Any]) throws -> String {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-mcp-plan-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
             let task = Process(), input = Pipe(), output = Pipe()
             task.executableURL = try Self.locateFaberBinary()
             task.arguments = ["mcp"]
-            task.environment = ["FABER_CONTROL_MODE": "local", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+            task.environment = try TestFaberEnvironment.isolated(
+                root: root,
+                base: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
+                overrides: ["FABER_CONTROL_MODE": "local"]
+            )
             task.standardInput = input
             task.standardOutput = output
             try task.run()
@@ -362,9 +371,13 @@ struct MCPParityTests {
         defer { server.stop() }
 
         let faberBinary = try Self.locateFaberBinary()
-        var env = ProcessInfo.processInfo.environment
-        env["FABER_CONTROL_MODE"] = "daemon"
-        env["FABER_CONTROL_SOCK"] = sock
+        let env = try TestFaberEnvironment.isolated(
+            root: dir,
+            overrides: [
+                "FABER_CONTROL_MODE": "daemon",
+                "FABER_CONTROL_SOCK": sock,
+            ]
+        )
 
         func runFaber(_ args: [String]) throws -> (exitCode: Int32, stdout: String) {
             let proc = Process()
