@@ -12,6 +12,7 @@ patterns:
       - "A bottom tab bar that duplicates the sidebar"
     rule_ids:
       - macos.chrome.native
+      - macos.sidebar.native-selection
       - macos.layout.clip
       - macos.rubric.workspace
       - macos.layout.safe-area
@@ -97,6 +98,7 @@ patterns:
       - "A horizontal stack of independently scrolling columns"
       - "A Divider between every source-list item"
     rule_ids:
+      - macos.sidebar.native-selection
       - macos.layout.semantic-separator
       - macos.layout.tokens
       - macos.layout.clip

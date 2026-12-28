@@ -544,6 +544,9 @@ EXPLICIT_WH_FRAME_RE = re.compile(r"\.frame\s*\([^)]*width\s*:[^)]*height\s*:")
 
 TOOLBAR_BLOCK_RE = re.compile(r"\.toolbar\s*(?:\([^)]*\))?\s*\{")
 PLAIN_BUTTON_STYLE_RE = re.compile(r"\.buttonStyle\s*\(\s*(?:\.plain|PlainButtonStyle\s*\(\s*\))\s*\)")
+SIDEBAR_LIST_STYLE_RE = re.compile(r"\.listStyle\s*\(\s*(?:\.sidebar|SidebarListStyle\s*\(\s*\))\s*\)")
+LIST_ROW_BACKGROUND_RE = re.compile(r"\.listRowBackground\s*(?:\(|\{)")
+SIDEBAR_SELECTION_ALLOW_ALIASES = ("macos.sidebar.native-selection", "macos-sidebar-fake-selection")
 BG_PILL_RE = re.compile(r"\.background\s*(?:\(|\{)[^}\n]*\b(?:Capsule|RoundedRectangle)\s*\(")
 GLASS_CALL_RE = re.compile(r"\.glassEffect\s*\(")
 
@@ -766,6 +769,255 @@ def _find_trailing_closure_body(code: str, open_paren_idx: int) -> Optional[str]
     return None
 
 
+def _build_delim_maps(code: str) -> Tuple[Dict[int, int], Dict[int, int]]:
+    """Build matching delimiter index maps while skipping Swift string literals."""
+    open_for_close: Dict[int, int] = {}
+    close_for_open: Dict[int, int] = {}
+    stack: List[Tuple[str, int]] = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+    i = 0
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        # Raw string literals #"..."# or #"""..."""#
+        if ch == "#":
+            j = i
+            while j < n and code[j] == "#":
+                j += 1
+            if j < n and code[j] == '"':
+                hashes = code[i:j]
+                if code[j : j + 3] == '"""':
+                    end_tok = '"""' + hashes
+                    close_idx = code.find(end_tok, j + 3)
+                    i = close_idx + len(end_tok) if close_idx != -1 else n
+                    continue
+                end_tok = '"' + hashes
+                k = j + 1
+                while k < n:
+                    if code[k] == "\\" and code[k + 1 : k + 1 + len(hashes)] == hashes:
+                        k += 2 + len(hashes)
+                        continue
+                    if code.startswith(end_tok, k):
+                        k += len(end_tok)
+                        break
+                    k += 1
+                i = k
+                continue
+        if ch == '"':
+            if code[i : i + 3] == '"""':
+                close_idx = code.find('"""', i + 3)
+                i = close_idx + 3 if close_idx != -1 else n
+                continue
+            k = i + 1
+            while k < n:
+                if code[k] == "\\" and k + 1 < n:
+                    k += 2
+                    continue
+                if code[k] == '"':
+                    k += 1
+                    break
+                k += 1
+            i = k
+            continue
+        if ch in ("(", "[", "{"):
+            stack.append((ch, i))
+        elif ch in pairs:
+            if stack and stack[-1][0] == pairs[ch]:
+                _, open_idx = stack.pop()
+                open_for_close[i] = open_idx
+                close_for_open[open_idx] = i
+        i += 1
+    return open_for_close, close_for_open
+
+
+def _skip_ws_back(code: str, idx: int) -> int:
+    while idx >= 0 and code[idx].isspace():
+        idx -= 1
+    return idx
+
+
+def _skip_ws_fwd(code: str, idx: int) -> int:
+    n = len(code)
+    while idx < n and code[idx].isspace():
+        idx += 1
+    return idx
+
+
+def _read_ident_back(code: str, end_inclusive: int) -> Tuple[int, str]:
+    j = end_inclusive
+    while j >= 0 and (code[j].isalnum() or code[j] == "_"):
+        j -= 1
+    return j + 1, code[j + 1 : end_inclusive + 1]
+
+
+def _extract_view_modifier_chain(
+    code: str,
+    match_start: int,
+    match_end: int,
+    open_for_close: Dict[int, int],
+    close_for_open: Dict[int, int],
+) -> str:
+    """Extract the full SwiftUI view expression + modifier chain containing `.listRowBackground`."""
+    expr_start = match_start
+    pos = match_start
+    while pos > 0:
+        j = _skip_ws_back(code, pos - 1)
+        if j < 0:
+            expr_start = 0
+            break
+        ch = code[j]
+        if ch in (")", "]"):
+            open_idx = open_for_close.get(j)
+            if open_idx is None:
+                expr_start = pos
+                break
+            before = _skip_ws_back(code, open_idx - 1)
+            ident_start = open_idx
+            if before >= 0 and (code[before].isalnum() or code[before] == "_"):
+                ident_start, _ = _read_ident_back(code, before)
+            expr_start = ident_start
+            dot_idx = _skip_ws_back(code, ident_start - 1)
+            if dot_idx >= 0 and code[dot_idx] == ".":
+                pos = dot_idx
+                continue
+            break
+        if ch == "}":
+            open_idx = open_for_close.get(j)
+            if open_idx is None:
+                expr_start = pos
+                break
+            before = _skip_ws_back(code, open_idx - 1)
+            # Labeled trailing closure (e.g. `Button { ... } label: { ... }`)
+            if before >= 0 and code[before] == ":":
+                lbl_before = _skip_ws_back(code, before - 1)
+                if lbl_before >= 0 and (code[lbl_before].isalnum() or code[lbl_before] == "_"):
+                    lbl_start, _ = _read_ident_back(code, lbl_before)
+                    prev_after_lbl = _skip_ws_back(code, lbl_start - 1)
+                    if prev_after_lbl >= 0 and code[prev_after_lbl] in ("}", ")"):
+                        pos = prev_after_lbl + 1
+                        continue
+                expr_start = open_idx
+                break
+            # Trailing closure immediately after `(...)` (e.g. `Button(action: action) { ... }`)
+            if before >= 0 and code[before] == ")":
+                paren_open = open_for_close.get(before)
+                if paren_open is None:
+                    expr_start = open_idx
+                    break
+                name_before = _skip_ws_back(code, paren_open - 1)
+                ident_start = paren_open
+                if name_before >= 0 and (code[name_before].isalnum() or code[name_before] == "_"):
+                    ident_start, _ = _read_ident_back(code, name_before)
+                expr_start = ident_start
+                dot_idx = _skip_ws_back(code, ident_start - 1)
+                if dot_idx >= 0 and code[dot_idx] == ".":
+                    pos = dot_idx
+                    continue
+                break
+            # Trailing closure immediately after identifier (e.g. `Button { ... }`, `HStack { ... }`)
+            ident_start = open_idx
+            if before >= 0 and (code[before].isalnum() or code[before] == "_"):
+                ident_start, _ = _read_ident_back(code, before)
+            expr_start = ident_start
+            dot_idx = _skip_ws_back(code, ident_start - 1)
+            if dot_idx >= 0 and code[dot_idx] == ".":
+                pos = dot_idx
+                continue
+            break
+        if ch.isalnum() or ch in "_?!":
+            k = j
+            while k >= 0 and (code[k].isalnum() or code[k] in "_?!"):
+                k -= 1
+            ident_start = k + 1
+            expr_start = ident_start
+            dot_idx = _skip_ws_back(code, ident_start - 1)
+            if dot_idx >= 0 and code[dot_idx] == ".":
+                pos = dot_idx
+                continue
+            break
+        expr_start = pos
+        break
+
+    n = len(code)
+    delim_idx = match_end - 1
+    expr_end = close_for_open[delim_idx] + 1 if delim_idx in close_for_open else match_end
+    # Consume optional trailing closure on `.listRowBackground(...) { ... }`
+    if code[delim_idx] == "(":
+        k = _skip_ws_fwd(code, expr_end)
+        if k < n and code[k] == "{" and k in close_for_open:
+            expr_end = close_for_open[k] + 1
+    # Walk forward over trailing chained `.modifier(...)` calls on this same view expression
+    while expr_end < n:
+        k = _skip_ws_fwd(code, expr_end)
+        if k >= n or code[k] != ".":
+            break
+        j = _skip_ws_fwd(code, k + 1)
+        m_ident = re.match(r"[A-Za-z_][A-Za-z0-9_]*", code[j:])
+        if not m_ident:
+            break
+        j += m_ident.end()
+        after = _skip_ws_fwd(code, j)
+        if after < n and code[after] == "(" and after in close_for_open:
+            j = close_for_open[after] + 1
+            after = _skip_ws_fwd(code, j)
+        if after < n and code[after] == "{" and after in close_for_open:
+            j = close_for_open[after] + 1
+            while True:
+                nxt = _skip_ws_fwd(code, j)
+                m_lbl = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\{", code[nxt:])
+                if not m_lbl:
+                    break
+                brace_idx = nxt + m_lbl.end() - 1
+                if brace_idx not in close_for_open:
+                    break
+                j = close_for_open[brace_idx] + 1
+        if j <= expr_end:
+            break
+        expr_end = j
+    return code[expr_start:expr_end]
+
+
+def _check_sidebar_fake_selection(
+    code: str,
+    raw_lines: List[str],
+    file_str: str,
+    findings: List[Finding],
+) -> None:
+    """Detect `.buttonStyle(.plain)` paired with `.listRowBackground(...)` on the same sidebar row."""
+    if not SIDEBAR_LIST_STYLE_RE.search(code):
+        return
+    matches = list(LIST_ROW_BACKGROUND_RE.finditer(code))
+    if not matches:
+        return
+    open_for_close, close_for_open = _build_delim_maps(code)
+    seen_lines: Set[int] = set()
+    for m in matches:
+        line_no = line_at_offset(code, m.start())
+        if line_no in seen_lines:
+            continue
+        chain_text = _extract_view_modifier_chain(code, m.start(), m.end(), open_for_close, close_for_open)
+        if not PLAIN_BUTTON_STYLE_RE.search(chain_text):
+            continue
+        if has_allow_comment(
+            raw_lines,
+            line_no,
+            "sidebar-native-selection",
+            aliases=SIDEBAR_SELECTION_ALLOW_ALIASES,
+        ):
+            continue
+        seen_lines.add(line_no)
+        snippet = raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else m.group(0)
+        findings.append(
+            make_finding(
+                "macos.sidebar.native-selection",
+                "Sidebar row pairs .buttonStyle(.plain) with .listRowBackground(...) inside .listStyle(.sidebar), bypassing native macOS 26/27 List(selection:) Liquid Glass inset selection pills.",
+                path=file_str,
+                line=line_no,
+                snippet=snippet,
+            )
+        )
+
+
 def _check_apple_hig_rules(
     path: Path,
     code: str,
@@ -900,7 +1152,11 @@ def _check_apple_hig_rules(
                 )
             block_has_glass[-1] = True
 
-    # 7. Magic `let *Size: CGFloat = <num>` declarations in SwiftUI views
+    # 7. Native sidebar selection: reject .buttonStyle(.plain) + .listRowBackground(...) in .listStyle(.sidebar)
+    if macos:
+        _check_sidebar_fake_selection(code, raw_lines, file_str, findings)
+
+    # 8. Magic `let *Size: CGFloat = <num>` declarations in SwiftUI views
     if is_swiftui_view and not is_token_file:
         for m in LOCAL_CGFLOAT_SIZE_RE.finditer(code):
             rhs = m.group(2).strip()

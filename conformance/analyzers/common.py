@@ -159,8 +159,13 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
 
 
 def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
-    """Read optional `exclude` and `token_files` lists plus manifest directory from the nearest faber.yaml."""
-    result: Dict[str, Any] = {"exclude": [], "token_files": [], "manifest_dir": None}
+    """Read optional `exclude`, `token_files`, and macOS `targetOS` plus manifest directory from the nearest faber.yaml."""
+    result: Dict[str, Any] = {
+        "exclude": [],
+        "token_files": [],
+        "manifest_dir": None,
+        "macos_target_os": None,
+    }
     cur = root.resolve() if root.is_dir() else root.resolve().parent
     yaml_path: Optional[Path] = None
     for candidate in (cur, *cur.parents):
@@ -187,6 +192,17 @@ def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
             raw = parsed.get(key)
             if isinstance(raw, list):
                 result["token_files"].extend(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+        platforms = parsed.get("platforms")
+        if isinstance(platforms, dict):
+            for plat_key in ("macos", "apple"):
+                plat_cfg = platforms.get(plat_key)
+                if isinstance(plat_cfg, dict):
+                    raw_target = plat_cfg.get("targetOS")
+                    if raw_target is not None and not isinstance(raw_target, bool):
+                        text = str(raw_target).strip()
+                        if text:
+                            result["macos_target_os"] = text
+                            break
     except Exception:
         return result
     return result

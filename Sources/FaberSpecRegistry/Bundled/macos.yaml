@@ -161,6 +161,21 @@ rules:
     golden_snippet: "Image(systemName: \"plus\").fontWeight(.regular)"
     legacy_aliases: []
 
+  - id: macos.sidebar.native-selection
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    title: "Native sidebar selection"
+    description: "Let List(selection:) own sidebar row selection instead of wrapping .buttonStyle(.plain) rows with custom .listRowBackground fills."
+    applies_when: "A macOS SwiftUI view uses .listStyle(.sidebar) and pairs .buttonStyle(.plain) with custom .listRowBackground(...) on a sidebar row."
+    skip_when: "The sidebar uses native List(selection:) with .tag(...) rows, or an action row uses .buttonStyle(.borderless) without custom selection backgrounds, or a faber-allow: sidebar-native-selection annotation explains the override."
+    official_citation: apple-mac
+    native_fix: "Bind List(selection: $selection) with Label rows and .tag(...) so macOS 26/27 renders native Liquid Glass inset selection pills."
+    threshold: "0 violations"
+    golden_snippet: "List(selection: $selection) { Label(\"Library\", systemImage: \"square.grid.2x2\").tag(id) }.listStyle(.sidebar)"
+    legacy_aliases: [macos-sidebar-fake-selection]
+
   - id: macos.target.hit-area
     tier: runtime
     severity: error

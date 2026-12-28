@@ -2190,9 +2190,9 @@
     "sha256": "90aa3d362da7467384a9c1277590751230f2e32b99aaafb488dc98b76eaf6b6a"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Lexical and expression extraction for the Rust waiver, source and measurement checks.",
+    "reason": "Lexical, expression, and faber.yaml macOS targetOS extraction for Rust waiver, source, and measurement checks.",
     "role": "adapter",
-    "sha256": "791a5bfe91cea6b62eaa269a06be9ab629c7dd9447739e82ed8e2bcd67729aab"
+    "sha256": "8767631d9a7f1f56c309a70d4afee03e0abede895b9601b440a762b4c3318e0f"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Translates C# syntax facts to shared analyzer policy and maps diagnostics.",
@@ -2210,9 +2210,9 @@
     "sha256": "4550d529a7a910b699afd312cd30b05d9b591ac577d32350a805c0989cba81a2"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Extracts Swift syntax, literals and call sites for core source checks.",
+    "reason": "Extracts Swift syntax, literals, call sites, and sidebar view modifier chains for core source checks.",
     "role": "adapter",
-    "sha256": "ee0c5cf55c72e3f2f3810c31dfa61e9d6705ad63092219b1246a407bff790ba5"
+    "sha256": "5dcc53d832b21f08dd6c6381178a4e40479010a618545f2b0c83fa7fd070e561"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2230,9 +2230,9 @@
     "sha256": "c31e8b54f9ae2fb99d2eedea45261b6fb5f41cf710de4a71ff977bcc95b764d6"
   },
   "conformance/asset_gate.py": {
-    "reason": "Pillow, SVG and bundle decoding for Rust layer, ink, scale and platform gate outcomes.",
+    "reason": "Pillow, SVG, bundle, and pure-Python Mach-O SDK decoding for Rust layer, ink, scale, SDK-compat, and platform gate outcomes.",
     "role": "adapter",
-    "sha256": "de45c8dbca9d439a6cd533302a339e3f0285430024fded1ddb3ec197d954e197"
+    "sha256": "36606a51ec86f4e2aef55427065a9672bb97902325467c48aa581921675be880"
   },
   "conformance/audit.py": {
     "reason": "Collects findings and formats Rust occurrence pairing, baseline, provenance and severity decisions.",

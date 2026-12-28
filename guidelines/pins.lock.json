@@ -30,7 +30,7 @@
     },
     "macos": {
       "stackLockSHA256": "beaa199344ca7cc7f742d24363779057a0fd9c36c8165bf619382caff4b47041",
-      "rulesSHA256": "0d754ee4da84501918c21446fc998717dda76c8cafbea147201f59789e66a6bb",
+      "rulesSHA256": "e9fdbb7a16fb008b3cac67b52a306ff94689f682e9584393563d22230ee281d5",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },

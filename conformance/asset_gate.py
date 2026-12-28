@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import re
 import struct
 import sys
 from urllib.parse import quote
@@ -33,6 +35,24 @@ else:
     from .analyzers.common import is_full_path_excluded, load_faber_yaml_config, walk_files
 
 PLATFORMS = tuple(evaluate("asset-platforms"))
+
+_MAX_MACHO_BYTES = 512 * 1024 * 1024
+_MAX_MACHO_LOAD_CMDS_BYTES = 16 * 1024 * 1024
+_MH_EXECUTE = 2
+_LC_VERSION_MIN_MACOSX = 0x24
+_LC_BUILD_VERSION = 0x32
+_PLATFORM_MACOS = 1
+_MACHO_MAGICS = frozenset({
+    b"\xcf\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xce",
+    b"\xca\xfe\xba\xbe",
+    b"\xca\xfe\xba\xbf",
+})
+_MACHO_SKIP_DIRS = frozenset({"Intermediates.noindex", "DerivedData", "node_modules", ".git"})
+_MACHO_SKIP_SUFFIXES = (".dsym", ".framework")
+_TARGET_OS_RE = re.compile(r"^\s*(\d+)(?:\.(\d+))?")
 
 
 try:
@@ -244,9 +264,202 @@ def _manifest_web_icons(manifest_path: Path, root: Path) -> List[Path]:
     return icons
 
 
+def _decode_macho_version(value: int) -> Tuple[int, int, int]:
+    return ((value >> 16) & 0xFFFF, (value >> 8) & 0xFF, value & 0xFF)
+
+
+def _parse_macho_slice(fp: Any, offset: int, slice_size: int) -> Optional[Dict[str, Any]]:
+    if slice_size < 28:
+        return None
+    fp.seek(offset)
+    magic_bytes = fp.read(4)
+    if len(magic_bytes) != 4:
+        return None
+    if magic_bytes == b"\xcf\xfa\xed\xfe":
+        endian, is_64 = "<", True
+    elif magic_bytes == b"\xfe\xed\xfa\xcf":
+        endian, is_64 = ">", True
+    elif magic_bytes == b"\xce\xfa\xed\xfe":
+        endian, is_64 = "<", False
+    elif magic_bytes == b"\xfe\xed\xfa\xce":
+        endian, is_64 = ">", False
+    else:
+        return None
+    hdr_size = 32 if is_64 else 28
+    if slice_size < hdr_size:
+        return None
+    fp.seek(offset)
+    hdr = fp.read(hdr_size)
+    if len(hdr) != hdr_size:
+        return None
+    if is_64:
+        _magic, cputype, _cpusubtype, filetype, ncmds, sizeofcmds, _flags, _reserved = struct.unpack_from(
+            endian + "IIIIIIII", hdr, 0
+        )
+    else:
+        _magic, cputype, _cpusubtype, filetype, ncmds, sizeofcmds, _flags = struct.unpack_from(
+            endian + "IIIIIII", hdr, 0
+        )
+    if filetype != _MH_EXECUTE:
+        return None
+    if sizeofcmds > slice_size - hdr_size or sizeofcmds > _MAX_MACHO_LOAD_CMDS_BYTES:
+        return None
+    cmds = fp.read(sizeofcmds)
+    if len(cmds) != sizeofcmds:
+        return None
+    pos = 0
+    found_slice: Optional[Dict[str, Any]] = None
+    for _ in range(ncmds):
+        if pos + 8 > len(cmds):
+            return None
+        cmd, cmdsize = struct.unpack_from(endian + "II", cmds, pos)
+        if cmdsize < 8 or pos + cmdsize > len(cmds):
+            return None
+        if cmd == _LC_BUILD_VERSION and cmdsize >= 24:
+            _cmd, _csize, platform_id, minos, sdk, _ntools = struct.unpack_from(
+                endian + "IIIIII", cmds, pos
+            )
+            if platform_id == _PLATFORM_MACOS:
+                found_slice = {
+                    "cputype": cputype,
+                    "minos": _decode_macho_version(minos),
+                    "sdk": _decode_macho_version(sdk),
+                    "cmd": "LC_BUILD_VERSION",
+                }
+        elif cmd == _LC_VERSION_MIN_MACOSX and cmdsize >= 16 and found_slice is None:
+            _cmd, _csize, version, sdk = struct.unpack_from(endian + "IIII", cmds, pos)
+            found_slice = {
+                "cputype": cputype,
+                "minos": _decode_macho_version(version),
+                "sdk": _decode_macho_version(sdk),
+                "cmd": "LC_VERSION_MIN_MACOSX",
+            }
+        pos += cmdsize
+    return found_slice
+
+
+def inspect_macho_macos_sdks(path: Path) -> Optional[List[Dict[str, Any]]]:
+    """Parse thin or Universal/Fat Mach-O executables and return macOS SDK slice metadata."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        file_size = path.stat().st_size
+    except OSError:
+        return None
+    if file_size < 28 or file_size > _MAX_MACHO_BYTES:
+        return None
+    try:
+        with path.open("rb") as fp:
+            magic_bytes = fp.read(4)
+            if magic_bytes not in _MACHO_MAGICS:
+                return None
+            if magic_bytes in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                is_fat64 = magic_bytes == b"\xca\xfe\xba\xbf"
+                fp.seek(0)
+                fat_hdr = fp.read(8)
+                if len(fat_hdr) != 8:
+                    return None
+                _magic, nfat_arch = struct.unpack_from(">II", fat_hdr, 0)
+                if not (1 <= nfat_arch <= 16):
+                    return None
+                arch_size = 32 if is_fat64 else 20
+                table_end = 8 + nfat_arch * arch_size
+                if table_end > file_size:
+                    return None
+                table = fp.read(nfat_arch * arch_size)
+                if len(table) != nfat_arch * arch_size:
+                    return None
+                slices: List[Dict[str, Any]] = []
+                for idx in range(nfat_arch):
+                    base = idx * arch_size
+                    if is_fat64:
+                        _cputype, _cpusubtype, off, sz, _align, _reserved = struct.unpack_from(
+                            ">IIQQII", table, base
+                        )
+                    else:
+                        _cputype, _cpusubtype, off, sz, _align = struct.unpack_from(
+                            ">IIIII", table, base
+                        )
+                    if off < table_end or sz < 28 or off + sz > file_size:
+                        return None
+                    parsed = _parse_macho_slice(fp, off, sz)
+                    if parsed is None:
+                        return None
+                    slices.append(parsed)
+                return slices or None
+            single = _parse_macho_slice(fp, 0, file_size)
+            return [single] if single is not None else None
+    except OSError:
+        return None
+
+
+def _is_skipped_macho_path(parts: Sequence[str]) -> bool:
+    for part in parts:
+        if part in _MACHO_SKIP_DIRS or part.lower().endswith(_MACHO_SKIP_SUFFIXES):
+            return True
+    return False
+
+
+def _is_app_macos_binary_rel(parts: Sequence[str]) -> bool:
+    n = len(parts)
+    if n == 3 and parts[0].lower() == "contents" and parts[1].lower() == "macos":
+        return True
+    for i in range(n - 3):
+        if (
+            parts[i].lower().endswith(".app")
+            and parts[i + 1].lower() == "contents"
+            and parts[i + 2].lower() == "macos"
+            and n == i + 4
+        ):
+            return True
+    return False
+
+
+def _is_macho_candidate(path: Path) -> bool:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        size = path.stat().st_size
+        if size < 28 or size > _MAX_MACHO_BYTES:
+            return False
+        with path.open("rb") as fp:
+            return fp.read(4) in _MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def _discover_build_app_binaries(root: Path) -> List[Path]:
+    found: List[Path] = []
+    for base_name in ("build", "dist"):
+        base = root / base_name
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for dirpath, dirnames, _filenames in os.walk(base, followlinks=False):
+            cur = Path(dirpath)
+            rel_parts = cur.relative_to(base).parts
+            depth = len(rel_parts)
+            kept: List[str] = []
+            for d in sorted(dirnames):
+                child = cur / d
+                if child.is_symlink() or d in _MACHO_SKIP_DIRS or d.lower().endswith(_MACHO_SKIP_SUFFIXES):
+                    continue
+                if d.lower().endswith(".app"):
+                    macos_dir = child / "Contents" / "MacOS"
+                    if macos_dir.is_dir() and not macos_dir.is_symlink():
+                        for entry in sorted(macos_dir.iterdir()):
+                            if inspect_macho_macos_sdks(entry) is not None:
+                                found.append(entry)
+                    continue
+                if depth < 2:
+                    kept.append(d)
+            dirnames[:] = kept
+    return found
+
+
 def discover(root: Path) -> Dict[str, List[Path]]:
     found: Dict[str, List[Path]] = {name: [] for name in PLATFORMS}
     found["tray"] = []
+    found["macos_binaries"] = []
     if not root.is_dir():
         return found
     root_resolved = root.resolve()
@@ -258,6 +471,7 @@ def discover(root: Path) -> Dict[str, List[Path]]:
         else root_resolved
     )
     web_seen: set[Path] = set()
+    binary_seen: set[Path] = set()
 
     def add_web(p: Path) -> None:
         resolved = p.resolve()
@@ -265,7 +479,20 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             web_seen.add(resolved)
             found["web"].append(p)
 
+    def add_macos_binary(p: Path) -> None:
+        resolved = p.resolve()
+        if resolved not in binary_seen:
+            binary_seen.add(resolved)
+            found["macos_binaries"].append(p)
+
     for path in walk_files(root_resolved, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
+        root_rel_parts = path.relative_to(root_resolved).parts
+        if not _is_skipped_macho_path(root_rel_parts[:-1]):
+            if _is_app_macos_binary_rel(root_rel_parts) or (
+                path.suffix == "" and _is_macho_candidate(path)
+            ):
+                if inspect_macho_macos_sdks(path) is not None:
+                    add_macos_binary(path)
         rel = _rel(path, rel_base)
         family = evaluate("asset-family", quote(rel))
         if family == "manifest":
@@ -284,6 +511,10 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             add_web(path)
         elif family:
             found[family].append(path)
+
+    for bin_path in _discover_build_app_binaries(root_resolved):
+        add_macos_binary(bin_path)
+    found["macos_binaries"].sort(key=lambda p: str(p.resolve()))
     return found
 
 
@@ -315,6 +546,7 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
     if want("macos"):
         _audit_apple_dock(found["macos"], checks, "macos", "APPLE-DOCK-INK")
         _audit_tray(found["tray"], checks)
+        _audit_macos_sdk_compat(found["macos_binaries"], root, checks)
     if want("ios"):
         _audit_apple_dock(found["ios"], checks, "ios", "IOS-ICON-INK")
     if want("windows"):
@@ -330,7 +562,13 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
 
     for name in active:
         files = found["tray"] if name == "macos" else found[name]
-        if evaluate("asset-missing", requested == name, bool(files), name == "macos", bool(found["macos"])):
+        if evaluate(
+            "asset-missing",
+            requested == name,
+            bool(files),
+            name == "macos",
+            bool(found["macos"]) or bool(found["macos_binaries"]),
+        ):
             checks.append({
                 "id": f"{name.upper()}-ASSETS-MISSING",
                 "platform": name,
@@ -471,6 +709,59 @@ def _first_png(directory: Path, excluded_names: Optional[set[str]] = None) -> Op
         and "menubar" not in path.name.lower()
     ]
     return pngs[0] if pngs else None
+
+
+def _parse_os_major_minor(value: str) -> Optional[Tuple[int, int]]:
+    m = _TARGET_OS_RE.match(value)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2) or 0))
+
+
+def _audit_macos_sdk_compat(
+    binaries: Sequence[Path],
+    root: Path,
+    checks: List[Dict[str, Any]],
+) -> None:
+    if not binaries:
+        return
+    target_os = load_faber_yaml_config(root.resolve()).get("macos_target_os")
+    if isinstance(target_os, str) and target_os.strip():
+        target_ver = _parse_os_major_minor(target_os)
+        if target_ver is not None and target_ver < (26, 0):
+            return
+        target_label = target_os.strip()
+    else:
+        target_label = "26.0+"
+
+    for path in binaries:
+        slices = inspect_macho_macos_sdks(path)
+        if not slices:
+            continue
+        min_slice = min(slices, key=lambda s: s["sdk"])
+        sdk_major, sdk_minor, sdk_patch = min_slice["sdk"]
+        ok = (sdk_major, sdk_minor, sdk_patch) >= (26, 0, 0)
+        sdk_str = f"{sdk_major}.{sdk_minor}" if sdk_patch == 0 else f"{sdk_major}.{sdk_minor}.{sdk_patch}"
+        cmd = min_slice["cmd"]
+        if ok:
+            detail = (
+                f"{cmd} sdk {sdk_str} >= 26.0 (targetOS {target_label}): "
+                f"macOS 26/27 Liquid Glass SDK compatible ({len(slices)} slice(s))"
+            )
+        else:
+            detail = (
+                f"{cmd} sdk {sdk_str} < 26.0 (targetOS {target_label}): "
+                "macOS 26/27 disables Liquid Glass; update Package.swift to .macOS(.v26) and relink with macOS 26+ SDK"
+            )
+        _check(
+            checks,
+            check_id="APPLE-MACOS-SDK-COMPAT",
+            platform="macos",
+            path=path,
+            ok=ok,
+            metric=float(f"{sdk_major}.{sdk_minor}"),
+            detail=detail,
+        )
 
 
 def _audit_tray(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
