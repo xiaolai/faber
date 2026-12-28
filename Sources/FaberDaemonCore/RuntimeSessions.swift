@@ -593,6 +593,38 @@ struct RuntimeSessions: SessionRuntime {
         guard launch.exitCode == 0 else { throw JSONRPCError.offline("Could not launch the declared Simulator app.") }
     }
 
+    func isLocalHostSession(_ session: Session) -> Bool {
+        guard let platform = LivePlatform(rawValue: session.platform.rawValue),
+              let live = manager(for: session).activeSession(for: platform, sessionId: session.session) else {
+            return false
+        }
+        return live.host == "local" && (live.platform == .web || live.metadata["mode"] == "local-window")
+    }
+
+    private func persistSessionMetadata(_ live: LiveSession, updatedMetadata: [String: String], session: Session) throws {
+        guard !updatedMetadata.isEmpty else { return }
+        let sessionManager = manager(for: session)
+        try sessionManager.sessionStore.mutateSessions { current in
+            guard let index = current.firstIndex(where: { $0.sessionId == live.sessionId && $0.platform == live.platform }) else {
+                throw JSONRPCError.offline("Target session ended during relaunch.")
+            }
+            var sessions = current
+            let existing = sessions[index]
+            let merged = existing.metadata.merging(updatedMetadata) { _, new in new }
+            sessions[index] = LiveSession(
+                sessionId: existing.sessionId,
+                platform: existing.platform,
+                device: existing.device,
+                posture: existing.posture,
+                host: existing.host,
+                status: existing.status,
+                startedAt: existing.startedAt,
+                metadata: merged
+            )
+            return sessions
+        }
+    }
+
     func launchTarget(_ target: FaberManifest.Target, session: Session, launchArgs: [String]) throws {
         let validArgs = try RuntimeInputSanitizer.validateLaunchArguments(launchArgs)
         guard let platform = LivePlatform(rawValue: target.platform.rawValue) else {
@@ -638,23 +670,51 @@ struct RuntimeSessions: SessionRuntime {
                                                          reverifyAVDName: nil, launchArgs: validArgs)
             }
         case .macos:
-            let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
             if live.metadata["mode"] == "local-window" {
+                let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
                 let spec = try MacOSLiveAdapter(executor: windows.executor)
                     .buildActivateBundleCommand(bundleId: bundle, host: nil, launchArgs: validArgs)
                 try windows.executor.executeChecked(spec)
             } else if live.metadata["mode"] == "remote-host" {
+                let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
                 let spec = try MacOSLiveAdapter(executor: windows.executor)
                     .buildActivateBundleCommand(bundleId: bundle, host: live.host, launchArgs: validArgs)
                 try windows.executor.executeChecked(spec)
             } else if live.host == "local", live.metadata["mode"] == "vz-vm" {
+                let bundle = rawApp.hasSuffix(".app")
+                    ? try (live.metadata["bundleId"]).map(RuntimeInputSanitizer.validateBundleIdentifier)
+                    : try RuntimeInputSanitizer.validateBundleIdentifier(rawApp)
                 if let pilot = try ExportSheetPilot(platform: .macos, bundle: bundle, arguments: validArgs) {
-                    _ = try pilot.launch(live, native: native)
+                    let updatedMeta = try pilot.launch(live, native: native)
+                    try persistSessionMetadata(live, updatedMetadata: updatedMeta, session: session)
                 } else if let appPath = live.metadata["appPath"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                           !appPath.isEmpty {
-                    _ = try native.cleanLaunch(live, appPath: appPath, launchArguments: validArgs)
+                    let identity = try native.cleanLaunch(live, appPath: appPath, launchArguments: validArgs)
+                    try persistSessionMetadata(
+                        live,
+                        updatedMetadata: [
+                            "appPath": appPath,
+                            "expectedPID": String(identity.pid),
+                            "expectedLaunchGeneration": identity.launchGeneration,
+                        ],
+                        session: session
+                    )
+                } else if rawApp.hasSuffix(".app") {
+                    guard bundle != nil else {
+                        throw JSONRPCError.offline("The macOS guest VM session requires bundleId metadata when target.app is a .app path.")
+                    }
+                    let identity = try native.cleanLaunch(live, appPath: rawApp, launchArguments: validArgs)
+                    try persistSessionMetadata(
+                        live,
+                        updatedMetadata: [
+                            "appPath": rawApp,
+                            "expectedPID": String(identity.pid),
+                            "expectedLaunchGeneration": identity.launchGeneration,
+                        ],
+                        session: session
+                    )
                 } else {
-                    throw JSONRPCError.offline("The macOS guest VM target requires appPath metadata to forward custom launch arguments.")
+                    throw JSONRPCError.offline("The macOS guest VM target requires --design-scene arguments, live.metadata[\"appPath\"], or a .app target path to forward custom launchArgs.")
                 }
             } else {
                 throw JSONRPCError.offline("The macOS target driver does not support custom launch arguments for this session.")
@@ -675,6 +735,17 @@ struct RuntimeSessions: SessionRuntime {
         guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { throw JSONRPCError.invalid() }
         let pilot = try ExportSheetPilot(platform: platform, bundle: request.bundleId ?? target?.app,
                                           arguments: target?.launchArgs)
+        let launchArgs = try target?.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
+        if !launchArgs.isEmpty && pilot == nil {
+            switch platform {
+            case .ios, .android:
+                break
+            case .macos:
+                throw JSONRPCError.invalid("macOS guest VM startup requires --design-scene fixture arguments (ExportSheetPilot); ordinary launchArgs are only forwarded on explicit local-window/remote-host sessions or vz-vm app.run with appPath.")
+            case .web, .linux, .windows, .harmony:
+                throw JSONRPCError.invalid("The \(platform.rawValue) target driver does not support custom launchArgs.")
+            }
+        }
         let isRemoteLinux = platform == .linux && isBareMetalSSHLinux() && remoteSSHHost(for: .linux) != nil
         let preview = (platform == .linux && !isRemoteLinux) ? try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
             device: request.device, bundle: request.bundleId) : nil
@@ -773,17 +844,6 @@ struct RuntimeSessions: SessionRuntime {
                 }
                 guard closed == true else { throw error }
                 throw VerifiedBrowserRollback(failure: error)
-            }
-        }
-        let launchArgs = try target?.launchArgs.map(RuntimeInputSanitizer.validateLaunchArguments) ?? []
-        if !launchArgs.isEmpty && pilot == nil {
-            switch platform {
-            case .ios, .android:
-                break
-            case .macos:
-                throw JSONRPCError.invalid("macOS guest VM startup requires --design-scene fixture arguments or app.run launch with appPath metadata.")
-            case .web, .linux, .windows, .harmony:
-                throw JSONRPCError.invalid("The \(platform.rawValue) target driver does not support custom launch arguments.")
             }
         }
         let options = LiveStartOptions(

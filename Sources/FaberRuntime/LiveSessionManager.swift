@@ -274,7 +274,8 @@ public final class LiveSessionManager: Sendable {
             device: resolvedDevice, posture: options.posture, host: resolvedHost, port: options.port,
             proxyJump: LiveSessionStore.normalizedOptional(options.proxyJump), baseURL: effectiveBaseURL,
             viewportWidth: options.viewportWidth, viewportHeight: options.viewportHeight,
-            bundleId: effectiveBundleId, allowHostWindow: options.allowHostWindow
+            bundleId: effectiveBundleId, allowHostWindow: options.allowHostWindow,
+            launchArgs: options.launchArgs
         )
         let startup = MobileGuestStartup()
         let session: LiveSession

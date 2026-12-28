@@ -101,6 +101,14 @@ struct AppRPCTests {
                 }
             }
         }
+        // on: target seed requires a matching local-host session; fails closed when absent or on a named guest.
+        #expect(throws: JSONRPCError.self) {
+            try router.app(request("seed", fixture: "seeded")) { _, _ in
+                Issue.record("Seed hook should execute via executeSeed, not execute")
+                return 0
+            }
+        }
+        _ = try router.ledger.startSession(targetId: "desktop", platform: .web, manifestPath: manifest.path)
         let seedReply = try router.app(
             request("seed", fixture: "seeded"),
             execute: { _, _ in
@@ -145,7 +153,7 @@ struct AppRPCTests {
         try """
         #!/bin/sh
         printf '%s\n' "${FABER_SEED_DATA:-}" > "\(markerURL.path)"
-        printf 'HOME=%s\nTMPDIR=%s\nFABER_HOME=%s\nFABER_SEED_DIR=%s\nHOST_SECRET=%s\n' "$HOME" "$TMPDIR" "$FABER_HOME" "$FABER_SEED_DIR" "${FABER_TEST_SECRET:-unset}" > "\(envDumpURL.path)"
+        env > "\(envDumpURL.path)"
         exit "${1:-0}"
         """.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
@@ -233,6 +241,10 @@ struct AppRPCTests {
                 events.withLock { $0.append("launched") }
             }
         )
+        guard case .object(let okObj) = okReply else { Issue.record("Missing ok launch receipt"); return }
+        #expect(okObj["ok"] == .bool(true))
+        #expect(okObj["exitCode"] == .integer(0))
+        #expect(okObj["effect"] == .string("verified"))
         #expect(events.withLock { $0 } == ["launched"])
         #expect(surface.applied.withLock { $0.count } == 1)
         let encoded = String(decoding: try JSONEncoder().encode(okReply), as: UTF8.self)
@@ -247,8 +259,55 @@ struct AppRPCTests {
         #expect(envMap["HOME"] == seedDir)
         #expect(envMap["TMPDIR"] == seedDir)
         #expect(envMap["FABER_HOME"] == seedDir + "/.faber")
-        #expect(envMap["HOST_SECRET"] == "unset")
+        // Verify parent process environment variables were stripped (not just a single dummy variable).
+        let allowedSeedKeys: Set<String> = [
+            "HOME", "TMPDIR", "FABER_HOME", "FABER_SEED_DIR", "FABER_SEED_DATA",
+            "PATH", "PWD", "SHLVL", "_", "LC_CTYPE", "__CF_USER_TEXT_ENCODING",
+        ]
+        let leakedParentKeys = Set(envMap.keys).subtracting(allowedSeedKeys)
+        #expect(leakedParentKeys.isEmpty)
+        let parentOnlyKeys = Set(ProcessInfo.processInfo.environment.keys).subtracting(allowedSeedKeys)
+        #expect(!parentOnlyKeys.isEmpty)
+        #expect(envMap["HOME"] != ProcessInfo.processInfo.environment["HOME"])
         #expect(!FileManager.default.fileExists(atPath: seedDir))
+
+        // Failing seed hook redacts opaque flag argument values from FaberErrorLog stderr tail.
+        let opaqueArgSecret = "opaque-seed-arg-948271"
+        let leakScript = root.appendingPathComponent("leak-seed.sh")
+        try "#!/bin/sh\necho \"boom $2\" >&2\nexit 5\n".write(to: leakScript, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: leakScript.path)
+        let leakExit = try ManifestHookRunner.runSeedHook(
+            RuntimeCommandSpec(executable: "./leak-seed.sh", arguments: ["--token", opaqueArgSecret], workingDirectory: root.path),
+            timeoutMs: 2000,
+            seedData: seedDataSecret
+        )
+        #expect(leakExit == 5)
+        let recentLogs = FaberErrorLog.read(source: .daemon, limit: 20)
+        #expect(recentLogs.allSatisfy { !$0.message.contains(opaqueArgSecret) })
+        #expect(recentLogs.contains { $0.component == "app.seedHook" && $0.message.contains("[REDACTED_ARG]") })
+
+        // on: target seed on a named guest device fails closed instead of executing locally.
+        _ = try router.ledger.startSession(targetId: "guestOnly", platform: .macos, device: "faber-macos", manifestPath: manifest.path)
+        try """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets:
+          guestOnly: {platform: macos, app: com.example.native}
+        fixtures:
+          okSeed:
+            guestOnly: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+        routes:
+          home: {title: Home, guestOnly: {open: /home}}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        #expect(throws: JSONRPCError.self) {
+            try router.app(
+                request("seed", target: "guestOnly", fixture: "okSeed"),
+                executeSeed: { _, _, _ in
+                    Issue.record("on: target seed must not run locally for a named guest device")
+                    return 0
+                }
+            )
+        }
     }
 
     private final class Surface: SessionRuntime {

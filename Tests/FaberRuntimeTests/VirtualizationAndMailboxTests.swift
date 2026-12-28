@@ -1,5 +1,5 @@
 import FaberProtocol
-import FaberRuntime
+@testable import FaberRuntime
 import Foundation
 import Testing
 
@@ -597,18 +597,49 @@ struct VirtualizationAndMailboxTests {
             launchArgs: ["--loopback-port", "18432"]
         )
         #expect(iosWithArgs.arguments == ["devicectl", "device", "process", "launch", "--device", "00008130-001234567890001E", "im.mochie.app", "--", "--loopback-port", "18432"])
+        func expectLaunchArgsRejected(_ body: () throws -> Void) {
+            do {
+                try body()
+                Issue.record("Expected launchArgs rejection")
+            } catch {
+                #expect(error.localizedDescription.contains("launchArgs"))
+            }
+        }
         let webAdapter = WebLiveAdapter()
-        #expect(throws: (any Error).self) {
-            try webAdapter.start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        expectLaunchArgsRejected { _ = try webAdapter.start(options: LiveStartOptions(launchArgs: ["--loopback-port"])) }
+        expectLaunchArgsRejected { _ = try LinuxLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"])) }
+        expectLaunchArgsRejected { _ = try WindowsLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"])) }
+        expectLaunchArgsRejected { _ = try HarmonyOSLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"])) }
+        // Prove LiveSessionManager.startReserved forwards launchArgs to the adapter instead of dropping them.
+        final class RecordingWebAdapter: LiveSurfaceAdapter, @unchecked Sendable {
+            let platform: LivePlatform = .web
+            let isImplemented = true
+            var capturedLaunchArgs: [String]?
+            func probe(host: String?) -> LiveCapabilityStatus {
+                .init(platform: .web, tier: 1, available: true, implemented: true, host: "local", tools: [])
+            }
+            func start(options: LiveStartOptions) throws -> LiveSession {
+                capturedLaunchArgs = options.launchArgs
+                return LiveSession(sessionId: "rec-1", platform: .web, device: nil, posture: .desktop, host: "local", status: "running", startedAt: "")
+            }
+            func stop(sessionId: String, host: String?) throws -> LiveActionReceipt { .init(ok: true, platform: .web, action: "stop", detail: "") }
+            func navigate(route: RouteDefinition, deepLink: String, fixture: String?, theme: LiveTheme?, session: LiveSession?) throws -> LiveActionReceipt { .init(ok: true, platform: .web, action: "navigate", detail: "") }
+            func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt { .init(ok: true, platform: .web, action: "input", detail: "") }
+            func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt { .init(ok: true, platform: .web, outputPath: outputPath, bytes: 0) }
         }
-        #expect(throws: (any Error).self) {
-            try LinuxLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
-        }
-        #expect(throws: (any Error).self) {
-            try WindowsLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
-        }
-        #expect(throws: (any Error).self) {
-            try HarmonyOSLiveAdapter().start(options: LiveStartOptions(launchArgs: ["--loopback-port"]))
+        let rec = RecordingWebAdapter()
+        let mgrRoot = FileManager.default.temporaryDirectory.appendingPathComponent("faber-mgr-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: mgrRoot) }
+        let mgr = LiveSessionManager(
+            sessionsFileURL: mgrRoot.appendingPathComponent("sessions.json"),
+            customAdapters: [.web: rec],
+            liveWallStateURL: mgrRoot.appendingPathComponent("wall.json")
+        )
+        _ = try mgr.startReserved(platform: .web, options: LiveStartOptions(launchArgs: ["--loopback-port", "18432"]))
+        #expect(rec.capturedLaunchArgs == ["--loopback-port", "18432"])
+        let winMgr = LocalVMManager(executor: mock, vmRootDirectory: mgrRoot.appendingPathComponent("vms"))
+        expectLaunchArgsRejected {
+            _ = try winMgr.startWindowsConsole(options: LiveStartOptions(launchArgs: ["--loopback-port"]), startup: MobileGuestStartup())
         }
 
         let session = LiveSession(

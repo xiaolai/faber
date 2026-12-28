@@ -142,6 +142,26 @@ package enum ManifestHookRunner {
         return result.exitCode
     }
 
+    private static func sensitiveArgumentValues(from arguments: [String]) -> [String] {
+        var secrets: [String] = []
+        var expectValueAfterFlag = false
+        for arg in arguments {
+            if let eq = arg.firstIndex(of: "="), arg.hasPrefix("-") {
+                let value = String(arg[arg.index(after: eq)...])
+                if value.count >= 4 { secrets.append(value) }
+                expectValueAfterFlag = false
+            } else if arg.hasPrefix("-"), arg != "-" {
+                expectValueAfterFlag = true
+            } else {
+                if expectValueAfterFlag, arg.count >= 4 {
+                    secrets.append(arg)
+                }
+                expectValueAfterFlag = false
+            }
+        }
+        return secrets.sorted { $0.count > $1.count }
+    }
+
     package static func runSeedHook(_ command: RuntimeCommandSpec, timeoutMs: Int, seedData: String? = nil) throws -> Int32 {
         if let seedData, seedData.utf8.contains(0) {
             throw HookFailure.invalidSeedData
@@ -179,10 +199,14 @@ package enum ManifestHookRunner {
         if let seedData {
             environment["FABER_SEED_DATA"] = seedData
         }
+        let redactedArgs = Self.sensitiveArgumentValues(from: command.arguments)
         let redactor: @Sendable (String) -> String = { raw in
             var sanitized = raw
             if let seedData, !seedData.isEmpty {
                 sanitized = sanitized.replacingOccurrences(of: seedData, with: "[REDACTED_SEED_DATA]")
+            }
+            for secretArg in redactedArgs {
+                sanitized = sanitized.replacingOccurrences(of: secretArg, with: "[REDACTED_ARG]")
             }
             return SafeSubprocess.defaultStderrRedactor(sanitized)
         }
@@ -244,6 +268,15 @@ extension DaemonRouter {
         }
     }
 
+    /// Returns true only when an `on: target` seed hook can safely execute locally
+    /// because the target session itself runs on the daemon host (not a guest VM or remote SSH host).
+    func canRunTargetSeedLocally(for session: SQLiteLedger.Session) -> Bool {
+        if let sessions = runtime as? RuntimeSessions {
+            return sessions.isLocalHostSession(session)
+        }
+        return session.platform == .web || session.device == nil || session.device == "local-macos"
+    }
+
     func app(
         _ value: JSONValue,
         execute: (RuntimeCommandSpec, Int) throws -> Int32 = ManifestHookRunner.runBuildHook,
@@ -283,7 +316,12 @@ extension DaemonRouter {
             return .object(fields)
         }
 
-        func runSeed(_ seedHook: FaberManifest.Command, seedData: String?) throws -> Int32 {
+        func runSeed(_ seedHook: FaberManifest.Command, seedData: String?, session: SQLiteLedger.Session?) throws -> Int32 {
+            if seedHook.on == .target {
+                guard let session, canRunTargetSeedLocally(for: session) else {
+                    throw JSONRPCError.offline("on: target seed hooks are unsupported on isolated guest or remote targets; use on: build for host-side fixture seeding.")
+                }
+            }
             let command: RuntimeCommandSpec
             switch ManifestHookRunner.validate(hook: seedHook, root: root, allowTarget: true, seedData: seedData) {
             case .success(let spec): command = spec
@@ -348,7 +386,7 @@ extension DaemonRouter {
                 // Run pre-launch seed hook before starting/attaching the target process.
                 if request.op == .launch, let seedHook = fixture?.seed {
                     let seedData = request.fixture.flatMap { binding.fixtures?[$0]?.seedData }
-                    let seedCode = try runSeed(seedHook, seedData: seedData)
+                    let seedCode = try runSeed(seedHook, seedData: seedData, session: session)
                     if seedCode != 0 {
                         return receipt("manifest.seed", seedCode, "Command failed.")
                     }
@@ -360,7 +398,7 @@ extension DaemonRouter {
                 }
             } else if request.op == .launch, let seedHook = fixture?.seed {
                 let seedData = request.fixture.flatMap { binding.fixtures?[$0]?.seedData }
-                let seedCode = try runSeed(seedHook, seedData: seedData)
+                let seedCode = try runSeed(seedHook, seedData: seedData, session: session)
                 if seedCode != 0 {
                     return receipt("manifest.seed", seedCode, "Command failed.")
                 }
@@ -381,7 +419,20 @@ extension DaemonRouter {
 
         guard let hook else { throw JSONRPCError.invalid("No matching command declared in the manifest.") }
         if allowTargetHook {
-            let code = try runSeed(hook, seedData: nil)
+            let matchingSession: SQLiteLedger.Session?
+            if hook.on == .target {
+                let sessions = try ledger.sessions(targetId: request.targetId, platform: target.platform).filter {
+                    guard let path = $0.manifestPath else { return false }
+                    return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == file.path
+                }
+                guard sessions.count == 1, let sole = sessions.first else {
+                    throw JSONRPCError.offline("Expected one active session for this manifest and target.")
+                }
+                matchingSession = sole
+            } else {
+                matchingSession = nil
+            }
+            let code = try runSeed(hook, seedData: nil, session: matchingSession)
             return receipt("manifest." + request.op.rawValue, code, code == 0 ? "Command completed." : "Command failed.")
         }
         let command: RuntimeCommandSpec

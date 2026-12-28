@@ -81,28 +81,32 @@ extension DaemonRouter {
             case (_, 1): reason = "UNSUPPORTED_SETTINGS"
             case (_, 2):
                 if let seedCommand = fixture?.seed {
-                    switch ManifestHookRunner.validate(
-                        hook: seedCommand,
-                        root: url.deletingLastPathComponent(),
-                        allowTarget: true,
-                        seedData: seedData
-                    ) {
-                    case .failure(let failure):
-                        reason = failure.matrixErrorCode
-                    case .success(let spec):
-                        do {
-                            let exitCode = try executeSeed(spec, seedCommand.timeoutMs, seedData)
-                            if exitCode == 0 {
-                                cell["seedExecuted"] = .bool(true)
-                                reason = captureCell(&cell, scenario: scenario, session: sessions[0], target: target,
-                                                     binding: binding, fixtureReady: fixture?.ready, seedExecuted: true)
-                            } else {
+                    if seedCommand.on == .target && !canRunTargetSeedLocally(for: sessions[0]) {
+                        reason = "UNSUPPORTED_TARGET_SEED"
+                    } else {
+                        switch ManifestHookRunner.validate(
+                            hook: seedCommand,
+                            root: url.deletingLastPathComponent(),
+                            allowTarget: true,
+                            seedData: seedData
+                        ) {
+                        case .failure(let failure):
+                            reason = failure.matrixErrorCode
+                        case .success(let spec):
+                            do {
+                                let exitCode = try executeSeed(spec, seedCommand.timeoutMs, seedData)
+                                if exitCode == 0 {
+                                    cell["seedExecuted"] = .bool(true)
+                                    reason = captureCell(&cell, scenario: scenario, session: sessions[0], target: target,
+                                                         binding: binding, fixtureReady: fixture?.ready, seedExecuted: true)
+                                } else {
+                                    reason = "SEED_FAILED"
+                                }
+                            } catch let failure as ManifestHookRunner.HookFailure {
+                                reason = failure.matrixErrorCode
+                            } catch {
                                 reason = "SEED_FAILED"
                             }
-                        } catch let failure as ManifestHookRunner.HookFailure {
-                            reason = failure.matrixErrorCode
-                        } catch {
-                            reason = "SEED_FAILED"
                         }
                     }
                 } else {
@@ -558,14 +562,17 @@ extension DaemonRouter {
             let capture = sessions?.webCapture(session: session.session)
             let requested = sessions?.requestedWebURL(session: session.session)
             if !unverified.isEmpty {
-                let fixtureSatisfiedBySeed = seedExecuted &&
-                    (capture?.shot.measurement?.fixture == nil || capture?.shot.measurement?.fixture == scenario.fixture)
-                guard unverified == ["fixture"], let name = scenario.fixture,
-                      fixtureSatisfiedBySeed || (fixtureReady != nil &&
-                          capture?.shot.captureId == observed.snapshot &&
-                          capture?.shot.measurement?.fixture == name &&
-                          requested != nil && observed.routeObserved == requested) else {
-                    return "UNSUPPORTED_SETTINGS"
+                guard unverified == ["fixture"], let name = scenario.fixture, let fixtureReady else {
+                    return seedExecuted && unverified.contains("fixture") ? "UNVERIFIED_FIXTURE" : "UNSUPPORTED_SETTINGS"
+                }
+                let domVerified = capture?.shot.captureId == observed.snapshot &&
+                    capture?.shot.measurement?.fixture == name &&
+                    requested != nil && observed.routeObserved == requested
+                let nativeMarkerVerified = seedExecuted &&
+                    capture?.shot.measurement?.fixture == nil &&
+                    observed.nodes.contains(where: { faber_observe_matrix_ready_v1($0.visible != false, $0.nativeId == fixtureReady) })
+                guard domVerified || nativeMarkerVerified else {
+                    return seedExecuted ? "UNVERIFIED_FIXTURE" : "UNSUPPORTED_SETTINGS"
                 }
             }
             cell["snapshot"] = .string(observed.snapshot)

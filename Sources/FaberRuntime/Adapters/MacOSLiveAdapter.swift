@@ -409,7 +409,12 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 guard let cleanBundleId else {
                     throw LiveRuntimeError.invalidInput("macOS custom launchArgs require a target bundle identifier.")
                 }
-                guard (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil else {
+                #if canImport(AppKit)
+                let processRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: cleanBundleId).isEmpty
+                #else
+                let processRunning = false
+                #endif
+                guard !processRunning, (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil else {
                     throw LiveRuntimeError.invalidInput("Target app '\(cleanBundleId)' is already running; quit it before launching with custom launchArgs.")
                 }
                 let activateSpec = try buildActivateBundleCommand(bundleId: cleanBundleId, host: nil, launchArgs: launchArgs)

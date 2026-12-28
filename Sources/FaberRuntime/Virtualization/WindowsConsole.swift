@@ -34,6 +34,9 @@ extension LocalVMManager {
     }
 
     func startWindowsConsole(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
+        guard options.launchArgs?.isEmpty != false else {
+            throw LiveRuntimeError.invalidInput("Windows console runner does not support custom launchArgs.")
+        }
         let guest = probeWindowsVM(name: options.device)
         let name = try RuntimeInputSanitizer.validateDeviceIdentifier(guest.vmName)
         let config = try LocalWindowsVMConfig.load(name: name, root: vmRootDirectory)

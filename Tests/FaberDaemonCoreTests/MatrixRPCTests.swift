@@ -119,6 +119,7 @@ struct MatrixRPCTests {
         let router = try DaemonRouter(paths: DaemonPaths(rootURL: root), runtime: runtime)
         let secret = "matrix-seed-secret"
         let markerURL = root.appendingPathComponent("matrix-seeded.txt")
+        runtime.markerPath.withLock { $0 = markerURL.path }
         let scriptURL = root.appendingPathComponent("seed.sh")
         try """
         #!/bin/sh
@@ -167,11 +168,62 @@ struct MatrixRPCTests {
         #expect(okCell.passed)
         #expect(okCell.seedExecuted == true)
         #expect(okCell.error == nil)
+        #expect(runtime.markerSeenAtApply.withLock { $0 } == secret)
         #expect(try String(contentsOf: markerURL, encoding: .utf8) == secret)
         #expect(runtime.applied.withLock { $0.count } == 1)
         let receiptRaw = String(decoding: try router.artifacts.read(okResult.receiptSha256), as: UTF8.self)
         #expect(!receiptRaw.contains(secret))
         #expect(!receiptRaw.contains("./seed.sh"))
+
+        // Unverified fixture after seed fails closed without a declared fixtureReady marker,
+        // and passes only when the fixtureReady marker is actually observed on the frame.
+        runtime.unverifiedSettings.withLock { $0 = ["fixture"] }
+        let unverifiedNoReady = try run(router, ["scenarios": ["seededOk"]])
+        #expect(!unverifiedNoReady.ok && unverifiedNoReady.exitCode == 3)
+        #expect(unverifiedNoReady.cells.first?.error == "UNVERIFIED_FIXTURE")
+        runtime.unverifiedSettings.withLock { $0 = [] }
+
+        // on: target seed hook on a named non-host device fails closed instead of executing locally.
+        try router.ledger.startSession(targetId: "guest", platform: .macos, device: "faber-macos", sessionId: "s-guest", manifestPath: manifest.path)
+        try """
+        version: 1
+        project: {id: project, name: Test}
+        targets:
+          desktop: {platform: web, viewport: [100, 60]}
+          guest: {platform: macos, viewport: [100, 60]}
+        fixtures:
+          okSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+            guest: {seed: {on: target, argv: ["./seed.sh", "0"], timeoutMs: 2000}}
+          failSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "4"], timeoutMs: 2000}}
+          timeoutSeed:
+            desktop: {seed: {on: target, argv: ["/bin/sleep", "2"], timeoutMs: 120}}
+          escapeSeed:
+            desktop: {seed: {on: target, argv: ["./seed.sh", "0"], cwd: "..", timeoutMs: 2000}}
+          seedDataOnly:
+            desktop: {}
+        routes:
+          home:
+            title: Home
+            desktop:
+              open: /index
+              ready: loaded
+              fixtures:
+                okSeed: {seedData: "\(secret)"}
+                seedDataOnly: {seedData: "legacy-only"}
+            guest: {open: /index, ready: loaded}
+        matrix:
+          seededOk: {target: desktop, route: home, fixture: okSeed}
+          seededGuest: {target: guest, route: home, fixture: okSeed}
+          seededFail: {target: desktop, route: home, fixture: failSeed}
+          seededTimeout: {target: desktop, route: home, fixture: timeoutSeed}
+          seededEscape: {target: desktop, route: home, fixture: escapeSeed}
+          legacySeedDataOnly: {target: desktop, route: home, fixture: seedDataOnly}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        let guestResult = try run(router, ["scenarios": ["seededGuest"]])
+        #expect(!guestResult.ok && guestResult.exitCode == 3)
+        #expect(guestResult.cells.first?.error == "UNSUPPORTED_TARGET_SEED")
 
         runtime.applied.withLock { $0.removeAll() }
         let failed = try run(router, ["scenarios": ["seededFail", "seededTimeout", "seededEscape", "legacySeedDataOnly"]])
@@ -202,11 +254,18 @@ struct MatrixRPCTests {
         enum Mode: Sendable { case stable, unobserved, wrongRoute, timeout, wrongViewport, missingMarker, offline }
         let mode: Mode
         let applied = Mutex<[[String: JSONValue]]>([])
+        let unverifiedSettings = Mutex<[String]>([])
+        let markerPath = Mutex<String?>(nil)
+        let markerSeenAtApply = Mutex<String?>(nil)
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         init(mode: Mode = .stable) { self.mode = mode }
 
         func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate {
-            TargetUpdate {
+            TargetUpdate(unverifiedSettings: unverifiedSettings.withLock { $0 }) {
+                if let path = self.markerPath.withLock({ $0 }),
+                   let contents = try? String(contentsOfFile: path, encoding: .utf8) {
+                    self.markerSeenAtApply.withLock { $0 = contents }
+                }
                 self.applied.withLock { $0.append(values) }
                 if self.mode == .offline { throw JSONRPCError.offline("Lost runtime") }
             }

@@ -452,7 +452,7 @@
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
     "role": "adapter",
-    "sha256": "96b780108145050e18b3a529755e707472cab78ccad974d8009d62142eb27b65"
+    "sha256": "455beca90a1cad9947a0f7d964d8f809e33a3128bffadc9962571c0432ccd2c0"
   },
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks. Reads and writes content-addressed bytes using native file descriptors with symlink/digest checks, fd-level maxBytes bounds (readAll/readRegularFile/readRegularFilePrefix), and EINTR retry (#3418).",
@@ -562,7 +562,7 @@
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks. Executes declared fixture.seed hooks via ManifestHookRunner before capture with fail-closed error codes and redacted receipts (#3478).",
     "role": "adapter",
-    "sha256": "1c0c79530b4191e297956412685f36c169519e1092f4e23703b67efde53941fd"
+    "sha256": "84802a50371400d4a11e00e89b588891b9c1b2aac091751f15fadeec1585cb0f"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
     "reason": "Owns synchronized socket queues and native timers; increments shmFramesSent/shmBytesAvoidedOnSocket/socketFallbackFrames strictly after successful enqueue (Wave C, #3290).",
@@ -687,7 +687,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4). Runtime session lifecycle forwarding launchArgs on supported runners via simctl/devicectl/adb/open/cleanLaunch and failing closed on unsupported runners (#3478).",
     "role": "adapter",
-    "sha256": "d5cffba3ea9fb6e30db04ee4a9f9c8523ae99d43895db1405e29137d871c64bc"
+    "sha256": "28e0eaf31dad1e7c0e3c4bf6ea1def34dd2c54700dbd0f24957fd33e0b913595"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1672,7 +1672,7 @@
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "macOS adapter; routes remote/host/isolated target decisions through `faber_t2_authority_eval_v1` op 0 alongside native VM, SSH, and opted-in window effects. Terminate/reap Tart launch handle on timeout/failure, scope stop(session:) strictly to vz-vm vmName without default fallback (throwing missingTool when tart is unavailable), and require explicit per-request allowHostWindow (#3409). macOS adapter forwarding validated launchArgs via open --args on explicit local-window mode and failing closed on remote/guest startup (#3478).",
     "role": "adapter",
-    "sha256": "65cf6f203634cda66d8c339687a4894719c6a182a74983b871ffcdd2a9266055"
+    "sha256": "735b0c58b2d5570f33aa5bd52de5c88782cf90a21a5c26eb539bd5bd9dd2fe0b"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074). Web adapter failing closed when custom launchArgs are supplied (#3478).",
@@ -1800,9 +1800,9 @@
     "sha256": "0ffef6171f59655da4354bcc5281525df69e197113c48132b614aedc70ed8603"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
-    "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182). Threads explicit per-request allowHostWindow into MacOSLiveAdapter.input (#3409).",
+    "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182). Threads explicit per-request allowHostWindow into MacOSLiveAdapter.input (#3409). (#3478 round 2)",
     "role": "adapter",
-    "sha256": "2837f8ac2c0865afb019df0578c2d80c33eb8a68afa9e849d77092a3835471ec"
+    "sha256": "eed28350336686d602bcf131a0ee8ad609b1a98b39b1892635bc9a6d221388c8"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and enforces T2-3 non-sticky `allowHostWindow` reset (op 0, 1) and wall projection commit state (op 5).",
@@ -1990,9 +1990,9 @@
     "sha256": "76f276e5cc6267cbe5b936994a2f44bb40b6cfce2687b937aff8e93b856e7bcb"
   },
   "Sources/FaberRuntime/Virtualization/WindowsConsole.swift": {
-    "reason": "Reads registered guest process evidence and connects the selected private Unix framebuffer after Rust validation.",
+    "reason": "Reads registered guest process evidence and connects the selected private Unix framebuffer after Rust validation. (#3478 round 2)",
     "role": "transport",
-    "sha256": "8af08ac254eb88cf94e01542dd0d22e8a60fc0e3cc3fc6698ab3b6e129d8d88d"
+    "sha256": "f84a7869d331e2b12195b7342c8710691ebd9cbd2e77149bba810207431886ac"
   },
   "Sources/FaberRuntime/Virtualization/WindowsISOResolver.swift": {
     "reason": "Native URLSession and cache effects under Rust origin, HTTP and cache decisions.",
