@@ -532,13 +532,10 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
 
         let prober = ToolProber(executor: executor)
         guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
-            return LiveActionReceipt(
-                ok: true,
+            throw LiveRuntimeError.missingTool(
                 platform: .macos,
-                sessionId: session.sessionId,
-                action: "stop",
-                detail: "Detached macOS VM session '\(session.sessionId)' ('\(vmName)'); tart is unavailable.",
-                commands: []
+                tool: "tart",
+                detail: "Cannot stop macOS vz-vm session '\(session.sessionId)' ('\(vmName)'): 'tart' is unavailable."
             )
         }
 

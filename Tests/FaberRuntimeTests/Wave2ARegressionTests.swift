@@ -208,9 +208,19 @@ struct Wave2ARegressionTests {
         #expect(try adapter.stop(sessionId: "macos-legacy", host: nil).commands.isEmpty)
         let missing = LiveSession(sessionId: "mv", platform: .macos, device: nil, posture: .desktop, host: "local", status: "running", startedAt: "2026-12-28T00:00:00Z", metadata: ["mode": "vz-vm"])
         #expect(throws: LiveRuntimeError.self) { _ = try adapter.stop(session: missing) }
+        // vz-vm targets its actual vmName, never defaultVMName.
         let custom = LiveSession(sessionId: "cv", platform: .macos, device: "fallback", posture: .desktop, host: "local", status: "running", startedAt: "2026-12-28T00:00:00Z", metadata: ["mode": "vz-vm", "vmName": "custom-macos-26"])
         #expect(try adapter.stop(session: custom).commands == ["tart stop custom-macos-26"])
         #expect(mock.executedSpecs.filter { $0.executable == "tart" && $0.arguments.first == "stop" }.map(\.arguments) == [["stop", "custom-macos-26"]])
+
+        // vz-vm fails closed with missingTool when tart is unavailable (never falsely returns ok: true).
+        let noTartAdapter = MacOSLiveAdapter(executor: MockCommandExecutor { _ in .init(exitCode: 127) })
+        do {
+            _ = try noTartAdapter.stop(session: custom)
+            Issue.record("Expected missingTool when stopping vz-vm without tart")
+        } catch LiveRuntimeError.missingTool(let platform, let tool, _) {
+            #expect(platform == .macos && tool == "tart")
+        }
     }
 
     @Test("MacOSLiveAdapter and production callers enforce non-sticky per-request allowHostWindow consent")
