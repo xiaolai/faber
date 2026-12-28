@@ -222,8 +222,8 @@ struct DynamicShellAndPluginTests {
         shellState.selectLens("mock-tool")
         let secondaryTrailing = mainView.resolvedTrailingToolbar(activeSecondaryPlugin: mock)
         let primaryTrailing = mainView.resolvedTrailingToolbar(activeSecondaryPlugin: nil)
-        #expect(String(describing: secondaryTrailing).contains("EmptyView"))
-        #expect(!String(describing: primaryTrailing).contains("EmptyView"))
+        #expect(secondaryTrailing == nil)
+        #expect(primaryTrailing != nil)
     }
 
     @Test("Synthetic MenuCommandsPlugin resolves inside FaberDynamicPluginCommands with collision safety (closes D1 audit P1)")
