@@ -2092,7 +2092,7 @@
   "Sources/FaberSpecRegistry/FaberVersion.swift": {
     "reason": "Single authoritative FaberVersion.current constant shared across CLI, daemon, portable probe, onboarding, doctor, and updater targets (Gate #4).",
     "role": "contract",
-    "sha256": "95ff03a987dd6ecd63f38c2b592edfd1f3f3c046024d952d64947a36e9361e2b"
+    "sha256": "8e9c4d69af870184741d931f22ef40dfbd248aae390c2c4c0bb3306c2fa01907"
   },
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",
