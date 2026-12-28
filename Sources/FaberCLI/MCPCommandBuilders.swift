@@ -72,7 +72,7 @@ extension MCPServer {
                 name: MCPTransport.nonEmptyString(arguments["name"]),
                 channel: MCPTransport.nonEmptyString(arguments["channel"]) ?? "stable",
                 fromLan: MCPTransport.nonEmptyString(arguments["fromLan"]),
-                dryRun: (arguments["dryRun"] as? Bool) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) == true,
                 json: true
             ))
         case "import":
@@ -84,7 +84,7 @@ extension MCPServer {
                 path: MCPTransport.nonEmptyString(arguments["path"]) ?? "",
                 name: MCPTransport.nonEmptyString(arguments["name"]),
                 sha256: MCPTransport.nonEmptyString(arguments["sha256"]),
-                dryRun: (arguments["dryRun"] as? Bool) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) == true,
                 json: true
             ))
         case "up":
@@ -97,15 +97,15 @@ extension MCPServer {
                     if let value = MCPTransport.nonEmptyString(arguments[key]) { options += [flag, value] }
                 }
                 for key in ["width", "height"] {
-                    if let value = MCPTransport.intArg(arguments[key]) { options += ["--" + key, String(value)] }
+                    if let value = try MCPTransport.strictIntArg(arguments[key], name: key) { options += ["--" + key, String(value)] }
                 }
                 return try CLIParser.parseTarget(options)
             }
             return .target(.up(
                 id: id,
                 url: MCPTransport.nonEmptyString(arguments["url"]) ?? "about:blank",
-                width: MCPTransport.intArg(arguments["width"]) ?? 1440,
-                height: MCPTransport.intArg(arguments["height"]) ?? 900,
+                width: (try MCPTransport.strictIntArg(arguments["width"], name: "width")) ?? 1440,
+                height: (try MCPTransport.strictIntArg(arguments["height"], name: "height")) ?? 900,
                 platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
                 device: MCPTransport.nonEmptyString(arguments["device"]),
@@ -118,10 +118,7 @@ extension MCPServer {
         case "set":
             let viewport = try ["width", "height"].compactMap { try MCPTransport.strictIntArg(arguments[$0], name: $0) }
             let priority = try MCPTransport.strictIntArg(arguments["priority"], name: "priority")
-            if arguments["background"] != nil && !(arguments["background"] is Bool) {
-                throw MCPDispatchError("Argument 'background' must be a boolean.")
-            }
-            let background = arguments["background"] as? Bool
+            let background = try MCPTransport.strictBoolArg(arguments["background"], name: "background")
             let other = ["theme", "route", "routeId", "posture"].contains { arguments[$0] != nil }
             switch faber_mcp_set_v1(arguments["width"] != nil, arguments["height"] != nil,
                                     background != nil || priority != nil, other) {
@@ -143,51 +140,59 @@ extension MCPServer {
         case "restore", "suspend", "resume":
             return .target(.lifecycle(op: op, id: id, json: true))
         case "onboard.apply":
-            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            let req = try strictObjectArg(arguments["onboardRequest"], name: "onboardRequest")
             return .onboard(.apply(OnboardApplyRequest(
-                projectDir: MCPTransport.nonEmptyString(req["dir"]),
-                platforms: req["platforms"] as? [String] ?? [],
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
-                autoAcceptLocal: (req["autoAcceptLocal"] as? Bool) == true,
-                skipDownloads: (req["skipDownloads"] as? Bool) ?? true,
-                fixSafe: (req["fixSafe"] as? Bool) == true,
-                preferLan: (req["preferLan"] as? Bool) == true,
-                allowDownloads: (req["allowDownloads"] as? Bool) == true,
-                resume: (req["resume"] as? Bool) == true
+                projectDir: try MCPTransport.strictOptionalStringArg(req["dir"], name: "onboardRequest.dir"),
+                platforms: (try MCPTransport.stringArrayArg(req["platforms"], name: "onboardRequest.platforms")) ?? [],
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
+                autoAcceptLocal: (try MCPTransport.strictBoolArg(req["autoAcceptLocal"], name: "onboardRequest.autoAcceptLocal")) == true,
+                skipDownloads: (try MCPTransport.strictBoolArg(req["skipDownloads"], name: "onboardRequest.skipDownloads")) ?? true,
+                fixSafe: (try MCPTransport.strictBoolArg(req["fixSafe"], name: "onboardRequest.fixSafe")) == true,
+                preferLan: (try MCPTransport.strictBoolArg(req["preferLan"], name: "onboardRequest.preferLan")) == true,
+                allowDownloads: (try MCPTransport.strictBoolArg(req["allowDownloads"], name: "onboardRequest.allowDownloads")) == true,
+                resume: (try MCPTransport.strictBoolArg(req["resume"], name: "onboardRequest.resume")) == true
             ), json: true))
         case "onboard.pair":
-            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            let req = try strictObjectArg(arguments["onboardRequest"], name: "onboardRequest")
             return .onboard(.pair(
-                discover: (req["discover"] as? Bool) == true,
+                discover: (try MCPTransport.strictBoolArg(req["discover"], name: "onboardRequest.discover")) == true,
                 host: MCPTransport.nonEmptyString(req["host"]),
-                platforms: req["platforms"] as? [String] ?? [],
-                installHelpers: (req["installHelpers"] as? Bool) == true,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                platforms: (try MCPTransport.stringArrayArg(req["platforms"], name: "onboardRequest.platforms")) ?? [],
+                installHelpers: (try MCPTransport.strictBoolArg(req["installHelpers"], name: "onboardRequest.installHelpers")) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
                 json: true
             ))
         case "onboard.ai":
-            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            let req = try strictObjectArg(arguments["onboardRequest"], name: "onboardRequest")
             return .onboard(.ai(
                 action: MCPTransport.nonEmptyString(req["aiAction"]) ?? "status",
                 provider: MCPTransport.nonEmptyString(req["provider"]),
                 kind: MCPTransport.nonEmptyString(req["kind"]),
                 baseURL: MCPTransport.nonEmptyString(req["baseURL"]),
                 model: MCPTransport.nonEmptyString(req["model"]),
-                allowCloudAI: (req["allowCloudAI"] as? Bool) == true,
+                allowCloudAI: (try MCPTransport.strictBoolArg(req["allowCloudAI"], name: "onboardRequest.allowCloudAI")) == true,
                 json: true
             ))
         case "onboard.project":
-            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            let req = try strictObjectArg(arguments["onboardRequest"], name: "onboardRequest")
             return .onboard(.project(
-                dir: MCPTransport.nonEmptyString(req["dir"]),
-                write: (req["write"] as? Bool) == true,
-                repair: (req["repair"] as? Bool) == true,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                dir: try MCPTransport.strictOptionalStringArg(req["dir"], name: "onboardRequest.dir"),
+                write: (try MCPTransport.strictBoolArg(req["write"], name: "onboardRequest.write")) == true,
+                repair: (try MCPTransport.strictBoolArg(req["repair"], name: "onboardRequest.repair")) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
                 json: true
             ))
         default:
             throw MCPDispatchError("Unknown target op '\(op)'.")
         }
+    }
+
+    private static func strictObjectArg(_ value: Any?, name: String) throws -> [String: Any] {
+        guard let value else { return [:] }
+        guard let obj = value as? [String: Any] else {
+            throw MCPDispatchError("Argument '\(name)' must be a JSON object.")
+        }
+        return obj
     }
 
     static func buildBaselineCommand(_ arguments: [String: Any]) throws -> CLICommand {
@@ -228,8 +233,8 @@ extension MCPServer {
                 theme: MCPTransport.nonEmptyString(arguments["theme"]) ?? "light",
                 posture: MCPTransport.nonEmptyString(arguments["posture"]) ?? "default",
                 dirPath: MCPTransport.nonEmptyString(arguments["dir"]),
-                threshold: MCPTransport.numberArg(arguments["threshold"]) ?? VisualDiffEngine.defaultThreshold,
-                minSSIM: MCPTransport.numberArg(arguments["minSsim"]) ?? VisualDiffEngine.defaultSSIMThreshold,
+                threshold: (try MCPTransport.strictNumberArg(arguments["threshold"], name: "threshold")) ?? VisualDiffEngine.defaultThreshold,
+                minSSIM: (try MCPTransport.strictNumberArg(arguments["minSsim"], name: "minSsim")) ?? VisualDiffEngine.defaultSSIMThreshold,
                 heatmapPath: MCPTransport.nonEmptyString(arguments["heatmap"]),
                 contactSheetPath: MCPTransport.nonEmptyString(arguments["out"]),
                 ignoreRegions: ignores,
@@ -247,8 +252,8 @@ extension MCPServer {
     }
 
     static func buildAuditCommand(_ arguments: [String: Any]) throws -> CLICommand {
-        let isAssets = (arguments["assets"] as? Bool) == true
-        let isRubric = (arguments["rubric"] as? Bool) == true
+        let isAssets = (try MCPTransport.strictBoolArg(arguments["assets"], name: "assets")) == true
+        let isRubric = (try MCPTransport.strictBoolArg(arguments["rubric"], name: "rubric")) == true
         let path = MCPTransport.nonEmptyString(arguments["path"] ?? arguments["targetPath"])
         let target = MCPTransport.nonEmptyString(arguments["target"])
         let manifest = MCPTransport.nonEmptyString(arguments["manifest"])
@@ -278,7 +283,8 @@ extension MCPServer {
         if let auditMode, auditMode != "fast", auditMode != "evidence" {
             throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
         }
-        let manifestTarget = scope == 4 && (arguments["live"] as? Bool) != true
+        let isLive = (try MCPTransport.strictBoolArg(arguments["live"], name: "live")) == true
+        let manifestTarget = scope == 4 && !isLive
         return .higAudit(HIGAuditCommand(
             targetPath: path,
             targetId: target,
@@ -286,14 +292,14 @@ extension MCPServer {
             geometryJSON: geometry,
             bundlePath: bundle,
             imagePath: image,
-            includeInferred: (arguments["includeInferred"] as? Bool) == true,
+            includeInferred: (try MCPTransport.strictBoolArg(arguments["includeInferred"], name: "includeInferred")) == true,
             platform: explicitPlatform ?? "web",
             platformExplicit: explicitPlatform != nil,
-            staticAudit: (arguments["static"] as? Bool) == true || manifestTarget,
-            liveAudit: (arguments["live"] as? Bool) == true,
+            staticAudit: (try MCPTransport.strictBoolArg(arguments["static"], name: "static")) == true || manifestTarget,
+            liveAudit: isLive,
             rubric: isRubric,
-            strict: (arguments["strict"] as? Bool) == true,
-            changedOnly: (arguments["changedOnly"] as? Bool) == true,
+            strict: (try MCPTransport.strictBoolArg(arguments["strict"], name: "strict")) == true,
+            changedOnly: (try MCPTransport.strictBoolArg(arguments["changedOnly"], name: "changedOnly")) == true,
             baseline: MCPTransport.nonEmptyString(arguments["baseline"]),
             json: true,
             mode: auditMode
@@ -341,7 +347,7 @@ extension MCPServer {
                 golden: MCPTransport.nonEmptyString(arguments["golden"]) ?? "",
                 detect: MCPTransport.nonEmptyString(arguments["detect"]) ?? "",
                 confidence: MCPTransport.nonEmptyString(arguments["confidence"]) ?? "measured",
-                apply: (arguments["apply"] as? Bool) == true,
+                apply: (try MCPTransport.strictBoolArg(arguments["apply"], name: "apply")) == true,
                 rules: MCPTransport.nonEmptyString(arguments["rules"]),
                 json: true
             )
@@ -355,7 +361,9 @@ extension MCPServer {
             if faber_portable_page_v1(false, 0, Int64(offset ?? 0), 0).status == 2 {
                 throw MCPDispatchError("Argument 'offset' must be >= 0.")
             }
-            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            let fullFlag = (try MCPTransport.strictBoolArg(arguments["full"], name: "full")) == true
+            let compactFlag = try MCPTransport.strictBoolArg(arguments["compact"], name: "compact")
+            let full = fullFlag || compactFlag == false
             return .hig(.list(
                 platform: MCPTransport.nonEmptyString(arguments["platform"]),
                 limit: limit,
@@ -375,7 +383,9 @@ extension MCPServer {
             if faber_portable_page_v1(false, 0, Int64(offset ?? 0), 0).status == 2 {
                 throw MCPDispatchError("Argument 'offset' must be >= 0.")
             }
-            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            let fullFlag = (try MCPTransport.strictBoolArg(arguments["full"], name: "full")) == true
+            let compactFlag = try MCPTransport.strictBoolArg(arguments["compact"], name: "compact")
+            let full = fullFlag || compactFlag == false
             return .hig(.search(
                 query: query,
                 platform: MCPTransport.nonEmptyString(arguments["platform"]),
@@ -417,8 +427,8 @@ extension MCPServer {
                 platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
                 device: device,
                 screen: MCPTransport.nonEmptyString(arguments["screen"]) ?? "home",
-                nx: MCPTransport.numberArg(arguments["nx"]) ?? 0.5,
-                ny: MCPTransport.numberArg(arguments["ny"]) ?? 0.5,
+                nx: (try MCPTransport.strictNumberArg(arguments["nx"], name: "nx")) ?? 0.5,
+                ny: (try MCPTransport.strictNumberArg(arguments["ny"], name: "ny")) ?? 0.5,
                 note: MCPTransport.nonEmptyString(arguments["note"]),
                 role: MCPTransport.nonEmptyString(arguments["role"]),
                 name: MCPTransport.nonEmptyString(arguments["name"]),
@@ -466,7 +476,7 @@ extension MCPServer {
                 name: MCPTransport.nonEmptyString(arguments["name"]),
                 material: material,
                 appId: MCPTransport.nonEmptyString(arguments["appId"]),
-                force: (arguments["force"] as? Bool) == true,
+                force: (try MCPTransport.strictBoolArg(arguments["force"], name: "force")) == true,
                 json: true
             )
         case "edit":
@@ -474,8 +484,8 @@ extension MCPServer {
                   let operation = MCPTransport.nonEmptyString(arguments["edit"]) else {
                 throw MCPDispatchError("Missing icon edit input.", hint: "Supply input project path and edit JSON.")
             }
-            let write = (arguments["write"] as? Bool) == true
-            let preview = (arguments["preview"] as? Bool) == true
+            let write = (try MCPTransport.strictBoolArg(arguments["write"], name: "write")) == true
+            let preview = (try MCPTransport.strictBoolArg(arguments["preview"], name: "preview")) == true
             if preview && write {
                 throw MCPDispatchError("Cannot combine 'preview: true' with 'write: true'.", hint: "Use preview for dry-run inspection or write to persist atomically.")
             }
@@ -510,13 +520,13 @@ extension MCPServer {
                 throw MCPDispatchError("faber_icon(op='build') requires 'input' and 'out'.", hint: "Provide 'input' (project.json/.icon) and 'out' directory.")
             }
             let targets: [PlatformTarget]?
-            if let rawTargets = arguments["targets"] as? [String], !rawTargets.isEmpty {
+            if let rawTargets = try MCPTransport.stringArrayArg(arguments["targets"], name: "targets"), !rawTargets.isEmpty {
                 targets = try CLIParser.parseTargetsList(rawTargets.joined(separator: ","))
             } else {
                 targets = nil
             }
             let appearances: [IconAppearance]
-            if let rawAppearances = arguments["appearances"] as? [String], !rawAppearances.isEmpty {
+            if let rawAppearances = try MCPTransport.stringArrayArg(arguments["appearances"], name: "appearances"), !rawAppearances.isEmpty {
                 appearances = try CLIParser.parseAppearancesList(rawAppearances.joined(separator: ","))
             } else {
                 appearances = []
@@ -538,8 +548,8 @@ extension MCPServer {
             return .importForeground(
                 inputImage: input,
                 outputPNG: out,
-                canvasSize: MCPTransport.intArg(arguments["size"]) ?? 1024,
-                preferVision: (arguments["noVision"] as? Bool) != true,
+                canvasSize: (try MCPTransport.strictIntArg(arguments["size"], name: "size")) ?? 1024,
+                preferVision: (try MCPTransport.strictBoolArg(arguments["noVision"], name: "noVision")) != true,
                 json: true
             )
         case "sample-background":
@@ -551,8 +561,8 @@ extension MCPServer {
             return .sampleBackground(
                 inputImage: input,
                 outputPNG: out,
-                canvasSize: MCPTransport.intArg(arguments["size"]) ?? 1024,
-                grainStrength: MCPTransport.numberArg(arguments["grain"]) ?? 1.0,
+                canvasSize: (try MCPTransport.strictIntArg(arguments["size"], name: "size")) ?? 1024,
+                grainStrength: (try MCPTransport.strictNumberArg(arguments["grain"], name: "grain")) ?? 1.0,
                 json: true
             )
         default:
@@ -578,19 +588,21 @@ extension MCPServer {
             let project = MCPTransport.nonEmptyString(arguments["project"]) ?? FileManager.default.currentDirectoryPath
             return .spec(.lock(project: project, json: true))
         case "check-freshness":
-            return .spec(.checkFreshness(minMacOSSDK: MCPTransport.numberArg(arguments["minMacosSdk"]) ?? 26.0, json: true))
+            return .spec(.checkFreshness(minMacOSSDK: (try MCPTransport.strictNumberArg(arguments["minMacosSdk"], name: "minMacosSdk")) ?? 26.0, json: true))
         case "refresh":
-            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            let fullFlag = (try MCPTransport.strictBoolArg(arguments["full"], name: "full")) == true
+            let compactFlag = try MCPTransport.strictBoolArg(arguments["compact"], name: "compact")
+            let full = fullFlag || compactFlag == false
             return .specRefresh(SpecRefreshCommand(
                 guidelines: MCPTransport.nonEmptyString(arguments["guidelines"]),
                 state: MCPTransport.nonEmptyString(arguments["state"]),
-                due: (arguments["due"] as? Bool) == true,
-                force: (arguments["force"] as? Bool) == true,
-                autoPromoteSafe: (arguments["autoPromoteSafe"] as? Bool) == true,
-                observe: (arguments["observe"] as? [String]) ?? [],
+                due: (try MCPTransport.strictBoolArg(arguments["due"], name: "due")) == true,
+                force: (try MCPTransport.strictBoolArg(arguments["force"], name: "force")) == true,
+                autoPromoteSafe: (try MCPTransport.strictBoolArg(arguments["autoPromoteSafe"], name: "autoPromoteSafe")) == true,
+                observe: (try MCPTransport.stringArrayArg(arguments["observe"], name: "observe")) ?? [],
                 compact: !full,
                 full: full,
-                limit: MCPTransport.intArg(arguments["limit"]),
+                limit: try MCPTransport.strictIntArg(arguments["limit"], name: "limit"),
                 json: true
             ))
         default:
@@ -605,14 +617,14 @@ extension MCPServer {
                 hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.path, machines.discover_devices, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
             )
         }
-        let dir = MCPTransport.nonEmptyString(arguments["dir"])
+        let dir = try MCPTransport.strictOptionalStringArg(arguments["dir"], name: "dir")
         let platform: FaberPlatform?
         if let raw = MCPTransport.nonEmptyString(arguments["platform"]), raw != "all" {
             platform = try faberPlatform(raw)
         } else {
             platform = nil
         }
-        let platformsList = (arguments["platforms"] as? [String]) ?? []
+        let platformsList = (try MCPTransport.stringArrayArg(arguments["platforms"], name: "platforms")) ?? []
 
         switch op {
         case "status":
@@ -620,33 +632,33 @@ extension MCPServer {
         case "scan":
             return .onboard(.scan(
                 dir: dir,
-                lan: (arguments["lan"] as? Bool) ?? true,
-                ai: (arguments["ai"] as? Bool) ?? true,
+                lan: (try MCPTransport.strictBoolArg(arguments["lan"], name: "lan")) ?? true,
+                ai: (try MCPTransport.strictBoolArg(arguments["ai"], name: "ai")) ?? true,
                 json: true
             ))
         case "plan":
             return .onboard(.plan(dir: dir, json: true))
         case "verify":
-            return .onboard(.verify(dir: dir, platform: platform, deep: (arguments["deep"] as? Bool) == true, json: true))
+            return .onboard(.verify(dir: dir, platform: platform, deep: (try MCPTransport.strictBoolArg(arguments["deep"], name: "deep")) == true, json: true))
         case "apply":
             return .onboard(.apply(OnboardApplyRequest(
                 projectDir: dir,
                 platforms: platformsList,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
-                autoAcceptLocal: (arguments["autoAcceptLocal"] as? Bool) == true,
-                skipDownloads: (arguments["skipDownloads"] as? Bool) ?? true,
-                fixSafe: (arguments["fixSafe"] as? Bool) == true,
-                preferLan: (arguments["preferLan"] as? Bool) == true,
-                allowDownloads: (arguments["allowDownloads"] as? Bool) == true,
-                resume: (arguments["resume"] as? Bool) == true
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
+                autoAcceptLocal: (try MCPTransport.strictBoolArg(arguments["autoAcceptLocal"], name: "autoAcceptLocal")) == true,
+                skipDownloads: (try MCPTransport.strictBoolArg(arguments["skipDownloads"], name: "skipDownloads")) ?? true,
+                fixSafe: (try MCPTransport.strictBoolArg(arguments["fixSafe"], name: "fixSafe")) == true,
+                preferLan: (try MCPTransport.strictBoolArg(arguments["preferLan"], name: "preferLan")) == true,
+                allowDownloads: (try MCPTransport.strictBoolArg(arguments["allowDownloads"], name: "allowDownloads")) == true,
+                resume: (try MCPTransport.strictBoolArg(arguments["resume"], name: "resume")) == true
             ), json: true))
         case "pair":
             return .onboard(.pair(
-                discover: (arguments["discover"] as? Bool) == true,
+                discover: (try MCPTransport.strictBoolArg(arguments["discover"], name: "discover")) == true,
                 host: MCPTransport.nonEmptyString(arguments["host"]),
                 platforms: platformsList,
-                installHelpers: (arguments["installHelpers"] as? Bool) == true,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                installHelpers: (try MCPTransport.strictBoolArg(arguments["installHelpers"], name: "installHelpers")) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
                 json: true
             ))
         case "ai":
@@ -656,15 +668,15 @@ extension MCPServer {
                 kind: MCPTransport.nonEmptyString(arguments["kind"]),
                 baseURL: MCPTransport.nonEmptyString(arguments["baseURL"]),
                 model: MCPTransport.nonEmptyString(arguments["model"]),
-                allowCloudAI: (arguments["allowCloudAI"] as? Bool) == true,
+                allowCloudAI: (try MCPTransport.strictBoolArg(arguments["allowCloudAI"], name: "allowCloudAI")) == true,
                 json: true
             ))
         case "project":
             return .onboard(.project(
                 dir: dir,
-                write: (arguments["write"] as? Bool) == true,
-                repair: (arguments["repair"] as? Bool) == true,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                write: (try MCPTransport.strictBoolArg(arguments["write"], name: "write")) == true,
+                repair: (try MCPTransport.strictBoolArg(arguments["repair"], name: "repair")) == true,
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
                 json: true
             ))
         case "machines.list":
@@ -776,10 +788,10 @@ extension MCPServer {
                 webRemoteKind: webRemoteKind,
                 imageRef: MCPTransport.nonEmptyString(arguments["imageRef"]),
                 virtioDriversPath: MCPTransport.nonEmptyString(arguments["virtioDriversPath"]),
-                vncPort: MCPTransport.intArg(arguments["vncPort"]),
+                vncPort: try MCPTransport.strictIntArg(arguments["vncPort"], name: "vncPort"),
                 vncKeychainRef: MCPTransport.nonEmptyString(arguments["vncKeychainRef"]),
                 notes: MCPTransport.nonEmptyString(arguments["notes"]),
-                setActive: (arguments["setActive"] as? Bool) == true,
+                setActive: (try MCPTransport.strictBoolArg(arguments["setActive"], name: "setActive")) == true,
                 json: true
             ))
         case "machines.remove":
@@ -804,12 +816,12 @@ extension MCPServer {
                 goldenHost: MCPTransport.nonEmptyString(arguments["goldenHost"]),
                 goldenPath: MCPTransport.nonEmptyString(arguments["goldenPath"]),
                 goldenSHA256: MCPTransport.nonEmptyString(arguments["goldenSHA256"]),
-                cpuCores: MCPTransport.intArg(arguments["cpuCores"]),
-                memoryGB: MCPTransport.intArg(arguments["memoryGB"]),
-                diskGB: MCPTransport.intArg(arguments["diskGB"]),
-                autoPullFromLAN: arguments["autoPullFromLAN"] as? Bool,
-                dryRun: (arguments["dryRun"] as? Bool) ?? true,
-                execute: (arguments["execute"] as? Bool) == true,
+                cpuCores: try MCPTransport.strictIntArg(arguments["cpuCores"], name: "cpuCores"),
+                memoryGB: try MCPTransport.strictIntArg(arguments["memoryGB"], name: "memoryGB"),
+                diskGB: try MCPTransport.strictIntArg(arguments["diskGB"], name: "diskGB"),
+                autoPullFromLAN: try MCPTransport.strictBoolArg(arguments["autoPullFromLAN"], name: "autoPullFromLAN"),
+                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
+                execute: (try MCPTransport.strictBoolArg(arguments["execute"], name: "execute")) == true,
                 json: true
             ))
         default:

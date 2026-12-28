@@ -133,10 +133,21 @@ enum MCPServer {
             return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: ["tools": tools])
 
         case "tools/call":
+            if let rawParams = request["params"], !(rawParams is [String: Any]) {
+                return isNotification ? nil : MCPTransport.serializeError(id: id!, code: -32602, message: "Invalid params: 'params' must be a JSON object")
+            }
             guard let toolName = params["name"] as? String, !toolName.isEmpty else {
                 return isNotification ? nil : MCPTransport.serializeError(id: id!, code: -32602, message: "Invalid params: missing tool 'name'")
             }
-            let toolArgs = params["arguments"] as? [String: Any] ?? [:]
+            let toolArgs: [String: Any]
+            if let rawArgs = params["arguments"] {
+                guard let objectArgs = rawArgs as? [String: Any] else {
+                    return isNotification ? nil : MCPTransport.serializeError(id: id!, code: -32602, message: "Invalid params: 'arguments' must be a JSON object")
+                }
+                toolArgs = objectArgs
+            } else {
+                toolArgs = [:]
+            }
             let result = callTool(
                 name: toolName,
                 arguments: toolArgs,
@@ -148,6 +159,72 @@ enum MCPServer {
         default:
             if isNotification { return nil }
             return MCPTransport.serializeError(id: id!, code: -32601, message: "Method not found: \(method)")
+        }
+    }
+
+    private static let allowedKeysByProfile: [DesignBuildProfile: [String: Set<String>]] = {
+        var table: [DesignBuildProfile: [String: Set<String>]] = [:]
+        for profile in DesignBuildProfile.allCases {
+            var perTool: [String: Set<String>] = [:]
+            for def in MCPToolRegistry.toolDefinitions(profile: profile) {
+                guard let name = def["name"] as? String,
+                      let schema = def["inputSchema"] as? [String: Any],
+                      let props = schema["properties"] as? [String: Any]
+                else { continue }
+                perTool[name] = Set(props.keys)
+            }
+            table[profile] = perTool
+        }
+        return table
+    }()
+
+    private static let doctorCacheEpochLock = NSLock()
+    private nonisolated(unsafe) static var doctorCacheEpoch: UInt64 = 0
+
+    static func currentDoctorCacheEpoch() -> UInt64 {
+        doctorCacheEpochLock.withLock { doctorCacheEpoch }
+    }
+
+    static func bumpDoctorCacheEpoch() {
+        doctorCacheEpochLock.withLock {
+            doctorCacheEpoch &+= 1
+            MCPReadCache.shared.invalidate(scope: "doctor")
+        }
+    }
+
+    static func storeDoctorCacheIfCurrent(
+        expectedEpoch: UInt64,
+        key: String,
+        result: [String: Any],
+        ttlMs: Int
+    ) {
+        doctorCacheEpochLock.withLock {
+            guard doctorCacheEpoch == expectedEpoch else { return }
+            MCPReadCache.shared.set(key: key, scope: "doctor", result: result, ttlMs: ttlMs)
+        }
+    }
+
+    static func doctorCacheKey(arguments: [String: Any]) throws -> String {
+        let base = MCPReadCache.doctorKey(arguments: arguments)
+        let limit = (try MCPTransport.strictIntArg(arguments["includeErrorLimit"], name: "includeErrorLimit")) ?? 20
+        let anonymize = (try MCPTransport.strictBoolArg(arguments["anonymize"], name: "anonymize")) == true
+        return "\(base):\(limit):\(anonymize)"
+    }
+
+    static func invalidatesDoctorCache(name: String, arguments: [String: Any]) -> Bool {
+        let op = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
+        switch name {
+        case "faber_onboard":
+            return ["apply", "pair", "ai", "project", "machines.use", "machines.add", "machines.remove", "machines.provision"].contains(op)
+        case "faber_target":
+            return ["up", "down", "provision", "import", "onboard.apply", "onboard.pair", "onboard.ai", "onboard.project"].contains(op)
+        case "faber_app":
+            return ["launch", "kill"].contains(op)
+        case "faber_doctor":
+            guard let fix = arguments["fix"] as? NSNumber else { return false }
+            return CFGetTypeID(fix) == CFBooleanGetTypeID() && fix.boolValue
+        default:
+            return false
         }
     }
 
@@ -210,6 +287,19 @@ enum MCPServer {
                 throw MCPDispatchError("Unknown tool '\(name)'.", code: "UNKNOWN_TOOL",
                                        hint: "Call tools/list to inspect the \(allowedTools.count) available Faber MCP tools.")
             }
+
+            // Design and review tools enforce closed schemas in their shared decoders to preserve exact CLI<->MCP receipt parity.
+            if !isDesignTool, !MCPToolRegistry.reviewToolNames.contains(name),
+               let allowedKeys = allowedKeysByProfile[profile]?[name] {
+                let unknownKeys = arguments.keys.filter { !allowedKeys.contains($0) }.sorted()
+                if !unknownKeys.isEmpty {
+                    throw MCPDispatchError(
+                        "Unexpected argument(s) for '\(name)': \(unknownKeys.joined(separator: ", ")).",
+                        hint: "Call tools/list to inspect the allowed properties for '\(name)'."
+                    )
+                }
+            }
+
             // Batch/macro execution on faber_act (keeps 14/18 MCP tool catalog invariant intact).
             if name == "faber_act", let rawSteps = arguments["steps"] {
                 guard let target = MCPTransport.nonEmptyString(arguments["target"]) else {
@@ -222,9 +312,9 @@ enum MCPServer {
                 guard mode == "fast" || mode == "evidence" else {
                     throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
                 }
-                let returnOnlyFinal = (arguments["returnOnlyFinal"] as? Bool) ?? true
-                let extract = arguments["extract"] as? [String] ?? []
-                let stopOnError = (arguments["stopOnError"] as? Bool) ?? true
+                let returnOnlyFinal = (try MCPTransport.strictBoolArg(arguments["returnOnlyFinal"], name: "returnOnlyFinal")) ?? true
+                let extract = (try MCPTransport.stringArrayArg(arguments["extract"], name: "extract")) ?? []
+                let stopOnError = (try MCPTransport.strictBoolArg(arguments["stopOnError"], name: "stopOnError")) ?? true
                 return MCPBatchRunner.run(
                     target: target,
                     steps: steps,
@@ -236,27 +326,40 @@ enum MCPServer {
                 )
             }
 
+            // Validate and build command BEFORE cache lookup so cached results never bypass strict argument checks.
+            let command = try buildCommand(name: name, arguments: arguments, profile: profile)
+
             // Short-TTL idempotent read cache for faber_inspect and non-deep faber_doctor.
-            let cacheEntry: (key: String, scope: String, ttlMs: Int)? = {
+            let cacheEntry: (key: String, scope: String, ttlMs: Int)? = try {
                 if name == "faber_inspect", let target = MCPTransport.nonEmptyString(arguments["target"]) {
-                    let ttl = MCPTransport.intArg(arguments["cacheTtlMs"]) ?? 2_500
+                    let ttl = (try MCPTransport.strictIntArg(arguments["cacheTtlMs"], name: "cacheTtlMs")) ?? 2_500
                     if ttl > 0 {
                         return (MCPReadCache.inspectKey(target: target, arguments: arguments), "inspect:\(target)", min(30_000, ttl))
                     }
                 } else if name == "faber_doctor",
-                          (arguments["deep"] as? Bool) != true,
-                          (arguments["fix"] as? Bool) != true,
+                          (try MCPTransport.strictBoolArg(arguments["deep"], name: "deep")) != true,
+                          (try MCPTransport.strictBoolArg(arguments["fix"], name: "fix")) != true,
                           MCPTransport.nonEmptyString(arguments["bundle"]) == nil,
                           (MCPTransport.nonEmptyString(arguments["op"]) ?? "doctor") == "doctor" {
-                    return (MCPReadCache.doctorKey(arguments: arguments), "doctor", 5_000)
+                    return (try doctorCacheKey(arguments: arguments), "doctor", 5_000)
                 }
                 return nil
             }()
             if let cacheEntry, let hit = MCPReadCache.shared.get(key: cacheEntry.key) {
                 return hit
             }
+            let doctorEpochAtStart = cacheEntry?.scope == "doctor" ? currentDoctorCacheEpoch() : 0
 
-            // Invalidate caches immediately before any mutating target/app/act dispatch.
+            // Invalidate caches immediately before any mutating target/app/act/onboard dispatch.
+            let shouldInvalidateDoctor = invalidatesDoctorCache(name: name, arguments: arguments)
+            if shouldInvalidateDoctor {
+                bumpDoctorCacheEpoch()
+            }
+            defer {
+                if shouldInvalidateDoctor {
+                    bumpDoctorCacheEpoch()
+                }
+            }
             if name == "faber_act", let target = MCPTransport.nonEmptyString(arguments["target"]) {
                 MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
             } else if name == "faber_target" {
@@ -280,7 +383,6 @@ enum MCPServer {
                 }
             }
 
-            let command = try buildCommand(name: name, arguments: arguments, profile: profile)
             let result = MCPTransport.toolResult(
                 CLIRunner.execute(command, wantsJSON: true),
                 includeStructuredContent: includeStructuredContent
@@ -294,7 +396,16 @@ enum MCPServer {
                 MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
             }
             if let cacheEntry {
-                MCPReadCache.shared.set(key: cacheEntry.key, scope: cacheEntry.scope, result: result, ttlMs: cacheEntry.ttlMs)
+                if cacheEntry.scope == "doctor" {
+                    storeDoctorCacheIfCurrent(
+                        expectedEpoch: doctorEpochAtStart,
+                        key: cacheEntry.key,
+                        result: result,
+                        ttlMs: cacheEntry.ttlMs
+                    )
+                } else {
+                    MCPReadCache.shared.set(key: cacheEntry.key, scope: cacheEntry.scope, result: result, ttlMs: cacheEntry.ttlMs)
+                }
             }
             return result
         } catch let error as ParityCommands.InvalidRequest {
@@ -401,7 +512,7 @@ enum MCPServer {
 
         case "faber_doctor":
             let op = MCPTransport.nonEmptyString(arguments["op"]) ?? "doctor"
-            let dir = MCPTransport.nonEmptyString(arguments["dir"])
+            let dir = try MCPTransport.strictOptionalStringArg(arguments["dir"], name: "dir")
             let platform: FaberPlatform?
             if let raw = MCPTransport.nonEmptyString(arguments["platform"]), raw != "all" {
                 guard let parsed = FaberPlatform(rawValue: raw) else {
@@ -426,12 +537,12 @@ enum MCPServer {
                     platform: platform,
                     layer: layer,
                     projectDir: dir,
-                    deep: (arguments["deep"] as? Bool) == true,
-                    fix: (arguments["fix"] as? Bool) == true,
-                    cached: (arguments["cached"] as? Bool) == true,
+                    deep: (try MCPTransport.strictBoolArg(arguments["deep"], name: "deep")) == true,
+                    fix: (try MCPTransport.strictBoolArg(arguments["fix"], name: "fix")) == true,
+                    cached: (try MCPTransport.strictBoolArg(arguments["cached"], name: "cached")) == true,
                     bundlePath: MCPTransport.nonEmptyString(arguments["bundle"]),
-                    anonymize: (arguments["anonymize"] as? Bool) == true,
-                    includeErrorLimit: MCPTransport.intArg(arguments["includeErrorLimit"]) ?? 20,
+                    anonymize: (try MCPTransport.strictBoolArg(arguments["anonymize"], name: "anonymize")) == true,
+                    includeErrorLimit: (try MCPTransport.strictIntArg(arguments["includeErrorLimit"], name: "includeErrorLimit")) ?? 20,
                     json: true
                 ))
             case "onboard.status":
@@ -439,12 +550,12 @@ enum MCPServer {
             case "onboard.scan":
                 return .onboard(.scan(
                     dir: dir,
-                    lan: (arguments["lan"] as? Bool) ?? true,
-                    ai: (arguments["ai"] as? Bool) ?? true,
+                    lan: (try MCPTransport.strictBoolArg(arguments["lan"], name: "lan")) ?? true,
+                    ai: (try MCPTransport.strictBoolArg(arguments["ai"], name: "ai")) ?? true,
                     json: true
                 ))
             case "onboard.verify":
-                return .onboard(.verify(dir: dir, platform: platform, deep: (arguments["deep"] as? Bool) == true, json: true))
+                return .onboard(.verify(dir: dir, platform: platform, deep: (try MCPTransport.strictBoolArg(arguments["deep"], name: "deep")) == true, json: true))
             case "onboard.plan":
                 return .onboard(.plan(dir: dir, json: true))
             default:
@@ -498,7 +609,7 @@ enum MCPServer {
                     throw MCPDispatchError("Argument 'roi' must be [x, y, width, height].")
                 }
                 let nums = try arr.map { elem -> Double in
-                    guard let d = MCPTransport.numberArg(elem), d.isFinite else {
+                    guard let d = try MCPTransport.strictNumberArg(elem, name: "roi") else {
                         throw MCPDispatchError("Argument 'roi' entries must be finite numbers.")
                     }
                     return d
@@ -512,17 +623,17 @@ enum MCPServer {
             }
             return .inspect(InspectCommand(
                 target: target,
-                interactive: (arguments["interactive"] as? Bool) == true,
-                som: (arguments["som"] as? Bool) == true,
-                logs: (arguments["logs"] as? Bool) == true,
-                after: MCPTransport.uint64Arg(arguments["after"]),
-                depth: MCPTransport.uintArg(arguments["depth"]),
-                limit: MCPTransport.intArg(arguments["limit"]) ?? 50,
+                interactive: (try MCPTransport.strictBoolArg(arguments["interactive"], name: "interactive")) == true,
+                som: (try MCPTransport.strictBoolArg(arguments["som"], name: "som")) == true,
+                logs: (try MCPTransport.strictBoolArg(arguments["logs"], name: "logs")) == true,
+                after: try MCPTransport.strictUInt64Arg(arguments["after"], name: "after"),
+                depth: try MCPTransport.strictUIntArg(arguments["depth"], name: "depth"),
+                limit: (try MCPTransport.strictIntArg(arguments["limit"], name: "limit")) ?? 50,
                 json: true,
                 mode: mode,
-                includeImage: arguments["includeImage"] as? Bool,
+                includeImage: try MCPTransport.strictBoolArg(arguments["includeImage"], name: "includeImage"),
                 imageFormat: imageFormat,
-                scale: MCPTransport.numberArg(arguments["scale"]),
+                scale: try MCPTransport.strictNumberArg(arguments["scale"], name: "scale"),
                 roi: roi,
                 sinceSnapshot: MCPTransport.nonEmptyString(arguments["sinceSnapshot"])
             ))
@@ -548,13 +659,13 @@ enum MCPServer {
                 delta: MCPTransport.nonEmptyString(arguments["delta"]),
                 text: arguments["text"] as? String,
                 key: MCPTransport.nonEmptyString(arguments["key"]),
-                durationMs: MCPTransport.uintArg(arguments["durationMs"]),
+                durationMs: try MCPTransport.strictUIntArg(arguments["durationMs"], name: "durationMs"),
                 snapshot: MCPTransport.nonEmptyString(arguments["snapshot"]),
-                epoch: MCPTransport.uint64Arg(arguments["epoch"]),
+                epoch: try MCPTransport.strictUInt64Arg(arguments["epoch"], name: "epoch"),
                 actionId: MCPTransport.nonEmptyString(arguments["actionId"]),
                 expectRoute: MCPTransport.nonEmptyString(arguments["expectRoute"]),
-                thenInspect: (arguments["thenInspect"] as? Bool) == true,
-                timeoutMs: MCPTransport.uintArg(arguments["timeoutMs"]) ?? 5_000,
+                thenInspect: (try MCPTransport.strictBoolArg(arguments["thenInspect"], name: "thenInspect")) == true,
+                timeoutMs: (try MCPTransport.strictUIntArg(arguments["timeoutMs"], name: "timeoutMs")) ?? 5_000,
                 json: true,
                 mode: mode
             ))
@@ -569,8 +680,8 @@ enum MCPServer {
             }
             return .matrix(MatrixCommand(
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
-                scenarios: arguments["scenarios"] as? [String] ?? [],
-                targets: arguments["targets"] as? [String] ?? [],
+                scenarios: (try MCPTransport.stringArrayArg(arguments["scenarios"], name: "scenarios")) ?? [],
+                targets: (try MCPTransport.stringArrayArg(arguments["targets"], name: "targets")) ?? [],
                 json: true,
                 webObserve: MCPTransport.nonEmptyString(arguments["webObserve"]),
                 webRun: MCPTransport.nonEmptyString(arguments["webRun"])
@@ -587,8 +698,8 @@ enum MCPServer {
                 afterPath: after,
                 outputSheetPath: MCPTransport.nonEmptyString(arguments["out"]),
                 heatmapPath: MCPTransport.nonEmptyString(arguments["heatmap"]),
-                threshold: MCPTransport.numberArg(arguments["threshold"]) ?? VisualDiffEngine.defaultThreshold,
-                minSSIM: MCPTransport.numberArg(arguments["minSsim"]) ?? VisualDiffEngine.defaultSSIMThreshold,
+                threshold: (try MCPTransport.strictNumberArg(arguments["threshold"], name: "threshold")) ?? VisualDiffEngine.defaultThreshold,
+                minSSIM: (try MCPTransport.strictNumberArg(arguments["minSsim"], name: "minSsim")) ?? VisualDiffEngine.defaultSSIMThreshold,
                 ignoreRegions: try MCPTransport.parseIgnoreRegions(arguments["ignore"]),
                 json: true
             )

@@ -157,12 +157,12 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "be5c2a0e066eee18fecad6e1454dec998b3406a2e75f86a6560e41e97d81ddf6"
+    "sha256": "36f5c1128e18dd609b6ea4cd6d4125fd0f7debab6821395e804b346002e5c791"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "bffe93fc0ca4f6d8a43b3f1340d81627717c06981b3343ca7cffff9d57afd859"
+    "sha256": "1211199d9a4f13c90c91ada0d445dfd2158de5d7a2f138f1069a98bd2015ae1a"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
@@ -177,7 +177,7 @@
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
-    "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
+    "sha256": "1221eb0a06229f6d99e74bd4d37cf1a47d6c411927cf09ec1125b25a6ae77c97"
   },
   "Sources/FaberCLI/MachinesCommands.swift": {
     "reason": "Wires shared governor and scheduler into Linux provisioning (#3182).",
@@ -232,7 +232,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "8851a1eb892f686665d01602cdc7784e2487236a08bb507b845385f8258108c8"
+    "sha256": "a3849ef48df8acad4a91916032e979c399fe766eb6f54516e3de338849c9211b"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",

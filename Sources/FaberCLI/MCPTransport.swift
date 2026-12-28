@@ -8,9 +8,21 @@ import Foundation
 // MARK: - MCP JSON-RPC 2.0 Stdio Transport & Framing
 
 enum MCPTargetLanes {
+    private enum PendingItem {
+        case lane(key: String, work: @Sendable () -> Void)
+        case barrier(work: @Sendable () -> Void)
+    }
+
     private static let lock = NSLock()
     private static let globalBarrierQueue = DispatchQueue(label: "review.faber.mcp.global-barrier", qos: .userInitiated)
     private nonisolated(unsafe) static var lanes: [String: (queue: DispatchQueue, lock: NSLock, users: Int)] = [:]
+    private nonisolated(unsafe) static var pending: [PendingItem] = []
+    private nonisolated(unsafe) static var activeLaneCount = 0
+    private nonisolated(unsafe) static var activeBarrier = false
+
+    private static func isBarrierKey(_ key: String) -> Bool {
+        key == "global:mutating" || key == "target:__default__"
+    }
 
     /// Serializes synchronous calls targeting the same lane key while allowing unrelated targets to run concurrently.
     static func withLane<T>(_ key: String?, _ body: () -> T) -> T {
@@ -36,45 +48,66 @@ enum MCPTargetLanes {
 
     /// Dispatches work strictly FIFO within `key` (preserving read-after-write ordering for bursts on one target/store)
     /// while executing distinct target lanes concurrently on `concurrentQueue`.
-    /// When `key == "global:mutating"` or `"target:__default__"`, acts as a barrier waiting for in-flight lanes to drain.
+    /// When `key == "global:mutating"` or `"target:__default__"`, acts as a full FIFO barrier:
+    /// waits for in-flight lanes to drain, blocks newly arriving per-target calls until the barrier finishes,
+    /// and serializes multiple barriers cleanly.
     static func enqueue(lane key: String?, on concurrentQueue: DispatchQueue, _ work: @escaping @Sendable () -> Void) {
         guard let key else {
             concurrentQueue.async(execute: work)
             return
         }
-        if key == "global:mutating" || key == "target:__default__" {
-            let pendingQueues: [DispatchQueue] = lock.withLock {
-                lanes.values.map(\.queue)
+        lock.withLock {
+            if isBarrierKey(key) {
+                pending.append(.barrier(work: work))
+            } else {
+                pending.append(.lane(key: key, work: work))
             }
-            globalBarrierQueue.async {
-                let drain = DispatchGroup()
-                for q in pendingQueues {
-                    drain.enter()
-                    q.async { drain.leave() }
-                }
-                drain.wait()
-                work()
-            }
-            return
+            drainLocked()
         }
-        let queue: DispatchQueue = lock.withLock {
-            var entry = lanes[key] ?? (
-                queue: DispatchQueue(label: "review.faber.mcp.lane.\(key)", qos: .userInitiated),
-                lock: NSLock(),
-                users: 0
-            )
-            entry.users += 1
-            lanes[key] = entry
-            return entry.queue
-        }
-        queue.async {
-            defer {
-                lock.withLock {
-                    lanes[key]?.users -= 1
-                    if lanes[key]?.users == 0 { lanes[key] = nil }
+    }
+
+    /// Must be called with `lock` held.
+    private static func drainLocked() {
+        while let next = pending.first {
+            switch next {
+            case .barrier(let work):
+                guard !activeBarrier, activeLaneCount == 0 else { return }
+                pending.removeFirst()
+                activeBarrier = true
+                globalBarrierQueue.async {
+                    defer {
+                        lock.withLock {
+                            activeBarrier = false
+                            drainLocked()
+                        }
+                    }
+                    work()
+                }
+                return
+            case .lane(let key, let work):
+                guard !activeBarrier else { return }
+                pending.removeFirst()
+                var entry = lanes[key] ?? (
+                    queue: DispatchQueue(label: "review.faber.mcp.lane.\(key)", qos: .userInitiated),
+                    lock: NSLock(),
+                    users: 0
+                )
+                entry.users += 1
+                lanes[key] = entry
+                let laneQueue = entry.queue
+                activeLaneCount += 1
+                laneQueue.async {
+                    defer {
+                        lock.withLock {
+                            activeLaneCount -= 1
+                            lanes[key]?.users -= 1
+                            if lanes[key]?.users == 0 { lanes[key] = nil }
+                            drainLocked()
+                        }
+                    }
+                    work()
                 }
             }
-            work()
         }
     }
 
@@ -155,6 +188,7 @@ enum MCPTransport {
         handler: @escaping @Sendable (Data) -> Data?
     ) {
         var buffer = Data()
+        var framingAborted = false
         let writeLock = NSLock()
         let group = DispatchGroup()
 
@@ -192,17 +226,23 @@ enum MCPTransport {
             }
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { break }
+            if framingAborted { continue }
             buffer.append(contentsOf: bytes.prefix(count))
 
-            while let frame = extractNextFrame(from: &buffer) {
+            while !framingAborted, let frame = extractNextFrame(from: &buffer, framingAborted: &framingAborted) {
                 dispatchFrame(frame)
+            }
+            if framingAborted {
+                buffer.removeAll()
             }
         }
 
-        // Flush any trailing unterminated newline-delimited JSON message at EOF.
-        let trimmed = trimWhitespace(buffer)
-        if !trimmed.isEmpty {
-            dispatchFrame(ExtractedFrame(payload: trimmed, usedContentLength: false))
+        // Flush any trailing unterminated newline-delimited JSON message at EOF only if framing stayed intact.
+        if !framingAborted {
+            let trimmed = trimWhitespace(buffer)
+            if !trimmed.isEmpty {
+                dispatchFrame(ExtractedFrame(payload: trimmed, usedContentLength: false))
+            }
         }
 
         group.wait()
@@ -247,7 +287,14 @@ enum MCPTransport {
         return false
     }
 
+    static let maxContentLength = 16 * 1024 * 1024
+
     static func extractNextFrame(from buffer: inout Data) -> ExtractedFrame? {
+        var framingAborted = false
+        return extractNextFrame(from: &buffer, framingAborted: &framingAborted)
+    }
+
+    static func extractNextFrame(from buffer: inout Data, framingAborted: inout Bool) -> ExtractedFrame? {
         while let first = buffer.first, first == 0x0A || first == 0x0D || first == 0x20 || first == 0x09 {
             buffer.removeFirst()
         }
@@ -265,24 +312,42 @@ enum MCPTransport {
             let headerData = buffer.subdata(in: buffer.startIndex..<headerEnd.lowerBound)
             guard let headerStr = String(data: headerData, encoding: .utf8) else {
                 buffer.removeSubrange(buffer.startIndex..<headerEnd.upperBound)
+                framingAborted = true
                 return nil
             }
             var contentLength: Int?
             for line in headerStr.split(whereSeparator: { $0 == "\r" || $0 == "\n" }) {
                 let parts = line.split(separator: ":", maxSplits: 1)
                 if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
-                    contentLength = Int(parts[1].trimmingCharacters(in: .whitespaces))
+                    let raw = parts[1].trimmingCharacters(in: .whitespaces)
+                    guard !raw.isEmpty,
+                          raw.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+                          let parsed = Int(raw),
+                          parsed >= 0,
+                          parsed <= maxContentLength
+                    else {
+                        contentLength = nil
+                        break
+                    }
+                    if let existing = contentLength, existing != parsed {
+                        contentLength = nil
+                        break
+                    }
+                    contentLength = parsed
                 }
             }
-            guard let length = contentLength, length >= 0 else {
+            guard let length = contentLength else {
                 buffer.removeSubrange(buffer.startIndex..<headerEnd.upperBound)
+                framingAborted = true
                 return nil
             }
             let bodyStart = headerEnd.upperBound
-            let bodyEnd = bodyStart + length
-            guard buffer.count >= bodyEnd - buffer.startIndex else {
+            let headerBytes = bodyStart - buffer.startIndex
+            let available = buffer.count - headerBytes
+            guard length <= available else {
                 return nil
             }
+            let bodyEnd = bodyStart + length
             let payload = buffer.subdata(in: bodyStart..<bodyEnd)
             buffer.removeSubrange(buffer.startIndex..<bodyEnd)
             return ExtractedFrame(payload: payload, usedContentLength: true)
@@ -295,7 +360,7 @@ enum MCPTransport {
         buffer.removeSubrange(buffer.startIndex...nlIndex)
         let cleaned = trimWhitespace(lineData)
         if cleaned.isEmpty {
-            return extractNextFrame(from: &buffer)
+            return extractNextFrame(from: &buffer, framingAborted: &framingAborted)
         }
         return ExtractedFrame(payload: cleaned, usedContentLength: false)
     }
@@ -483,19 +548,82 @@ enum MCPTransport {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
+    private static func isFloatingPoint(_ number: NSNumber) -> Bool {
+        let objCType = String(cString: number.objCType)
+        return objCType == "d" || objCType == "f"
+    }
+
+    private static func isUnsignedInteger(_ number: NSNumber) -> Bool {
+        let objCType = String(cString: number.objCType)
+        return objCType == "Q" || objCType == "L" || objCType == "I" || objCType == "S" || objCType == "C"
+    }
+
     static func numberArg(_ value: Any?) -> Double? {
-        if let n = value as? NSNumber { return n.doubleValue }
-        if let s = value as? String { return Double(s) }
-        return nil
+        guard let n = value as? NSNumber, !isBoolean(n) else { return nil }
+        let d = n.doubleValue
+        return d.isFinite ? d : nil
     }
 
     static func intArg(_ value: Any?) -> Int? {
-        if let n = value as? NSNumber { return n.intValue }
-        if let s = value as? String { return Int(s) }
-        return nil
+        guard let n = value as? NSNumber, !isBoolean(n), !isFloatingPoint(n) else { return nil }
+        if isUnsignedInteger(n) {
+            return Int(exactly: n.uint64Value)
+        }
+        return Int(exactly: n.int64Value)
     }
 
-    /// Strict integer extractor for pagination parameters: rejects booleans, floats, and numeric strings.
+    static func strictNumberArg(_ value: Any?, name: String) throws -> Double? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a number (got null).")
+        }
+        if value is String {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a number, not a string.")
+        }
+        guard let number = value as? NSNumber else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a number.")
+        }
+        if isBoolean(number) {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a number, not a boolean.")
+        }
+        let d = number.doubleValue
+        guard d.isFinite else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a finite number.")
+        }
+        return d
+    }
+
+    static func strictBoolArg(_ value: Any?, name: String) throws -> Bool? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a boolean (got null).")
+        }
+        guard let number = value as? NSNumber, isBoolean(number) else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a boolean.")
+        }
+        return number.boolValue
+    }
+
+    static func strictOptionalStringArg(_ value: Any?, name: String) throws -> String? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a string (got null).")
+        }
+        guard let text = value as? String else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a string.")
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-empty string.")
+        }
+        return trimmed
+    }
+
+    /// Strict integer extractor: rejects booleans, floats, numeric strings, nulls, and out-of-range values.
     static func strictIntArg(_ value: Any?, name: String) throws -> Int? {
         guard let value else { return nil }
         if value is NSNull {
@@ -507,19 +635,17 @@ enum MCPTransport {
         guard let number = value as? NSNumber else {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
         }
-        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+        if isBoolean(number) {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a boolean.")
         }
-        let objCType = String(cString: number.objCType)
-        if objCType == "d" || objCType == "f" {
+        if isFloatingPoint(number) {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a floating-point number.")
         }
-        let doubleVal = number.doubleValue
-        let intVal = number.intValue
-        guard doubleVal.isFinite, doubleVal == Double(intVal) else {
-            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
+        let exact: Int? = isUnsignedInteger(number) ? Int(exactly: number.uint64Value) : Int(exactly: number.int64Value)
+        guard let exact else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' is out of range for an integer.")
         }
-        return intVal
+        return exact
     }
 
     static func strictInt64Arg(_ value: Any?, name: String) throws -> Int64? {
@@ -533,14 +659,71 @@ enum MCPTransport {
         guard let number = value as? NSNumber else {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
         }
-        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+        if isBoolean(number) {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a boolean.")
         }
-        let objCType = String(cString: number.objCType)
-        if objCType == "d" || objCType == "f" {
+        if isFloatingPoint(number) {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a floating-point number.")
         }
-        return number.int64Value
+        let exact: Int64? = isUnsignedInteger(number) ? Int64(exactly: number.uint64Value) : number.int64Value
+        guard let exact else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' is out of range for a 64-bit integer.")
+        }
+        return exact
+    }
+
+    static func strictUIntArg(_ value: Any?, name: String) throws -> UInt? {
+        guard let n = try strictIntArg(value, name: name) else { return nil }
+        guard n >= 0 else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer.")
+        }
+        return UInt(n)
+    }
+
+    static func strictUInt64Arg(_ value: Any?, name: String) throws -> UInt64? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer (got null).")
+        }
+        if value is String {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer, not a string.")
+        }
+        guard let number = value as? NSNumber else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer.")
+        }
+        if isBoolean(number) {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer, not a boolean.")
+        }
+        if isFloatingPoint(number) {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer, not a floating-point number.")
+        }
+        if isUnsignedInteger(number) {
+            return number.uint64Value
+        }
+        let signed = number.int64Value
+        guard signed >= 0 else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be a non-negative integer.")
+        }
+        return UInt64(signed)
+    }
+
+    static func stringArrayArg(_ value: Any?, name: String) throws -> [String]? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an array of strings (got null).")
+        }
+        guard let rawArray = value as? [Any] else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an array of strings.")
+        }
+        var result: [String] = []
+        result.reserveCapacity(rawArray.count)
+        for entry in rawArray {
+            guard let text = entry as? String else {
+                throw MCPServer.MCPDispatchError("Argument '\(name)' entries must be strings.")
+            }
+            result.append(text)
+        }
+        return result
     }
 
     static func uintArg(_ value: Any?) -> UInt? {
@@ -549,12 +732,16 @@ enum MCPTransport {
     }
 
     static func uint64Arg(_ value: Any?) -> UInt64? {
-        guard let n = intArg(value), n >= 0 else { return nil }
-        return UInt64(n)
+        guard let number = value as? NSNumber, !isBoolean(number), !isFloatingPoint(number) else { return nil }
+        if isUnsignedInteger(number) {
+            return number.uint64Value
+        }
+        let signed = number.int64Value
+        return signed >= 0 ? UInt64(signed) : nil
     }
 
     static func parseIgnoreRegions(_ value: Any?) throws -> [IgnoreRegion] {
-        guard let rawRegions = value as? [String] else { return [] }
+        guard let rawRegions = try stringArrayArg(value, name: "ignore") else { return [] }
         return try rawRegions.map { try IgnoreRegion.parse($0) }
     }
 }

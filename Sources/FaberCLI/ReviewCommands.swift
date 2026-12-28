@@ -75,17 +75,34 @@ enum ReviewCommands {
             var port: UInt16 = 0
             var idx = 1
             while idx < arguments.count {
-                switch arguments[idx] {
-                case "--output" where idx + 1 < arguments.count:
+                let arg = arguments[idx]
+                if arg == "--output" {
+                    guard idx + 1 < arguments.count, !arguments[idx + 1].isEmpty, !arguments[idx + 1].hasPrefix("-") else {
+                        throw Failure.invalid("Option '--output' requires an output ID.")
+                    }
                     outputId = arguments[idx + 1]
                     idx += 2
-                case "--port" where idx + 1 < arguments.count:
-                    port = UInt16(arguments[idx + 1]) ?? 0
-                    idx += 2
-                case "--json":
+                } else if arg.hasPrefix("--output=") {
+                    let value = String(arg.dropFirst("--output=".count))
+                    guard !value.isEmpty else {
+                        throw Failure.invalid("Option '--output' requires an output ID.")
+                    }
+                    outputId = value
                     idx += 1
-                default:
-                    throw Failure.invalid("Unknown serve option '\(arguments[idx])'.")
+                } else if arg == "--port" {
+                    guard idx + 1 < arguments.count else {
+                        throw Failure.invalid("Option '--port' requires an integer between 0 and 65535.")
+                    }
+                    port = try parseServePort(arguments[idx + 1])
+                    idx += 2
+                } else if arg.hasPrefix("--port=") {
+                    let value = String(arg.dropFirst("--port=".count))
+                    port = try parseServePort(value)
+                    idx += 1
+                } else if arg == "--json" {
+                    idx += 1
+                } else {
+                    throw Failure.invalid("Unknown serve option '\(arg)'.")
                 }
             }
             return .reviewServe(outputId: outputId, port: port)
@@ -268,7 +285,22 @@ enum ReviewCommands {
         return PluginCommands.runPythonScript(script, args: args)
     }
 
-    static func runServe(outputId: String?, port: UInt16) -> CLIOutput {
+    static func parseServePort(_ raw: String) throws -> UInt16 {
+        guard !raw.isEmpty,
+              raw.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+              let parsed = UInt16(raw)
+        else {
+            throw Failure.invalid("Option '--port' must be an integer between 0 and 65535 (got '\(raw)').")
+        }
+        return parsed
+    }
+
+    static func runServe(
+        outputId: String?,
+        port: UInt16,
+        onReady: ((String) -> Void)? = nil,
+        waitForShutdown: (() -> Void)? = nil
+    ) -> CLIOutput {
         do {
             let paths = DaemonPaths.standard
             let writerLease = try DaemonWriterLease(databaseURL: paths.databaseURL)
@@ -279,11 +311,44 @@ enum ReviewCommands {
             try engine.ensureSchema()
             let server = ReviewServeServer(engine: engine, artifacts: artifacts)
             try server.start(port: port)
+            defer { server.stop() }
             var desc = server.sessionDescriptor()
             if let outputId { desc["outputId"] = outputId }
             let json = (try? CLIRunner.encodeJSON(desc)) ?? "{}"
-            server.stop()
-            return CLIOutput(stdout: json + "\n", stderr: "", exitCode: 0)
+            let line = json + "\n"
+            let emitReady: (String) throws -> Void = onReady ?? { readyLine in
+                try FileHandle.standardOutput.write(contentsOf: Data(readyLine.utf8))
+            }
+            if let waitForShutdown {
+                try emitReady(line)
+                waitForShutdown()
+            } else {
+                // Install and resume termination signal sources BEFORE announcing readiness
+                // so an immediate SIGTERM/SIGINT from a supervisor never races teardown.
+                let done = DispatchSemaphore(value: 0)
+                let signalQueue = DispatchQueue(label: "faber.review.serve.signals")
+                let previousINT = signal(SIGINT, SIG_IGN)
+                let previousTERM = signal(SIGTERM, SIG_IGN)
+                let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
+                let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
+                intSource.setEventHandler { done.signal() }
+                termSource.setEventHandler { done.signal() }
+                intSource.resume()
+                termSource.resume()
+                defer {
+                    intSource.cancel()
+                    termSource.cancel()
+                    if unsafeBitCast(previousINT, to: Int.self) != unsafeBitCast(SIG_ERR, to: Int.self) {
+                        signal(SIGINT, previousINT)
+                    }
+                    if unsafeBitCast(previousTERM, to: Int.self) != unsafeBitCast(SIG_ERR, to: Int.self) {
+                        signal(SIGTERM, previousTERM)
+                    }
+                }
+                try emitReady(line)
+                done.wait()
+            }
+            return CLIOutput(stdout: "", stderr: "", exitCode: 0)
         } catch {
             return CLIOutput(stdout: "", stderr: "Failed to start review serve bridge: \(error.localizedDescription)\n", exitCode: 1)
         }
