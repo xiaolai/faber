@@ -180,4 +180,48 @@ struct MediaHubShmTests {
         let finalReclaimed = try channel.prune(maxBytes: 0)
         #expect(finalReclaimed == 0 || hub.shmPruneExecutionCount >= beforeCount + 2)
     }
+
+    @Test("Publishing identical payload digest 3x on one stream never leaks refcounted CAS pins")
+    func repeatedIdenticalDigestDoesNotLeakPin() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-mediahub-pinleak-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let channel = try ReviewShmChannel(rootURL: dir)
+        let hub = MediaHub(allowsListeners: false, shmChannel: channel)
+        let sessionID = "sess-repeat"
+        let payload = Data((0..<(MediaHub.shmFrameThresholdBytes + 4096)).map { UInt8(($0 * 7 + 1) & 0xFF) })
+
+        var lastRef: ReviewShmFrameRef?
+        for seq in UInt64(1)...UInt64(3) {
+            let header = try MediaFrameHeader(
+                codec: .png,
+                captureKind: .sampledPreview,
+                flags: [.keyframe],
+                sessionHash: MediaFrameHeader.sessionHash(sessionID),
+                generation: seq,
+                seq: seq,
+                ptsNs: seq * 100,
+                width: 800,
+                height: 600,
+                payloadLen: UInt32(payload.count)
+            )
+            try hub.publish(MediaFrame(header: header, payload: payload))
+            lastRef = hub.shmFrameRef(session: sessionID, generation: seq)
+        }
+        let ref = try #require(lastRef)
+
+        // While active, prune(0) retains the blob.
+        _ = try channel.prune(maxBytes: 0)
+        #expect(try hub.readShmFrame(session: sessionID, generation: 3) == payload)
+
+        // After end(session:), refcount drops cleanly to 0 and prune(0) evicts the blob completely.
+        hub.end(session: sessionID)
+        let reclaimed = try channel.prune(maxBytes: 0)
+        #expect(reclaimed >= UInt64(payload.count))
+        #expect(throws: ReviewShmError.self) {
+            _ = try channel.readFullFrame(ref: ref, verifyDigest: false)
+        }
+    }
 }

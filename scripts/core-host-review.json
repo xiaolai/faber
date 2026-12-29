@@ -585,9 +585,9 @@
     "sha256": "7875ee17cab212640d6e5f9388230a3d3b632a648151805cc61ae8f7887eeea8"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
-    "reason": "Pre-pins candidate digest before publishFrame, releases unretained/replaced digests, and tracks prunePending for guaranteed follow-up background prune (Wave B R2 fix, #3619).",
+    "reason": "Fixes refcounted pre-pin leak on repeated identical stream digests by unpinning unless newly transferred, and keeps prunePending follow-up pruning (Wave B R2 pin-leak fix, #3619).",
     "role": "adapter",
-    "sha256": "160749c0ae082bc2cbdf3983f760f690b6c7474efa65930a830fb3507bb45d4f"
+    "sha256": "d8496969435c15f955bf85910c7b34f05f4d3d723a52c72dcb2f240717d9b913"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
     "reason": "Detaches verified physical mobile sessions without shutdown (#3182).",

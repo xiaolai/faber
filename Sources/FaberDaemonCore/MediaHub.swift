@@ -326,7 +326,10 @@ public final class MediaHub: Sendable {
                 return
             }
             if shmChannel != nil {
-                if let prePinnedDigest, effectiveShmRef?.sha256Bytes != prePinnedDigest {
+                let transferredPrePin = prePinnedDigest != nil
+                    && effectiveShmRef?.sha256Bytes == prePinnedDigest
+                    && previous?.shmRef?.sha256Bytes != prePinnedDigest
+                if let prePinnedDigest, !transferredPrePin {
                     digestsToUnpin.append(prePinnedDigest)
                 }
                 if let newRef = effectiveShmRef,
