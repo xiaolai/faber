@@ -291,7 +291,12 @@ struct ScreenSharingSheet: View {
             }
         }
         .padding(WorkbenchMetrics.spaceXL)
-        .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
+        .frame(
+            minWidth: WorkbenchMetrics.screenSharingSheetMinWidth,
+            idealWidth: WorkbenchMetrics.screenSharingSheetIdealWidth,
+            minHeight: WorkbenchMetrics.screenSharingSheetMinHeight,
+            idealHeight: WorkbenchMetrics.screenSharingSheetIdealHeight
+        )
         .interactiveDismissDisabled(lease != nil || tunnelLease != nil)
         .onAppear {
             initializeIfNeeded()

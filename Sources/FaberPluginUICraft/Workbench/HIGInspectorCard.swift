@@ -370,6 +370,7 @@ struct HIGInspectorCard: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help("Re-run design audit for the focused target")
                     .accessibilityLabel("Re-run Design Audit")
                 }
             }

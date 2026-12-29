@@ -160,33 +160,10 @@ struct MacOSContextView: View {
 
         return HStack(spacing: DesktopContextMetrics.macMenuBarItemSpacing) {
             Image(systemName: "apple.logo")
-                .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .semibold))
+                .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
                 .foregroundStyle(inkColor)
 
-            Text(activeAppName)
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .semibold))
-                .foregroundStyle(inkColor)
-                .lineLimit(1)
-
-            Text("File")
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
-
-            Text("Edit")
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
-
-            Text("View")
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
-
-            Text("Window")
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
-
-            Text("Help")
-                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+            menuBarAppLabels(inkColor: inkColor)
 
             Spacer(minLength: 0)
 
@@ -232,6 +209,34 @@ struct MacOSContextView: View {
                 )
                 .frame(height: DesktopContextMetrics.hairlineWidth)
         }
+    }
+
+    @ViewBuilder
+    private func menuBarAppLabels(inkColor: Color) -> some View {
+        Text(activeAppName)
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .semibold))
+            .foregroundStyle(inkColor)
+            .lineLimit(1)
+
+        Text("File")
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+        Text("Edit")
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+        Text("View")
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+        Text("Window")
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+        Text("Help")
+            .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
     }
 
     @ViewBuilder

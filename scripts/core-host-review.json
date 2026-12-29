@@ -925,9 +925,9 @@
     "sha256": "f44c8f227933576fd918647745b84f90d4d98ac31c33e85b1ed05561887ce364"
   },
   "Sources/FaberPluginHostUI/FaberHostMetrics.swift": {
-    "reason": "Stores visual note measurements.",
+    "reason": "Adds sheet sizing tokens for pin editor and Screen Sharing sheet (#3546).",
     "role": "presentation",
-    "sha256": "669735518bfbcb35b3be9c576cea4aa3f57dddbd391e63ef444135b9a63a908a"
+    "sha256": "1bfd515491faaca266f033eab9290a9524fbe6fbd852fb192d8e41e83bb98bdb"
   },
   "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": {
     "reason": "Native macOS bookmark, system permission and settings integrations.",
@@ -1015,9 +1015,9 @@
     "sha256": "6f8b99ba44a7e346d3b1a53fabfc74e8d7b2334b7bbcc174233f5c570c7386c0"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/MacOSContextView.swift": {
-    "reason": "Renders Dock tiles, badges and running indicators.",
+    "reason": "Unifies menu bar SF Symbol weights to .medium and extracts menuBarAppLabels (#3546).",
     "role": "presentation",
-    "sha256": "1e0fdb4eef03955418daf7e05d1d30062db29d1511d0946c922687cc648e3973"
+    "sha256": "955dce53da2dbfaf136538aaec67b67a26e57b9e116f38a9309ebe49ed67016b"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/SystemIconProvider.swift": {
     "reason": "Loads platform app icons from native bundles, caches and rasterizes them for previews.",
@@ -1025,14 +1025,14 @@
     "sha256": "4e4a780fe422ee8f644281368e16d23aa88305143fe3ef60a6002da5c6fb54ef"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/WindowsContextView.swift": {
-    "reason": "Taskbar, tray and DPI preview rendering.",
+    "reason": "Extracts systemTrayClock helper to separate text weights from SF Symbols (#3546).",
     "role": "presentation",
-    "sha256": "c6c744550bc53807fd49056543fcdcbe1c1e375dc7bd440d42508a0c42cd3740"
+    "sha256": "5548ab2f80481be429dff07df945858b3fdfe110876fe2482124c40caf18a1f2"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidHarmonyContextView.swift": {
-    "reason": "Renders adaptive foreground and masks in simulated device scenes.",
+    "reason": "Unifies status bar 5G badge weight to .semibold matching sibling SF Symbols (#3546).",
     "role": "presentation",
-    "sha256": "506cd57ef693b786a9294a7fe1bffe62791948153dc6af25ff100b780106044b"
+    "sha256": "12fc3d556764b0e7d78a51566ffdd51aca9a7113f3dfd3c29dc9cd163c27955c"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidVectorIcons.swift": {
     "reason": "Draws material neighbor glyphs.",
@@ -1165,9 +1165,9 @@
     "sha256": "2aef38a677b80ca3429d7d5aa1fd60eb069891973c3c240a0c4e7b5fde7ca93a"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
-    "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
+    "reason": "Adds .help() tooltips to dismiss icon buttons (#3546).",
     "role": "presentation",
-    "sha256": "4e1bb6b4b63b5527824df48e54188884d8049f2782a869c5fd19ebbfed1b96a0"
+    "sha256": "ff9edf670a37f58de17f6fcb682a3e4f0e62872f6346340360f51d6f3ee70693"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 including Physical Device mode, Scan Phones, and Linux/Web remote kind selectors (#3074).",
@@ -1200,9 +1200,9 @@
     "sha256": "ad6c2ed8e496aaaf80143b07be619ba2d295299d5d5019cb96e12dc095a820fa"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityStageView.swift": {
-    "reason": "Renders columns and forwards gestures. HostPolicy computes link visibility and hit selection.",
+    "reason": "Adds explicit min/ideal sheet frame on pinEditor (#3546).",
     "role": "presentation",
-    "sha256": "9c98a4783497cc8473d9a0571119be9f3f5779608bc5e1e5bfe103f02973dbdd"
+    "sha256": "e0e297a8c76050d8c05842849af414638913cf672d668dcfd90d245c1cd83b25"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityViewModel.swift": {
     "reason": "Aliases shared BrowserSession and BrowserViewportPreset without extra decisions.",
@@ -1210,9 +1210,9 @@
     "sha256": "88d792aef9a66e886595120328ca6fa364393df1985484b6a9bf0bf2b9e78d0e"
   },
   "Sources/FaberPluginUICraft/Workbench/CompareStageView.swift": {
-    "reason": "Places the console overlay over each comparison surface. Deduplicates target.lastError so offline cards and banners never render the same error twice.",
+    "reason": "Adds .help() tooltip to remove-column icon button (#3546).",
     "role": "presentation",
-    "sha256": "45aff84511e66687adea3faf72ac46ded4046bd8cb5a2102d893af3c4e08ccae"
+    "sha256": "edce40ec37132827f69ce45c9f5bd12744ce19a4a03c48183ac195b5808fd8cb"
   },
   "Sources/FaberPluginUICraft/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
@@ -1235,9 +1235,9 @@
     "sha256": "40934573a7c835092a3ec6b3be7dc435444d4fbf48c14f961d92ad16237ee5d0"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
-    "reason": "Focus tile & uniform-width peer filmstrip bound to effectiveStatusWord/fallback thumbnails, plus foreign-project session banner (#3213).",
+    "reason": "Adds .help() tooltips to runtime guidance and daemon error dismiss buttons (#3546).",
     "role": "presentation",
-    "sha256": "bf6663b6cbd0450c3109d6cf6c230639dfd645b4180c70ce73d7599b3b7867b2"
+    "sha256": "46b0503e97fb157c018abb564f62f964473b30478b6c21272ef0401299ba4402"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -1245,9 +1245,9 @@
     "sha256": "f9b9fccb9a84d51bbffe44d309124441f5210608f3d571739d1ee8b3a297c5bd"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGInspectorCard.swift": {
-    "reason": "Labels the selected scenario as the screen to apply, independent of observed guest navigation. Handles optional manifest when no project is open.",
+    "reason": "Adds .help() tooltip to re-run audit icon button (#3546).",
     "role": "presentation",
-    "sha256": "d8cbfb73aefd7527e59cb9e1cd334d3c66b6681362df6684c9b80082b37a1754"
+    "sha256": "6d5d987f893b002d092e94880f644f2cda346025be7bc1c364b4bbf510bb50ca"
   },
   "Sources/FaberPluginUICraft/Workbench/PNGReviewSession.swift": {
     "reason": "Adapts shared review state to ImageIO decoded pixels.",
@@ -1275,9 +1275,9 @@
     "sha256": "b50ed5e5a6af4a7b4a23d9698808407d4b0b2c7d9c1af63258dea7eb3ad2f697"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
-    "reason": "Presents saved LAN machine picker, VNC/RDP selector, SSH tunnel toggle with sshPort/proxyJump forwarding, tunneled RDP fallback probe, non-fatal post-connect Keychain save warning, and shared ScreenSharing.isLocalHost check (#3096, #3117).",
+    "reason": "Adds explicit min/ideal sheet frame using WorkbenchMetrics tokens (#3546).",
     "role": "presentation",
-    "sha256": "c7a71948bbc1051beccb119f392ae305419f4bcdd102eee526fd25c2085b7ec9"
+    "sha256": "ea6b5a3b85f92c313aa0ef98add1116680a63af096595748257d78ea5502db85"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
@@ -2220,9 +2220,9 @@
     "sha256": "0090af3f31ba512524bf0c50820c00c600fb0ee2a004d1b6be40227bdde7bb23"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Lexical, expression, and faber.yaml token_prefixes/audit.max_suppressions/targetOS extraction for Rust waiver, source, and measurement checks (#3524).",
+    "reason": "Respects explicitly targeted subdirs inside excluded ancestor paths in walk_files (#3546).",
     "role": "adapter",
-    "sha256": "a943472e8ca8af4ce6819b2875741b8c4b854c586618896cb88d3bf3962a76bc"
+    "sha256": "55f7d813ef7534b9dd8e2e68c6d083acba478533370472b93ef665c7a190b624"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Translates C# syntax facts and callee-scoped project token_prefixes to shared analyzer policy and diagnostics (#3524).",
@@ -2240,9 +2240,9 @@
     "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "SwiftUI AST analyzer including cross-struct 1-hop SWIFT-SHEET-FRAME, SWIFT-NESTED-SCROLL-FORM, SWIFT-SEGMENTED-CONDITIONAL, and SWIFT-ICON-BUTTON-HELP rules (#3530).",
+    "reason": "Masks Swift string literals before hiddenTitleBar check and handles bare computed-property sheet roots (#3546).",
     "role": "adapter",
-    "sha256": "4d37182c2495d586ae3b7a044803f63e6b1addaf6e954b65fb3379b85f509009"
+    "sha256": "e52f691a378986fb01e4bbaba98e6010bf295f1bb5a1fe32ebd46790f2ad4256"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",

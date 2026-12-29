@@ -331,6 +331,24 @@ def is_full_path_excluded(
     return False
 
 
+def _matches_exclude_pattern(
+    rel_posix: str,
+    rel_parts: Sequence[str],
+    raw_pattern: str,
+) -> bool:
+    """Return True if a relative path matches a single faber.yaml exclude pattern (excluding IGNORED_DIRS)."""
+    p = raw_pattern.strip().strip("/")
+    if not p:
+        return False
+    return bool(
+        p in rel_parts
+        or rel_posix == p
+        or rel_posix.startswith(f"{p}/")
+        or fnmatch.fnmatch(rel_posix, p)
+        or any(fnmatch.fnmatch(part, p) for part in rel_parts)
+    )
+
+
 def walk_files(
     root: Path,
     extra_excludes: Sequence[str] = (),
@@ -342,6 +360,18 @@ def walk_files(
     collected: List[Path] = []
     root_resolved = root.resolve()
     manifest_resolved = manifest_dir.resolve() if manifest_dir is not None else None
+    manifest_excludes: Tuple[str, ...] = tuple(extra_excludes)
+    if manifest_resolved is not None and root_resolved != manifest_resolved:
+        try:
+            root_rel = root_resolved.relative_to(manifest_resolved)
+        except ValueError:
+            root_rel = None
+        if root_rel is not None and root_rel.parts:
+            manifest_excludes = tuple(
+                raw
+                for raw in extra_excludes
+                if not _matches_exclude_pattern(root_rel.as_posix(), root_rel.parts, raw)
+            )
     for dirpath, dirnames, filenames in os.walk(root_resolved):
         cur_dir = Path(dirpath)
         rel_dir = cur_dir.relative_to(root_resolved)
@@ -355,7 +385,7 @@ def walk_files(
             if manifest_resolved is not None:
                 try:
                     m_rel = (cur_dir / d).relative_to(manifest_resolved)
-                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, extra_excludes):
+                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, manifest_excludes):
                         continue
                 except ValueError:
                     pass
@@ -372,7 +402,7 @@ def walk_files(
             if manifest_resolved is not None:
                 try:
                     m_rel = candidate.relative_to(manifest_resolved)
-                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, extra_excludes):
+                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, manifest_excludes):
                         continue
                 except ValueError:
                     pass

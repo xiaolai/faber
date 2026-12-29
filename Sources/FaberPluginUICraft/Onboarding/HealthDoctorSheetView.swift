@@ -105,6 +105,7 @@ struct HealthDoctorSheetView: View {
                         .font(.caption2.weight(.semibold))
                 }
                 .buttonStyle(.borderless)
+                .help("Dismiss error")
                 .accessibilityLabel("Dismiss error")
             }
             .padding(.horizontal, HealthDoctorMetrics.spaceXL)
@@ -125,6 +126,7 @@ struct HealthDoctorSheetView: View {
                         .font(.caption2.weight(.semibold))
                 }
                 .buttonStyle(.borderless)
+                .help("Dismiss message")
                 .accessibilityLabel("Dismiss message")
             }
             .padding(.horizontal, HealthDoctorMetrics.spaceXL)

@@ -141,16 +141,7 @@ struct WindowsContextView: View {
                         .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize, weight: .medium))
                         .foregroundStyle(inkColor)
 
-                    VStack(alignment: .trailing, spacing: DesktopContextMetrics.winTrayClockSpacing) {
-                        Text("9:41 AM")
-                            .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(inkColor)
-                        Text("12/15/2026")
-                            .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .regular))
-                            .monospacedDigit()
-                            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.winTaskbarSecondaryInkOpacity))
-                    }
+                    systemTrayClock(inkColor: inkColor)
                 }
                 .padding(.trailing, DesktopContextMetrics.winTaskbarHorizontalPadding)
             }
@@ -170,6 +161,19 @@ struct WindowsContextView: View {
                         : Color.black.opacity(DesktopContextMetrics.winTaskbarBorderLightOpacity)
                 )
                 .frame(height: DesktopContextMetrics.hairlineWidth)
+        }
+    }
+
+    private func systemTrayClock(inkColor: Color) -> some View {
+        VStack(alignment: .trailing, spacing: DesktopContextMetrics.winTrayClockSpacing) {
+            Text("9:41 AM")
+                .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(inkColor)
+            Text("12/15/2026")
+                .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .regular))
+                .monospacedDigit()
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.winTaskbarSecondaryInkOpacity))
         }
     }
 

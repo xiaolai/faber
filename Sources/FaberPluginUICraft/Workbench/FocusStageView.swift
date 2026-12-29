@@ -30,6 +30,7 @@ struct FocusStageView: View {
                             .font(.caption2.weight(.semibold))
                     }
                     .buttonStyle(.borderless)
+                    .help("Dismiss runtime guidance")
                     .accessibilityLabel("Dismiss runtime guidance")
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceMD)
@@ -454,6 +455,7 @@ struct DaemonErrorBannerView: View {
                         .font(.caption2.weight(.semibold))
                 }
                 .buttonStyle(.borderless)
+                .help("Dismiss daemon error")
                 .accessibilityLabel("Dismiss daemon error")
             }
             if let details = presentation.technicalDetails, !details.isEmpty {

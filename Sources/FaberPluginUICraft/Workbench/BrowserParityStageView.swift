@@ -84,6 +84,12 @@ struct BrowserParityStageView: View {
             set: { if !$0 { model.cancelDraft() } }
         )) {
             pinEditor
+                .frame(
+                    minWidth: WorkbenchMetrics.pinPopoverWidth,
+                    idealWidth: WorkbenchMetrics.pinPopoverWidth,
+                    minHeight: WorkbenchMetrics.pinEditorMinHeight,
+                    idealHeight: WorkbenchMetrics.pinEditorIdealHeight
+                )
                 .interactiveDismissDisabled(model.isWorking)
         }
         .task(id: scrollDraft) {
@@ -543,7 +549,6 @@ struct BrowserParityStageView: View {
             }
         }
         .padding(WorkbenchMetrics.spaceXL)
-        .frame(width: WorkbenchMetrics.pinPopoverWidth)
     }
 
     private var followControls: some View {

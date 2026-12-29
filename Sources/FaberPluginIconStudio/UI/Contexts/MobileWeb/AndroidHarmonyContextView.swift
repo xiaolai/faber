@@ -282,7 +282,7 @@ struct AndroidHarmonyContextView: View {
 
             HStack(spacing: StudioMetrics.spaceXS) {
                 Text("5G")
-                    .font(.system(size: MobileWebMetrics.iosCalendarDayFontSize, weight: .bold))
+                    .font(.system(size: MobileWebMetrics.iosCalendarDayFontSize, weight: .semibold))
                 Image(systemName: "wifi")
                 Image(systemName: "battery.100percent")
             }

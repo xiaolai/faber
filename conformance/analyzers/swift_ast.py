@@ -1200,8 +1200,9 @@ def _check_apple_hig_rules(
     )
 
     # 1. Banned AppKit window hack: .windowStyle(.hiddenTitleBar)
-    for m in HIDDEN_TITLEBAR_RE.finditer(code) if macos else ():
-        line_no = line_at_offset(code, m.start())
+    code_no_strings = _mask_swift_string_literals(code)
+    for m in HIDDEN_TITLEBAR_RE.finditer(code_no_strings) if macos else ():
+        line_no = line_at_offset(code_no_strings, m.start())
         if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
             findings.append(
                 make_finding(
@@ -1492,6 +1493,68 @@ def extract_swift_view_structs(source: str, *, platform: Optional[str] = None) -
     return views
 
 
+_SWIFT_LEADING_KEYWORDS = frozenset({
+    "let", "var", "return", "if", "else", "switch", "case", "for", "while",
+    "guard", "do", "try", "await", "throw", "defer", "func", "struct",
+})
+
+
+def _mask_swift_string_literals(text: str) -> str:
+    """Replace Swift string literal contents with spaces, preserving offsets and newlines."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        # Raw strings: #"..."#, #"""..."""#, ##"..."##, etc.
+        if ch == "#":
+            j = i
+            while j < n and text[j] == "#":
+                j += 1
+            if j < n and text[j] == '"':
+                hashes = j - i
+                if text[j : j + 3] == '"""':
+                    close_tok = '"""' + ("#" * hashes)
+                    end = text.find(close_tok, j + 3)
+                    stop = n if end == -1 else end + len(close_tok)
+                else:
+                    close_tok = '"' + ("#" * hashes)
+                    end = text.find(close_tok, j + 1)
+                    stop = n if end == -1 else end + len(close_tok)
+                out.append("".join("\n" if c == "\n" else " " for c in text[i:stop]))
+                i = stop
+                continue
+        if ch == '"':
+            if text[i : i + 3] == '"""':
+                end = i + 3
+                while end < n:
+                    if text[end] == "\\" and end + 1 < n:
+                        end += 2
+                        continue
+                    if text[end : end + 3] == '"""':
+                        end += 3
+                        break
+                    end += 1
+                out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+                i = end
+                continue
+            end = i + 1
+            while end < n:
+                if text[end] == "\\" and end + 1 < n:
+                    end += 2
+                    continue
+                if text[end] == '"':
+                    end += 1
+                    break
+                end += 1
+            out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _strip_string_literals(text: str) -> str:
     return _SWIFT_STRING_LITERAL_RE.sub(lambda m: '""' + "\n" * m.group(0).count("\n"), text)
 
@@ -1525,6 +1588,11 @@ def _root_has_height_frame(body: str) -> bool:
     if not trimmed:
         return False
     # Check modifier chain immediately attached to the top-level root view expression (not nested subviews)
+    # Handle bare computed-property/identifier root views (`patchPreviewSheet\n    .frame(...)`) first.
+    m_bare = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s*(?=\.)", trimmed)
+    if m_bare and m_bare.group(1) not in _SWIFT_LEADING_KEYWORDS:
+        tail = _extract_modifier_tail(trimmed, m_bare.end(), max_chars=800)
+        return bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
     # Find the matching closing brace/paren of the first top-level view call in `trimmed`.
     first_brace = trimmed.find("{")
     first_paren = trimmed.find("(")

@@ -175,6 +175,7 @@ private struct CompareColumn: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                    .help("Remove \(target.displayTitle) from comparison")
                     .accessibilityLabel("Remove \(target.displayTitle) Column")
                 }
             }

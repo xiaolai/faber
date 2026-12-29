@@ -1,0 +1,329 @@
+version: 1
+project:
+  id: "faber"
+  name: "Faber"
+platforms:
+  macos:
+    minOS: "15.0"
+    targetOS: "26.0"
+exclude:
+  - "conformance/testdata"
+  - "Tests"
+  - "verification"
+  - "Assets"
+  - "examples"
+  - "stacks"
+audit:
+  max_suppressions: 5
+targets:
+  macos:
+    platform: macos
+    app: "com.lixiaolai.faber.macOS"
+    sourcePaths:
+      - "Sources/FaberApp"
+      - "Sources/FaberPluginUICraft"
+      - "Sources/FaberPluginHostUI"
+      - "Sources/FaberPluginIconStudio"
+      - "Sources/FaberStageUI"
+fixtures:
+  empty:
+    macos:
+      ready: "faber.shell.empty"
+  populated:
+    macos:
+      ready: "faber.shell.populated"
+routes:
+  workspace:
+    title: "Faber Split Workspace Shell"
+    macos:
+      open: "--faber-route workspace"
+      ready: "faber.workspace.shell"
+      fixtures:
+        empty: { description: "Empty project workspace state" }
+        populated: { description: "Populated project workspace state" }
+  stage-renderer:
+    title: "Faber Stage SwiftUI Renderer"
+    macos:
+      open: "--faber-route stage-renderer"
+      ready: "faber.stage.renderer"
+      fixtures:
+        empty: { description: "Empty stage renderer state" }
+        populated: { description: "Populated stage renderer state" }
+  settings-permissions:
+    title: "Settings — Permissions"
+    macos:
+      open: "--faber-route settings-permissions"
+      ready: "faber.settings.permissions"
+      fixtures:
+        empty: { description: "No saved project bookmarks or granted permissions" }
+        populated: { description: "Granted permissions and saved project bookmarks" }
+  settings-updates:
+    title: "Settings — Updates"
+    macos:
+      open: "--faber-route settings-updates"
+      ready: "faber.settings.updates"
+      fixtures:
+        empty: { description: "Idle update check state" }
+        populated: { description: "Update status and channel details" }
+  patch-preview-sheet:
+    title: "Dry-Run Patch Preview Sheet"
+    macos:
+      open: "--faber-route patch-preview-sheet"
+      ready: "faber.review.patch"
+      fixtures:
+        empty: { description: "No pending patch preview" }
+        populated: { description: "Pending dry-run patch diff preview" }
+  scar-promotion-sheet:
+    title: "Promote Issue to Scar Sheet"
+    macos:
+      open: "--faber-route scar-promotion-sheet"
+      ready: "faber.review.scar"
+      fixtures:
+        empty: { description: "Blank scar promotion form" }
+        populated: { description: "Pre-filled scar promotion form" }
+  trace-popover:
+    title: "Trace Timeline Popover"
+    macos:
+      open: "--faber-route trace-popover"
+      ready: "faber.review.trace"
+      fixtures:
+        empty: { description: "No trace events recorded" }
+        populated: { description: "Populated operation trace timeline" }
+  export-sheet:
+    title: "Icon Studio Export Sheet"
+    macos:
+      open: "--faber-route export-sheet"
+      ready: "faber.icon.export"
+      fixtures:
+        empty: { description: "No export targets selected" }
+        populated: { description: "Configured multi-platform export sheet" }
+  health-doctor-sheet:
+    title: "Onboarding & Health Doctor Sheet"
+    macos:
+      open: "--faber-route health-doctor-sheet"
+      ready: "faber.health.doctor"
+      fixtures:
+        empty: { description: "No recorded doctor issues or local VMs" }
+        populated: { description: "Populated daemon, VM, and project health diagnostics" }
+  design-atlas:
+    title: "Design Atlas Window"
+    macos:
+      open: "--faber-route design-atlas"
+      ready: "faber.design.atlas"
+      fixtures:
+        empty: { description: "Empty design atlas filter result" }
+        populated: { description: "Populated design atlas sidebar and rules" }
+  browser-pin-editor-sheet:
+    title: "Browser Pin Editor Sheet"
+    macos:
+      open: "--faber-route browser-pin-editor-sheet"
+      ready: "faber.browser.pin.binding"
+      fixtures:
+        empty: { description: "Blank browser pin note editor" }
+        populated: { description: "Drafted browser pin note with active board" }
+  browser-boards-popover:
+    title: "Browser Boards Popover"
+    macos:
+      open: "--faber-route browser-boards-popover"
+      ready: "faber.browser.boards"
+      fixtures:
+        empty: { description: "No saved browser boards" }
+        populated: { description: "Open and saved browser boards list" }
+  pin-confirm-popover:
+    title: "Pin Confirm Popover"
+    macos:
+      open: "--faber-route pin-confirm-popover"
+      ready: "faber.stage.pin.confirm"
+      fixtures:
+        empty: { description: "Blank pin confirmation note" }
+        populated: { description: "Drafted pin confirmation with crop thumbnail" }
+  console-evidence-sheet:
+    title: "Console Mark Evidence Sheet"
+    macos:
+      open: "--faber-route console-evidence-sheet"
+      ready: "faber.console.mark.evidence"
+      fixtures:
+        empty: { description: "No console note image attached" }
+        populated: { description: "Console evidence image with mark overlay" }
+  console-note-popover:
+    title: "Console Visual Note Popover"
+    macos:
+      open: "--faber-route console-note-popover"
+      ready: "faber.console.note.text-field"
+      fixtures:
+        empty: { description: "Empty visual note text field" }
+        populated: { description: "Drafted visual note text field" }
+  screen-sharing-sheet:
+    title: "Screen Sharing Destination Sheet"
+    macos:
+      open: "--faber-route screen-sharing-sheet"
+      ready: "faber.workbench.sharing.destination"
+      fixtures:
+        empty: { description: "No saved machines configured" }
+        populated: { description: "Saved machine list and active connection form" }
+matrix:
+  macos-workspace-light:
+    target: macos
+    route: workspace
+    fixture: populated
+    theme: light
+  macos-workspace-dark:
+    target: macos
+    route: workspace
+    fixture: populated
+    theme: dark
+  macos-workspace-empty:
+    target: macos
+    route: workspace
+    fixture: empty
+    theme: light
+  macos-stage-renderer-empty:
+    target: macos
+    route: stage-renderer
+    fixture: empty
+    theme: light
+  macos-stage-renderer-populated:
+    target: macos
+    route: stage-renderer
+    fixture: populated
+    theme: light
+  macos-settings-permissions-empty:
+    target: macos
+    route: settings-permissions
+    fixture: empty
+    theme: light
+  macos-settings-permissions-populated:
+    target: macos
+    route: settings-permissions
+    fixture: populated
+    theme: light
+  macos-settings-updates-empty:
+    target: macos
+    route: settings-updates
+    fixture: empty
+    theme: light
+  macos-settings-updates-populated:
+    target: macos
+    route: settings-updates
+    fixture: populated
+    theme: light
+  macos-patch-preview-sheet-empty:
+    target: macos
+    route: patch-preview-sheet
+    fixture: empty
+    theme: light
+  macos-patch-preview-sheet-populated:
+    target: macos
+    route: patch-preview-sheet
+    fixture: populated
+    theme: light
+  macos-scar-promotion-sheet-empty:
+    target: macos
+    route: scar-promotion-sheet
+    fixture: empty
+    theme: light
+  macos-scar-promotion-sheet-populated:
+    target: macos
+    route: scar-promotion-sheet
+    fixture: populated
+    theme: light
+  macos-trace-popover-empty:
+    target: macos
+    route: trace-popover
+    fixture: empty
+    theme: light
+  macos-trace-popover-populated:
+    target: macos
+    route: trace-popover
+    fixture: populated
+    theme: light
+  macos-export-sheet-empty:
+    target: macos
+    route: export-sheet
+    fixture: empty
+    theme: light
+  macos-export-sheet-populated:
+    target: macos
+    route: export-sheet
+    fixture: populated
+    theme: light
+  macos-health-doctor-sheet-empty:
+    target: macos
+    route: health-doctor-sheet
+    fixture: empty
+    theme: light
+  macos-health-doctor-sheet-populated:
+    target: macos
+    route: health-doctor-sheet
+    fixture: populated
+    theme: light
+  macos-design-atlas-empty:
+    target: macos
+    route: design-atlas
+    fixture: empty
+    theme: light
+  macos-design-atlas-populated:
+    target: macos
+    route: design-atlas
+    fixture: populated
+    theme: light
+  macos-browser-pin-editor-sheet-empty:
+    target: macos
+    route: browser-pin-editor-sheet
+    fixture: empty
+    theme: light
+  macos-browser-pin-editor-sheet-populated:
+    target: macos
+    route: browser-pin-editor-sheet
+    fixture: populated
+    theme: light
+  macos-browser-boards-popover-empty:
+    target: macos
+    route: browser-boards-popover
+    fixture: empty
+    theme: light
+  macos-browser-boards-popover-populated:
+    target: macos
+    route: browser-boards-popover
+    fixture: populated
+    theme: light
+  macos-pin-confirm-popover-empty:
+    target: macos
+    route: pin-confirm-popover
+    fixture: empty
+    theme: light
+  macos-pin-confirm-popover-populated:
+    target: macos
+    route: pin-confirm-popover
+    fixture: populated
+    theme: light
+  macos-console-evidence-sheet-empty:
+    target: macos
+    route: console-evidence-sheet
+    fixture: empty
+    theme: light
+  macos-console-evidence-sheet-populated:
+    target: macos
+    route: console-evidence-sheet
+    fixture: populated
+    theme: light
+  macos-console-note-popover-empty:
+    target: macos
+    route: console-note-popover
+    fixture: empty
+    theme: light
+  macos-console-note-popover-populated:
+    target: macos
+    route: console-note-popover
+    fixture: populated
+    theme: light
+  macos-screen-sharing-sheet-empty:
+    target: macos
+    route: screen-sharing-sheet
+    fixture: empty
+    theme: light
+  macos-screen-sharing-sheet-populated:
+    target: macos
+    route: screen-sharing-sheet
+    fixture: populated
+    theme: light

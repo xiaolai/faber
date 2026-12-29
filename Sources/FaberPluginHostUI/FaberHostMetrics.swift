@@ -122,6 +122,12 @@ public enum WorkbenchMetrics {
     public static let consoleNoteLines = 4
     public static let pinPopoverWidth: CGFloat = 360
     public static let pinPopoverHeight: CGFloat = 376
+    public static let pinEditorMinHeight: CGFloat = 240
+    public static let pinEditorIdealHeight: CGFloat = 280
+    public static let screenSharingSheetMinWidth: CGFloat = 440
+    public static let screenSharingSheetIdealWidth: CGFloat = 480
+    public static let screenSharingSheetMinHeight: CGFloat = 360
+    public static let screenSharingSheetIdealHeight: CGFloat = 440
     public static let pinPopoverAnchorMinX: Double = 0.2
     public static let pinPopoverAnchorMaxX: Double = 0.8
     public static let pinPopoverAnchorMinY: Double = 0.2
