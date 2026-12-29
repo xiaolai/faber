@@ -193,12 +193,12 @@ extension CLIParser {
             """
         case "check":
             return """
-            Usage: faber check [dir] [--platform <p>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
+            Usage: faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
 
             Unified honest UI check running:
               1. Static HIG & token audit (with faber.yaml token_prefixes and suppression budget ratchet)
               2. Binary & icon asset gate (unless --no-assets; catches APPLE-DOCK-INK, APPLE-MACOS-SDK-COMPAT, etc.)
-              3. Native OS audits hook (when --native; honestly reported UNMEASURED until Wave 2 drivers land)
+              3. Native OS audits (when --native; headless Playwright/axe + visual/i18n detectors + .tree.yaml snapshots for web; remote Mac mini XCUI audit for macos/ios)
             """
         case "audit":
             return """
@@ -354,7 +354,7 @@ extension CLIParser {
               faber targets [--json]
 
             Living Spec & Conformance Commands:
-              faber check [dir] [--platform <p>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
+              faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
               faber spec list | inspect <platform> | status | lock | check-freshness | harvest | refresh [--json]
               faber gate <target-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
               faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--max-suppressions <N>] [--require-full] [--strict] [--json]

@@ -977,7 +977,7 @@ extension OrthogonalCommands {
             let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
             return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: overallExit)
         }
-        let header = "STATIC AUDIT \(overallVerdict) (\(targets.count) platforms, \(totalFindings) findings): \(baseDir.path)"
+        let header = "STATIC AUDIT \(overallVerdict) (\(targets.count) platforms, \(totalFindings + aggregateFindings.count) findings): \(baseDir.path)"
         return CLIOutput(stdout: ([header] + plainLines).joined(separator: "\n") + "\n", stderr: "", exitCode: overallExit)
     }
 

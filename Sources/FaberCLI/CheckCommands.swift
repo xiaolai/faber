@@ -1,5 +1,6 @@
 import FaberConformance
 import FaberProtocol
+import FaberRuntime
 import FaberSpecRegistry
 import Foundation
 
@@ -8,6 +9,7 @@ import Foundation
 struct CheckCommand: Equatable, Sendable {
     var directory: String?
     var platform: String?
+    var host: String? = nil
     var changedOnly: Bool = false
     var noAssets: Bool = false
     var native: Bool = false
@@ -48,6 +50,39 @@ struct CheckNativeResult: Codable, Equatable, Sendable {
     let status: String
     let reason: String
     let detail: String
+    let remediation: String?
+    let axeStatus: String?
+    let runnerHost: String?
+    let snapshotUpdated: Bool
+    let snapshots: [NativeAuditSnapshotRecord]
+    let findings: [UnifiedAuditFinding]
+    let cellsMeasured: Int
+
+    init(
+        platform: String,
+        status: String,
+        reason: String,
+        detail: String,
+        remediation: String? = nil,
+        axeStatus: String? = nil,
+        runnerHost: String? = nil,
+        snapshotUpdated: Bool = false,
+        snapshots: [NativeAuditSnapshotRecord] = [],
+        findings: [UnifiedAuditFinding] = [],
+        cellsMeasured: Int = 0
+    ) {
+        self.platform = platform
+        self.status = status
+        self.reason = reason
+        self.detail = detail
+        self.remediation = remediation
+        self.axeStatus = axeStatus
+        self.runnerHost = runnerHost
+        self.snapshotUpdated = snapshotUpdated
+        self.snapshots = snapshots
+        self.findings = findings
+        self.cellsMeasured = cellsMeasured
+    }
 }
 
 struct FaberCheckReceipt: Codable, Equatable, Sendable {
@@ -71,6 +106,7 @@ enum CheckCommands {
     static func parse(_ args: [String]) throws -> CLICommand {
         var directory: String?
         var platform: String?
+        var host: String?
         var changedOnly = false
         var noAssets = false
         var native = false
@@ -98,6 +134,8 @@ enum CheckCommands {
                     let mapped = normalized == "harmonyos" ? "harmony" : normalized
                     _ = try CLIParser.parsePlatformID(mapped)
                     platform = mapped
+                case "--host":
+                    host = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 case "--dir", "--path":
                     directory = value
                 case "--max-suppressions":
@@ -118,6 +156,7 @@ enum CheckCommands {
         return .check(CheckCommand(
             directory: directory,
             platform: platform,
+            host: host,
             changedOnly: changedOnly,
             noAssets: noAssets,
             native: native,
@@ -304,41 +343,88 @@ enum CheckCommands {
             }
         }
 
-        // Stage 3: Native OS Audits (Wave 2 hook — honestly UNMEASURED, never fake PASS)
+        // Stage 3: Native OS Audits (Web headless Playwright/axe + Apple remote Mac mini XCUI)
         var nativeResults: [CheckNativeResult] = []
         var nativeAllMeasured = false
         if command.native {
+            var allMeasured = !targets.isEmpty
             for (platform, _) in targets {
+                let result: NativeAuditResult
+                switch platform {
+                case .web:
+                    result = WebNativeAuditDriver.run(
+                        projectRoot: baseDir,
+                        updateSnapshots: command.updateSnapshots
+                    )
+                case .macos, .ios:
+                    result = AppleNativeAuditDriver.run(
+                        projectRoot: baseDir,
+                        platform: platform.rawValue,
+                        explicitHost: command.host,
+                        updateSnapshots: command.updateSnapshots
+                    )
+                default:
+                    result = NativeAuditResult(
+                        platform: platform.rawValue,
+                        status: "UNMEASURED",
+                        reason: "NOT_CONFIGURED",
+                        exitCode: 0,
+                        detail: "Native OS audit driver is not yet implemented for '\(platform.rawValue)'. Use 'faber matrix --json' for visual capture.",
+                        remediation: "Run 'faber matrix --json' or use Web/Apple native drivers."
+                    )
+                }
+
+                if result.status == "FAIL" || result.exitCode == 1 {
+                    hadFail = true
+                } else if result.status == "INFRA_ERROR" || result.exitCode == 3 {
+                    hadInfra = true
+                }
+                if !result.isMeasured {
+                    allMeasured = false
+                }
+                if !result.remediation.isEmpty {
+                    remediation.append("[\(platform.rawValue):native] \(result.remediation)")
+                }
                 nativeResults.append(CheckNativeResult(
-                    platform: platform.rawValue,
-                    status: "UNMEASURED",
-                    reason: "NOT_CONFIGURED",
-                    detail: "Wave 2 native OS audit driver is not yet configured for '\(platform.rawValue)'. Use 'faber matrix --json' for visual capture."
+                    platform: result.platform,
+                    status: result.status,
+                    reason: result.reason,
+                    detail: result.detail,
+                    remediation: result.remediation.isEmpty ? nil : result.remediation,
+                    axeStatus: result.axeStatus,
+                    runnerHost: result.runnerHost,
+                    snapshotUpdated: result.snapshotUpdated,
+                    snapshots: result.snapshots,
+                    findings: result.findings,
+                    cellsMeasured: result.cellsMeasured
                 ))
             }
-            nativeAllMeasured = false
-            remediation.append("Native OS audit drivers (--native) are scheduled for Wave 2 and reported UNMEASURED (NOT_CONFIGURED).")
+            nativeAllMeasured = allMeasured
         }
 
-        if command.updateSnapshots {
-            remediation.append("--update-snapshots requested; baseline updates run via 'faber baseline save' or 'faber matrix' once live snapshots are captured.")
+        if command.updateSnapshots && !command.native {
+            remediation.append("--update-snapshots updates .faber/snapshots/**/*.tree.yaml when combined with --native.")
         }
 
         var unmeasured = Set<String>()
-        unmeasured.insert("runtime")
         if !staticExecuted {
             unmeasured.insert("static")
         }
         if !assetsMeasured {
             unmeasured.insert("assets")
         }
-        if command.native && !nativeAllMeasured {
+        if !command.native {
+            unmeasured.insert("runtime")
+        } else if !nativeAllMeasured {
+            unmeasured.insert("runtime")
             unmeasured.insert("native")
         }
 
         let coverageStatus: String
         if staticExecuted && assetsMeasured && nativeAllMeasured {
             coverageStatus = "FULL"
+        } else if staticExecuted && nativeAllMeasured {
+            coverageStatus = "STATIC_AND_NATIVE_PARTIAL"
         } else if staticExecuted && assetsMeasured {
             coverageStatus = "STATIC_AND_ASSETS_PARTIAL"
         } else if staticExecuted {
@@ -442,6 +528,10 @@ enum CheckCommands {
         }
         for nr in receipt.nativeResults {
             lines.append("  [native:\(nr.platform)] \(nr.status) (\(nr.reason)): \(nr.detail)")
+            for f in nr.findings {
+                let loc = f.cellId ?? (f.elementId.isEmpty ? "-" : f.elementId)
+                lines.append("    - [\(f.ruleId)] (\(f.confidence)/\(f.severity)) \(loc): \(f.message)")
+            }
         }
         for rem in receipt.remediation {
             lines.append("  hint: \(rem)")

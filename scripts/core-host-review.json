@@ -50,9 +50,9 @@
     "sha256": "df6b1501d44d7a60a296c07ee74db01c3772c28963dd7e31dbfdf22d12d9648e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Command syntax and help text including faber check, deprecated faber routes notice (#3524), and golden shell init flags (#3528).",
+    "reason": "Documents --host and Wave 2 native OS audit drivers on faber check (#3530).",
     "role": "presentation",
-    "sha256": "e60cdace92bf5a04253b61bf6f88292d47d08c953609d481925244f5d665e245"
+    "sha256": "ac6c9b33bc8c55a3900e00d9b1edf34a08d401e87a1cb1a699dfc982f2509f63"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs including faber check (#3524) and backward-compatible initShell routing (#3528).",
@@ -60,9 +60,9 @@
     "sha256": "b46f5baa26f4f3c89ca95ceb8c831c6ad7008a7a5d313315496490b321a7080c"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "CLI parser and orchestrator for faber check with cross-platform repo-relative suppression deduplication, honest post-execution coverageStatus/unmeasuredTiers, asset_gate.py, and Wave 2 native hook (#3524).",
+    "reason": "Dispatches faber check --native to WebNativeAuditDriver and AppleNativeAuditDriver, threads --host and --update-snapshots, and computes honest FULL/PARTIAL coverage (#3530).",
     "role": "adapter",
-    "sha256": "d0adc6f200c736f536d8f19c012c9e1dab925157022739d55dfb9e6d18a9f913"
+    "sha256": "cd67a681394c1ff9291853a0116d81191888c697cce702e43f3c82eb9a5ca3de"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
@@ -105,9 +105,9 @@
     "sha256": "d4795a7a86aff608cd66b05659acbcb01866a402134ffe03131f7846ce4967d3"
   },
   "Sources/FaberCLI/HIGCommands.swift": {
-    "reason": "Collects measurements, threads maxSuppressions/requireFull (incl. daemon RPC, Linux desktop suppressions, and fast mode), aggregates cross-platform suppression budgets before verdict finalization, preserves measured assets tier, and aligns appleDuplicates path arrays (#3524).",
+    "reason": "Harmonizes multi-platform plain-text header finding count with JSON totalFindings including aggregateFindings (#3530).",
     "role": "adapter",
-    "sha256": "26b6893b67e6cf2e2f6135bc88139df97238598b4d6603b6c60ba6913ec76b9e"
+    "sha256": "397300111963f28aac03b0ef59441e7368c10d685d7cb2a0772fce3a70ea2cb7"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -160,9 +160,9 @@
     "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
-    "reason": "Maps typed MCP arguments including faber_check (#3524) and faber_onboard project shell scaffolding flags (#3528).",
+    "reason": "Threads optional host argument in faber_check MCP command builder (#3530).",
     "role": "transport",
-    "sha256": "15c19848ce77859584fb9b8de583be7670ef0c6be4645060143152f7a0be60b7"
+    "sha256": "54f70d43d4097d94d8d062f0efc90cbc7319a6a741a13d8a8845de0abdbae040"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and dispatches faber_check alongside existing MCP tools (#3524).",
@@ -175,9 +175,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes 21-registered / 20-enabled MCP schemas including faber_check (#3524) and faber_onboard archetype/withShell/force (#3528).",
+    "reason": "Adds optional host property and Wave 2 native audit description on faber_check MCP schema (#3530).",
     "role": "transport",
-    "sha256": "9fa874c711b88d1dfda798ae006b84b9f279ffe417f98461ea2973282adb856f"
+    "sha256": "69ba4b1ee2b7d6cdfa3e7f8e9c7e48d01b62aa417b8f11fc3b227f5186495508"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -325,9 +325,9 @@
     "sha256": "b8448d35c040ff00de0409abecb26f09482a813969305432e8ea8f38a84c2005"
   },
   "Sources/FaberConformance/GuidelinesRegistry.swift": {
-    "reason": "Probes native resource paths, decodes catalogs and maps Swift text to Rust source, selection, rank and search functions.",
+    "reason": "Pure-Swift guidelines registry including typed behavioral_contracts parsing from guidelines/crosswalk.yaml (#3530).",
     "role": "adapter",
-    "sha256": "975655aec2f8e00d820f3a6bc75e53b331e5a6573b9791f2734da6cfee87c702"
+    "sha256": "985b04749e05dbd38f98b76d86758eba841bb763446708120b85f290462adaea"
   },
   "Sources/FaberConformance/HIGImmunityBridge.swift": {
     "reason": "Maps brief and asset commands to subprocesses.",
@@ -343,6 +343,11 @@
     "reason": "Finds native lock and project files, decodes rules and applies Rust source, era and binding decisions.",
     "role": "adapter",
     "sha256": "7d1d901b387bced433672a835ab0e9aa3ecd74eb223a4e5ddb987102e4dbda32"
+  },
+  "Sources/FaberConformance/SemanticTreeSnapshot.swift": {
+    "reason": "Canonical cross-OS semantic tree normalization, deterministic YAML emitter, structural diffing, and SEM-TREE-DIFF finding projection (#3530).",
+    "role": "adapter",
+    "sha256": "e5eb20ffcadb2e0fdfbf296116e1033cd3a2bc3d41baa0e5117722531218363b"
   },
   "Sources/FaberConformance/SpecHarvesterBridge.swift": {
     "reason": "Process invocation and typed output decoding for the spec harvester.",
@@ -1695,9 +1700,9 @@
     "sha256": "827d1fa16ed483336cfcfe7e531c7600d3820bfe0af17c1fc74b30f143b95de6"
   },
   "Sources/FaberRuntime/BehavioralParityHarness.swift": {
-    "reason": "Loads behavioral parity fixtures, validates crosswalk contract IDs, and delegates verdict/coverage math to core/ffi T2 kernels and LiveFlowRunner.",
+    "reason": "Tags synthetic pilot_journeys runs SYNTHETIC_FIXTURE_ONLY (verifiedForProduction=false) and evaluates real-app journey transcripts against parsed BehavioralContract invariants via T2-1 Rust kernel (#3530).",
     "role": "adapter",
-    "sha256": "e81322c6e14e277a8145700fb52e6d2d66d06be70dfd6b084af12d1c28b81f0a"
+    "sha256": "7eb58475ad765bb07f7e1b7ba78df73a84476619f4e8f0d1b003a9ad833cdb99"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes. Threads explicit per-request allowHostWindow into MacOSLiveAdapter.capture (#3409).",
@@ -1838,6 +1843,16 @@
     "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, vncPort/rdpPort bounds checking, physical device discovery, and reachability probing (#3096).",
     "role": "adapter",
     "sha256": "6964ca5a5412b3693d7333590da0784b3f177b9a50bc6ff7e6de7ba25bd7c29e"
+  },
+  "Sources/FaberRuntime/NativeAudit/AppleNativeAuditDriver.swift": {
+    "reason": "Isolated remote Mac mini Apple native audit driver (SSH-validated, refuses active workstation hijack, syncs via temp tar + SafeSubprocess stdin, parses xcodebuild JSON audit issues) (#3530).",
+    "role": "adapter",
+    "sha256": "e1cadafac38ce9f63e69aad053ea69ecca56827e2680082786e56f78789d79d8"
+  },
+  "Sources/FaberRuntime/NativeAudit/WebNativeAuditDriver.swift": {
+    "reason": "Thin SafeSubprocess wrapper over conformance/native_web_audit.py returning typed NativeAuditResult receipts with zero fake PASS (#3530).",
+    "role": "adapter",
+    "sha256": "ba46fcc0c4957fbe7daf9f163941fb4da967672b4cba149580ec4363730da75b"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",
@@ -2210,9 +2225,9 @@
     "sha256": "288838a619476efaf0018bcc9ec2b579570ef21d0472aa83664c7798db0c1b26"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Extracts Rust/GTK syntax facts (incl. embedded CSS) and project-declared token_prefixes for core toolkit and source rules (#3524).",
+    "reason": "Extracts Rust/GTK syntax facts (incl. embedded CSS) and project-declared token_prefixes with word-boundary matching (#3524, #3530).",
     "role": "adapter",
-    "sha256": "1f35dda080b2641b2dcf6ccd609db668e0ac9bcf89f9f2f188f05f45634b4701"
+    "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
   },
   "conformance/analyzers/swift_ast.py": {
     "reason": "Extracts Swift syntax, literals, call sites, sidebar-List chains, and project-declared token_prefixes for core source checks (#3524).",
@@ -2345,9 +2360,9 @@
     "sha256": "5ae878a1948dd0ee62c677c497faa29a649bf52484e1224bc206870f77e53e0e"
   },
   "conformance/grader.py": {
-    "reason": "Image and tree measurements for Rust obstacle, contrast, combination and grading results.",
+    "reason": "Image and tree measurements for Rust obstacle, contrast, combination, grading, and deterministic live visual/i18n detectors (#3530).",
     "role": "adapter",
-    "sha256": "44e7aa44ac02d59f5d5077212c2d31504816fec35e09ddd4a989b858289f31d3"
+    "sha256": "f329483f2642aa9026ddfa7aa8c8592288f0e9f1113bc0013fb8ec857116274e"
   },
   "conformance/guidelines.py": {
     "reason": "YAML extraction, pack catalog lookup and diagnostic rendering around the shared Rust identity and coverage decisions.",
@@ -2368,6 +2383,16 @@
     "reason": "Fixture and YAML edits following Rust candidate selection, probe and promotion rules.",
     "role": "adapter",
     "sha256": "1e77bcdaae207417aee79cabe73cb19013ee23ab299d4ab8be5ec4e11ba25f39"
+  },
+  "conformance/live_visual_detectors.py": {
+    "reason": "Deterministic live pixel/geometry/i18n detectors (VIS-BLANK-TILE, VIS-ICON-GEOMETRY, I18N-UNTRANSLATED-ZH) returning measured GraderFinding records (#3530).",
+    "role": "adapter",
+    "sha256": "23a73ef93efa1f79bd3a4410f81b5d53c886d0df285fb98b3dab801f310c6eb3"
+  },
+  "conformance/native_web_audit.py": {
+    "reason": "Loopback-contained headless Playwright + axe-core web native audit driver with semantic tree snapshots and honest UNMEASURED reporting (#3530).",
+    "role": "adapter",
+    "sha256": "6af3dcb1b762a1e5a41e27fb340ede2036b9183d95610acf8c3068168c434eff"
   },
   "conformance/provenance.py": {
     "reason": "Walks files, hashes and translates YAML and lock records into Rust schema decisions and reports.",
@@ -2393,6 +2418,11 @@
     "reason": "Dispatches the Rust phase sequence to native fixture, capture, evidence and reset operations, reporting Rust verdicts.",
     "role": "adapter",
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
+  },
+  "conformance/semantic_tree.py": {
+    "reason": "Stdlib-only cross-OS semantic tree normalizer (macOS AX + Playwright ariaSnapshot), canonical YAML emitter, and SEM-TREE-DIFF comparator (#3530).",
+    "role": "adapter",
+    "sha256": "6f6021e5836bdf808f1c20250b7c58e7ed3515d8421a2f9b91df2d2e01deaca9"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

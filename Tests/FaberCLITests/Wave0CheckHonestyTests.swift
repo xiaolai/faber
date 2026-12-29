@@ -188,7 +188,7 @@ struct Wave0CheckHonestyTests {
         #expect(receipt.assetResult == nil)
         #expect(receipt.nativeResults.count == 1)
         #expect(receipt.nativeResults[0].status == "UNMEASURED")
-        #expect(receipt.nativeResults[0].reason == "NOT_CONFIGURED")
+        #expect(["APPLE_PROJECT_MISSING", "NO_ISOLATED_RUNNER", "REMOTE_UNREACHABLE", "REMOTE_XCODE_MISSING"].contains(receipt.nativeResults[0].reason))
     }
 
     @Test("CLIParser parses faber audit --max-suppressions and --require-full")

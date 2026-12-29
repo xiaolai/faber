@@ -332,6 +332,7 @@ extension MCPServer {
         return .check(CheckCommand(
             directory: dir,
             platform: mappedPlatform,
+            host: MCPTransport.nonEmptyString(arguments["host"]),
             changedOnly: (try MCPTransport.strictBoolArg(arguments["changedOnly"], name: "changedOnly")) == true,
             noAssets: (try MCPTransport.strictBoolArg(arguments["noAssets"], name: "noAssets")) == true,
             native: (try MCPTransport.strictBoolArg(arguments["native"], name: "native")) == true,
