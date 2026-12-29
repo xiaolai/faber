@@ -45,6 +45,9 @@ catalog! {
         WHERE (status='running' OR (?3='1' AND status IN ('suspended','paused','unverified')))
           AND (?1 IS NULL OR target_id=?1) AND (?2 IS NULL OR platform=?2)
         ORDER BY rowid",
+    ("sessionById", 1) => c"SELECT session_id,target_id,platform,device,posture,capture_kind,epoch,status,manifest_path,
+               ram_reserved_bytes,disk_reserved_bytes FROM sessions
+        WHERE session_id=?1 AND status='running' LIMIT 1",
     ("suspendedRAM", 1) => c"SELECT ram_bytes FROM suspended_guests WHERE session_id=?",
     ("advanceEpoch", 2) => c"UPDATE sessions SET epoch=epoch+1,updated_at=?
         WHERE session_id=? AND status='running' RETURNING epoch",
@@ -350,7 +353,7 @@ fn catalog_matches_schema_and_binding_contract() {
         unsafe { sqlite3_open_v2(c":memory:".as_ptr(), &mut raw, 6, null()) },
         0
     );
-    let db = Connection(raw);
+    let db = Connection::new(raw, false);
     assert!(db.migrate(0) && db.migrate(2));
     for &(key, count) in ALL {
         let sql = lookup(key, count).unwrap();

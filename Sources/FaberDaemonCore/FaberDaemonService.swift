@@ -158,6 +158,7 @@ public final class FaberDaemonService: Sendable {
                 directory: router.paths.logsURL
             )
             _ = PlaywrightBridge.sweepStaleScripts()
+            router.media.scheduleShmPrune()
         } catch {
             FaberErrorLog.log(
                 level: .error,
@@ -1701,17 +1702,20 @@ final class DaemonRouter: Sendable {
         guard previewing.withLock({ $0.insert(id).inserted }) else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var failures = 0
+            var agentYields = 0
             while let self {
                 let shouldContinue: Bool = autoreleasepool {
-                    // Yield immediately to queued/active agent `act` or `inspect` RPCs.
+                    // Yield immediately to queued/active agent `act` or `inspect` RPCs with bounded backoff.
                     if self.hasActiveAgentRequest(id) {
-                        Thread.sleep(forTimeInterval: 0.05)
+                        agentYields = min(agentYields + 1, 5)
+                        Thread.sleep(forTimeInterval: min(0.25, 0.05 * Double(agentYields)))
                         return true
                     }
+                    agentYields = 0
                     do {
                         let sampled = try self.serialized(id) { () throws -> Bool? in
                             guard self.media.hasSubscribers(session: id), let sessions = self.runtime as? RuntimeSessions,
-                                  let current = try self.ledger.sessions().first(where: { $0.session == id }) else {
+                                  let current = try self.ledger.session(id) else {
                                 self.previewing.withLock { _ = $0.remove(id) }
                                 return nil
                             }

@@ -226,14 +226,15 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let command = RuntimeCommandSpec(
             executable: tool("Emulator", host: host),
             arguments: arguments,
-            environment: Self.emulatorLaunchEnvironment
+            environment: Self.emulatorLaunchEnvironment,
+            timeout: bootTimeoutSeconds
         )
         try startup.launch(command, detached: startSpec, host: host, executor: executor)
         let hideSession = (host == nil && executor is ProcessCommandExecutor)
             ? startup.launchedProcessIdentifier.map { pid in
                 HarmonyOSWindowHider.WatchSession(
                     pid: pid,
-                    timeout: nil,
+                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
                     keepWatching: true,
                     onOutcome: { outcome in
                         guard outcome.isFailure else { return }
@@ -619,7 +620,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let local = RuntimeCommandSpec(
             executable: "/bin/sh",
             arguments: ["-c", script],
-            environment: Self.emulatorLaunchEnvironment
+            environment: Self.emulatorLaunchEnvironment,
+            timeout: bootTimeoutSeconds
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

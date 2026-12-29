@@ -5,8 +5,12 @@ mod catalog;
 mod update;
 use super::faber_review_sql_v1;
 use faber_review_core::storage::{transact, Step};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
+
+const MAX_STMT_CACHE: usize = 128;
 
 type Handle = *mut c_void;
 type Cell = extern "C" fn(Handle, c_int, *const u8, c_int);
@@ -36,6 +40,8 @@ extern "C" {
         tail: *mut *const c_char,
     ) -> c_int;
     fn sqlite3_finalize(stmt: Handle) -> c_int;
+    fn sqlite3_reset(stmt: Handle) -> c_int;
+    fn sqlite3_clear_bindings(stmt: Handle) -> c_int;
     fn sqlite3_bind_parameter_count(stmt: Handle) -> c_int;
     fn sqlite3_bind_null(stmt: Handle, i: c_int) -> c_int;
     fn sqlite3_bind_text(
@@ -53,10 +59,26 @@ extern "C" {
     fn sqlite3_errmsg(db: Handle) -> *const c_char;
     fn sqlite3_changes(db: Handle) -> c_int;
 }
-struct Connection(Handle);
+struct Connection(Handle, RefCell<HashMap<CString, Statement>>, bool);
+impl Connection {
+    fn new(handle: Handle, read_only: bool) -> Self {
+        Self(handle, RefCell::new(HashMap::new()), read_only)
+    }
+}
 impl Drop for Connection {
     fn drop(&mut self) {
+        // Finalize all cached prepared statements strictly before closing the SQLite handle.
+        self.1.get_mut().clear();
         unsafe {
+            if !self.2 {
+                let _ = sqlite3_exec(
+                    self.0,
+                    c"PRAGMA wal_checkpoint(TRUNCATE)".as_ptr(),
+                    None,
+                    null_mut(),
+                    null_mut(),
+                );
+            }
             sqlite3_close(self.0);
         }
     }
@@ -66,6 +88,28 @@ impl Drop for Statement {
     fn drop(&mut self) {
         unsafe {
             sqlite3_finalize(self.0);
+        }
+    }
+}
+struct CachedStmt<'a> {
+    conn: &'a Connection,
+    sql: &'a CStr,
+    stmt: Option<Statement>,
+}
+impl Drop for CachedStmt<'_> {
+    fn drop(&mut self) {
+        let Some(stmt) = self.stmt.take() else {
+            return;
+        };
+        // Reset and clear SQLITE_STATIC bindings before returning the statement to the cache
+        // so borrowed slices can never outlive `query()`.
+        unsafe {
+            sqlite3_reset(stmt.0);
+            sqlite3_clear_bindings(stmt.0);
+        }
+        let mut cache = self.conn.1.borrow_mut();
+        if cache.len() < MAX_STMT_CACHE && !cache.contains_key(self.sql) {
+            cache.insert(self.sql.to_owned(), stmt);
         }
     }
 }
@@ -109,15 +153,27 @@ impl Connection {
         lengths: &[i32],
         mut visit: impl FnMut(i32, Option<&[u8]>),
     ) -> bool {
-        let mut raw = null_mut();
-        // SQLITE_STATIC is safe because 'bytes' is borrowed through finalize.
+        // SQLITE_STATIC is safe because 'bytes' is borrowed until CachedStmt resets & clears bindings.
         unsafe {
-            if sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut raw, null_mut()) != 0
-                || raw.is_null()
-            {
-                return false;
-            }
-            let _stmt = Statement(raw);
+            let cached = self.1.borrow_mut().remove(sql);
+            let stmt = match cached {
+                Some(s) => s,
+                None => {
+                    let mut raw = null_mut();
+                    if sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut raw, null_mut()) != 0
+                        || raw.is_null()
+                    {
+                        return false;
+                    }
+                    Statement(raw)
+                }
+            };
+            let raw = stmt.0;
+            let _guard = CachedStmt {
+                conn: self,
+                sql,
+                stmt: Some(stmt),
+            };
             if sqlite3_bind_parameter_count(raw) as usize != lengths.len() {
                 return false;
             }
@@ -256,7 +312,7 @@ pub unsafe extern "C" fn faber_sql_open_v1(path: *const c_char, kind: u32) -> Ha
         if handle.is_null() {
             return null_mut();
         }
-        let db = Connection(handle);
+        let db = Connection::new(handle, true);
         if rc != 0
             || unsafe { sqlite3_busy_timeout(handle, 5000) } != 0
             || !db.exec(c"PRAGMA query_only=ON; PRAGMA foreign_keys=ON;")
@@ -271,15 +327,17 @@ pub unsafe extern "C" fn faber_sql_open_v1(path: *const c_char, kind: u32) -> Ha
     if handle.is_null() {
         return null_mut();
     }
-    let db = Connection(handle);
+    let db = Connection::new(handle, false);
     if rc != 0
         || unsafe { sqlite3_busy_timeout(handle, 5000) } != 0
         || db.first(c"PRAGMA journal_mode=WAL") != Some(Some(b"wal".to_vec()))
-        || !db.exec(c"PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
+        || !db.exec(c"PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=4194304;")
         || db.transaction(|| db.migrate(kind)) != 1
     {
         return null_mut();
     }
+    db.1.borrow_mut().clear();
+    let _ = db.exec(c"PRAGMA wal_checkpoint(TRUNCATE);");
     Box::into_raw(Box::new(db)).cast()
 }
 /// # Safety
@@ -669,6 +727,43 @@ mod tests {
     fn null_handle_guards_for_error_and_changes() {
         assert!(unsafe { faber_sql_error_v1(null_mut()) }.is_null());
         assert_eq!(unsafe { faber_sql_changes_v1(null_mut()) }, 0);
+    }
+
+    #[test]
+    fn journal_size_limit_stmt_cache_and_wal_checkpoint() {
+        let file = Fixture::new();
+        let db = file.open(0);
+        assert_eq!(
+            db.first(c"PRAGMA journal_size_limit"),
+            Some(Some(b"4194304".to_vec()))
+        );
+        // Repeated identical SQL reuses the cached prepared statement without leaking across drop.
+        assert!(db.exec(c"CREATE TABLE cache_probe(k TEXT PRIMARY KEY, v TEXT)"));
+        let insert_sql = c"INSERT INTO cache_probe(k, v) VALUES (?, ?)";
+        let select_sql = c"SELECT v FROM cache_probe WHERE k = ?";
+        for i in 0..5 {
+            let k = format!("k{i}");
+            let v = format!("val{i}");
+            let payload = [k.as_bytes(), v.as_bytes()].concat();
+            assert!(db.query(insert_sql, &payload, &[k.len() as i32, v.len() as i32], |_, _| {}));
+        }
+        assert!(db.1.borrow().contains_key(insert_sql));
+        let mut fetched = Vec::new();
+        assert!(db.query(select_sql, b"k3", &[2], |_, cell| {
+            fetched.push(cell.map(<[u8]>::to_vec));
+        }));
+        assert_eq!(fetched, vec![Some(b"val3".to_vec())]);
+        assert!(db.1.borrow().contains_key(select_sql));
+        // Clean drop clears stmt_cache before sqlite3_close and checkpoints WAL cleanly.
+        drop(db);
+        let wal_path = std::path::PathBuf::from(format!("{}-wal", file.0.to_str().unwrap()));
+        if let Ok(meta) = std::fs::metadata(&wal_path) {
+            assert_eq!(meta.len(), 0);
+        }
+        assert_eq!(
+            file.open(0).first(c"SELECT COUNT(*) FROM cache_probe"),
+            Some(Some(b"5".to_vec()))
+        );
     }
 }
 mod services;

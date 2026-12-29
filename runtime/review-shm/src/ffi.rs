@@ -2,7 +2,7 @@
 //!
 //! Host Swift code owns all buffers and invokes these functions via `Sources/FaberShm/include/FaberShm.h`.
 
-use crate::cas::{B3tMerkleTree, CasStore, B3T_LEAF_BYTES};
+use crate::cas::{configured_max_bytes, B3tMerkleTree, CasStore, B3T_LEAF_BYTES};
 use crate::ring::SpscRing;
 use faber_review_core::universal::{CasPublishState, RingCommitAction};
 use review_blade_abi::{Fbc2FrameHeader, Fbm2Slot, FrameAcceptStatus, FBC2_HEADER_BYTES};
@@ -273,6 +273,24 @@ pub unsafe extern "C" fn faber_shm_cas_publish_frame_v1(
     out_sha256: *mut u8,
     out_dedup: *mut u8,
 ) -> i32 {
+    faber_shm_cas_publish_frame_ext_v1(cas, bytes, len, write_b3t, true, out_sha256, out_dedup)
+}
+
+/// Extended CAS publish allowing callers to skip `fsync` + dir sync (`durable = false`)
+/// for ephemeral `.sampledPreview` frames while preserving full durability for settled frames.
+///
+/// # Safety
+/// `cas`, `out_sha256`, and `out_dedup` must be non-null; `bytes` must be valid for `len` bytes when `len > 0`.
+#[no_mangle]
+pub unsafe extern "C" fn faber_shm_cas_publish_frame_ext_v1(
+    cas: *const FaberShmCas,
+    bytes: *const u8,
+    len: usize,
+    write_b3t: bool,
+    durable: bool,
+    out_sha256: *mut u8,
+    out_dedup: *mut u8,
+) -> i32 {
     if cas.is_null() || out_sha256.is_null() || out_dedup.is_null() || (len > 0 && bytes.is_null())
     {
         return FABER_SHM_ERR_NULL;
@@ -286,7 +304,7 @@ pub unsafe extern "C" fn faber_shm_cas_publish_frame_v1(
         } else {
             slice::from_raw_parts(bytes, len)
         };
-        let res = match (&*cas).store.publish_bytes(data, write_b3t) {
+        let res = match (&*cas).store.publish_bytes_with_durability(data, write_b3t, durable) {
             Ok(r) => r,
             Err(_) => return FABER_SHM_ERR_IO,
         };
@@ -295,6 +313,38 @@ pub unsafe extern "C" fn faber_shm_cas_publish_frame_v1(
         0
     }))
     .unwrap_or(FABER_SHM_ERR_PANIC)
+}
+
+/// Returns the configured CAS byte cap (`FABER_REVIEW_SHM_MAX_BYTES`, default 512 MiB).
+#[no_mangle]
+pub extern "C" fn faber_shm_cas_default_max_bytes_v1() -> u64 {
+    configured_max_bytes()
+}
+
+/// Prunes oldest unpinned `sha256/*` blobs and matching `.b3t` sidecars down to `max_bytes`.
+/// Writes reclaimed bytes to `out_reclaimed_bytes` when non-null. Returns `0` on success.
+///
+/// # Safety
+/// `cas` must be non-null; `out_reclaimed_bytes` may be null or a valid writable pointer.
+#[no_mangle]
+pub unsafe extern "C" fn faber_shm_cas_prune_v1(
+    cas: *const FaberShmCas,
+    max_bytes: u64,
+    out_reclaimed_bytes: *mut u64,
+) -> i32 {
+    if cas.is_null() {
+        return FABER_SHM_ERR_NULL;
+    }
+    catch_ffi(|| {
+        let stats = match (&*cas).store.prune(max_bytes) {
+            Ok(s) => s,
+            Err(_) => return FABER_SHM_ERR_IO,
+        };
+        if !out_reclaimed_bytes.is_null() {
+            *out_reclaimed_bytes = stats.reclaimed_bytes;
+        }
+        0
+    })
 }
 
 /// Reads a bounded byte range `[offset, offset + len)` from the immutable CAS object identified by `sha256`.

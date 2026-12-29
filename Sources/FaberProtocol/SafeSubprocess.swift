@@ -401,6 +401,112 @@ public enum SafeSubprocess {
         }
     }
 
+    /// Streams stdout of `producer` directly into stdin of `consumer` via a POSIX pipe
+    /// with bounded stderr draining, finite timeout, and deterministic cleanup of both children.
+    public static func runPipeline(
+        producerExecutable: URL,
+        producerArguments: [String],
+        consumerExecutable: URL,
+        consumerArguments: [String],
+        timeout: TimeInterval,
+        gracePeriod: TimeInterval = 0.5,
+        stderrTailBytes: Int = defaultStderrTailBytes,
+        stderrRedactor: (@Sendable (String) -> String)? = nil
+    ) throws -> (producerExit: Int32, consumerExit: Int32, timedOut: Bool, stderrTail: String?) {
+        let streamPipe = Pipe()
+        let prodErrPipe = Pipe()
+        let consErrPipe = Pipe()
+
+        let producer = Process()
+        producer.executableURL = producerExecutable
+        producer.arguments = producerArguments
+        producer.standardInput = FileHandle.nullDevice
+        producer.standardOutput = streamPipe
+        producer.standardError = prodErrPipe
+
+        let consumer = Process()
+        consumer.executableURL = consumerExecutable
+        consumer.arguments = consumerArguments
+        consumer.standardInput = streamPipe
+        consumer.standardOutput = FileHandle.nullDevice
+        consumer.standardError = consErrPipe
+
+        var prodErrClosed = false
+        var consErrClosed = false
+        var streamReadClosed = false
+        var streamWriteClosed = false
+        defer {
+            if !streamWriteClosed { try? streamPipe.fileHandleForWriting.close() }
+            if !streamReadClosed { try? streamPipe.fileHandleForReading.close() }
+            if !prodErrClosed { try? prodErrPipe.fileHandleForReading.close() }
+            if !consErrClosed { try? consErrPipe.fileHandleForReading.close() }
+            try? prodErrPipe.fileHandleForWriting.close()
+            try? consErrPipe.fileHandleForWriting.close()
+        }
+
+        let prodErrState = DrainState(captureFull: false, maxBytes: 0, tailMaxBytes: stderrTailBytes)
+        let consErrState = DrainState(captureFull: false, maxBytes: 0, tailMaxBytes: stderrTailBytes)
+        let drainGroup = DispatchGroup()
+
+        do {
+            try consumer.run()
+        } catch {
+            throw SafeSubprocessError.launchFailed(executable: consumerExecutable.path, reason: error.localizedDescription)
+        }
+        do {
+            try producer.run()
+        } catch {
+            _ = terminateAndReap(consumer, gracePeriod: gracePeriod)
+            throw SafeSubprocessError.launchFailed(executable: producerExecutable.path, reason: error.localizedDescription)
+        }
+
+        // Close parent copies of stream pipe FDs so EOF propagates to consumer as soon as producer exits.
+        try? streamPipe.fileHandleForWriting.close()
+        streamWriteClosed = true
+        try? streamPipe.fileHandleForReading.close()
+        streamReadClosed = true
+        try? prodErrPipe.fileHandleForWriting.close()
+        try? consErrPipe.fileHandleForWriting.close()
+
+        startDrain(fd: prodErrPipe.fileHandleForReading.fileDescriptor, state: prodErrState, group: drainGroup)
+        startDrain(fd: consErrPipe.fileHandleForReading.fileDescriptor, state: consErrState, group: drainGroup)
+
+        let timeoutMs = clampedMillis(timeout, defaultSeconds: 120.0)
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
+        var timedOut = false
+        while producer.isRunning || consumer.isRunning {
+            if ContinuousClock.now >= deadline {
+                timedOut = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        let prodExit: Int32
+        let consExit: Int32
+        if timedOut {
+            prodExit = terminateAndReap(producer, gracePeriod: gracePeriod)
+            consExit = terminateAndReap(consumer, gracePeriod: gracePeriod)
+        } else {
+            prodExit = producer.isRunning ? terminateAndReap(producer, gracePeriod: gracePeriod) : producer.terminationStatus
+            consExit = consumer.isRunning ? terminateAndReap(consumer, gracePeriod: gracePeriod) : consumer.terminationStatus
+        }
+
+        prodErrState.requestStop()
+        consErrState.requestStop()
+        _ = drainGroup.wait(timeout: .now() + .milliseconds(500))
+        try? prodErrPipe.fileHandleForReading.close()
+        prodErrClosed = true
+        try? consErrPipe.fileHandleForReading.close()
+        consErrClosed = true
+
+        let prodTail = String(decoding: prodErrState.snapshot().tail, as: UTF8.self)
+        let consTail = String(decoding: consErrState.snapshot().tail, as: UTF8.self)
+        let combinedTail = [prodTail, consTail].filter { !$0.isEmpty }.joined(separator: " | ")
+        let redacted = combinedTail.isEmpty ? nil : (stderrRedactor?(combinedTail) ?? combinedTail)
+        return (prodExit, consExit, timedOut, redacted)
+    }
+
     private static func startDrain(fd: Int32, state: DrainState, group: DispatchGroup) {
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {

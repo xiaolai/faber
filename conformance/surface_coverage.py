@@ -72,6 +72,16 @@ WEB_ATTR_ID_RE = re.compile(
 )
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 HTML_SCRIPT_RE = re.compile(r"(<script\b[^>]*>)(.*?)(</script\s*>)", re.IGNORECASE | re.DOTALL)
+_JSX_ATTR_PREFIX_RE = re.compile(r"\b(?:role|popover|id|data-testid|aria-label|class|className)\s*=\s*$")
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
+_NON_ALNUM_SPLIT_RE = re.compile(r"[^a-zA-Z0-9]+")
+_SLUG_CLEAN_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+_SLUG_CLEAN_DOTS_RE = re.compile(r"[^a-zA-Z0-9_.-]+")
+_BINDING_PREFIX_RE = re.compile(
+    r"^(?:isShowing|show|isPresenting|present|presented|isOpen|open|isVisible|is|has)(?=[A-Z])"
+)
+_LIST_SELECTION_RE = re.compile(r"\bselection\s*:")
+_C_STRING_RE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
 
 _SWIFT_LAYOUT_CONTAINERS = frozenset({
     "VStack", "HStack", "ZStack", "NavigationStack", "NavigationView",
@@ -92,45 +102,24 @@ _WORKSPACE_ROUTE_KEYWORDS = frozenset({"home", "workspace", "player", "library",
 
 
 def _blank_preserving_newlines(text: str) -> str:
+    if "\n" not in text:
+        return " " * len(text)
     return "".join("\n" if ch == "\n" else " " for ch in text)
+
+
+def _blank_string_match(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    if len(raw) >= 2:
+        quote = raw[0]
+        return quote + _blank_preserving_newlines(raw[1:-1]) + quote
+    return _blank_preserving_newlines(raw)
 
 
 def _strip_c_strings_preserving_newlines(code: str) -> str:
     """Replace string literal contents with spaces while keeping newlines intact."""
-    out: List[str] = []
-    i = 0
-    n = len(code)
-    while i < n:
-        ch = code[i]
-        if ch == '"' and code[i : i + 3] == '"""':
-            end = code.find('"""', i + 3)
-            if end == -1:
-                out.append(_blank_preserving_newlines(code[i:]))
-                break
-            out.append('"' + _blank_preserving_newlines(code[i + 1 : end + 2]) + '"')
-            i = end + 3
-            continue
-        if ch in ('"', "'", "`"):
-            quote = ch
-            out.append(quote)
-            i += 1
-            while i < n:
-                c = code[i]
-                if c == "\\" and i + 1 < n:
-                    out.append(" " if c != "\n" else "\n")
-                    out.append(" " if code[i + 1] != "\n" else "\n")
-                    i += 2
-                    continue
-                if c == quote:
-                    out.append(quote)
-                    i += 1
-                    break
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    if '"' not in code and "'" not in code and "`" not in code:
+        return code
+    return _C_STRING_RE.sub(_blank_string_match, code)
 
 
 def _strip_js_comments_and_strings(source: str, *, keep_jsx_attr_strings: bool = True) -> str:
@@ -142,13 +131,12 @@ def _strip_js_comments_and_strings(source: str, *, keep_jsx_attr_strings: bool =
     out: List[str] = []
     i = 0
     n = len(no_comments)
-    attr_re = re.compile(r"\b(?:role|popover|id|data-testid|aria-label|class|className)\s*=\s*$")
     while i < n:
         ch = no_comments[i]
         if ch in ('"', "'", "`"):
             quote = ch
             tail = "".join(out[-24:])
-            preserve = quote in ('"', "'") and bool(attr_re.search(tail))
+            preserve = quote in ('"', "'") and bool(_JSX_ATTR_PREFIX_RE.search(tail))
             out.append(quote)
             i += 1
             while i < n:
@@ -187,8 +175,8 @@ def _strip_html(source: str) -> str:
 
 
 def _split_tokens(raw: str) -> List[str]:
-    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", raw)
-    return [tok for tok in re.split(r"[^a-zA-Z0-9]+", spaced.lower()) if tok]
+    spaced = _CAMEL_SPLIT_RE.sub(r"\1 \2", raw)
+    return [tok for tok in _NON_ALNUM_SPLIT_RE.split(spaced.lower()) if tok]
 
 
 def _distinctive_tokens(raw: str) -> Set[str]:
@@ -196,16 +184,16 @@ def _distinctive_tokens(raw: str) -> Set[str]:
 
 
 def _slug_name(raw: str, fallback: str, *, keep_dots: bool = False) -> str:
-    pattern = r"[^a-zA-Z0-9_.-]+" if keep_dots else r"[^a-zA-Z0-9_-]+"
-    cleaned = re.sub(pattern, "-", raw.strip()).strip("-_.").lower()
+    cleaner = _SLUG_CLEAN_DOTS_RE if keep_dots else _SLUG_CLEAN_RE
+    cleaned = cleaner.sub("-", raw.strip()).strip("-_.").lower()
     if not cleaned:
-        cleaned = re.sub(pattern, "-", fallback.strip()).strip("-_.").lower()
+        cleaned = cleaner.sub("-", fallback.strip()).strip("-_.").lower()
     return cleaned or "unnamed"
 
 
 def _strip_binding_prefix(name: str) -> str:
     parts = name.split(".")
-    tail = re.sub(r"^(?:isShowing|show|isPresenting|present|presented|isOpen|open|isVisible|is|has)(?=[A-Z])", "", parts[-1])
+    tail = _BINDING_PREFIX_RE.sub("", parts[-1])
     if len(parts) > 1:
         parts[-1] = parts[-1]
         return ".".join(parts)
@@ -220,10 +208,9 @@ def _extract_enclosing_struct(code: str, offset: int, fallback: str) -> str:
 
 
 def _extract_swift_struct_bodies(swift_sources: Sequence[Tuple[Path, str, str]]) -> Dict[str, str]:
-    """Index Swift `struct Name: View { ... }` bodies (comment-stripped) for 1-hop Settings lookup."""
+    """Index Swift `struct Name: View { ... }` bodies (already comment-stripped) for 1-hop Settings lookup."""
     bodies: Dict[str, str] = {}
-    for _, _, source in swift_sources:
-        no_comments = strip_c_comments(source, nested_block=True)
+    for _, _, no_comments in swift_sources:
         for m in SWIFT_STRUCT_RE.finditer(no_comments):
             brace_idx = m.end() - 1
             try:
@@ -301,10 +288,9 @@ def _extract_swift_presentation_name(
 def _discover_swift_surfaces(
     fpath: Path,
     rel_path: str,
-    source: str,
+    no_comments: str,
     struct_bodies: Dict[str, str],
 ) -> List[Dict[str, Any]]:
-    no_comments = strip_c_comments(source, nested_block=True)
     stripped = _strip_c_strings_preserving_newlines(no_comments)
     stem = fpath.stem
     surfaces: List[Dict[str, Any]] = []
@@ -356,8 +342,8 @@ def _discover_swift_surfaces(
                     if hop_tabs:
                         tab_names = [(lbl, brace_idx + off) for lbl, off in hop_tabs]
                         break
-                    # Check `.tabItem` without literal label
-                    hop_items = list(SWIFT_TAB_ITEM_RE.finditer(strip_c_comments(target_body, nested_block=True)))
+                    # Check `.tabItem` without literal label (target_body is already comment-stripped)
+                    hop_items = list(SWIFT_TAB_ITEM_RE.finditer(target_body))
                     if hop_items:
                         tab_names = [(f"tab-{idx}", m.start()) for idx, _ in enumerate(hop_items, start=1)]
                         break
@@ -376,7 +362,7 @@ def _discover_swift_surfaces(
         _add("split", _extract_enclosing_struct(stripped, m.start(), stem), m.start())
 
     for call in extract_balanced_calls(stripped, {"List"}):
-        if re.search(r"\bselection\s*:", call.args_text):
+        if _LIST_SELECTION_RE.search(call.args_text):
             owner = _extract_enclosing_struct(stripped, stripped.find(call.raw), stem)
             surfaces.append({
                 "id": f"list:{_slug_name(owner, stem)}",
@@ -626,7 +612,7 @@ def scan_surface_coverage(
         except ValueError:
             rel_path = fpath.name
         if ext == ".swift":
-            swift_sources.append((fpath, rel_path, source))
+            swift_sources.append((fpath, rel_path, strip_c_comments(source, nested_block=True)))
         else:
             web_sources.append((fpath, rel_path, source))
 
@@ -634,8 +620,8 @@ def scan_surface_coverage(
     discovered: List[Dict[str, Any]] = []
     seen_ids: Set[str] = set()
 
-    for fpath, rel_path, source in swift_sources:
-        for item in _discover_swift_surfaces(fpath, rel_path, source, struct_bodies):
+    for fpath, rel_path, no_comments in swift_sources:
+        for item in _discover_swift_surfaces(fpath, rel_path, no_comments, struct_bodies):
             if item["id"] in seen_ids:
                 continue
             seen_ids.add(item["id"])

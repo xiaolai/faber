@@ -77,6 +77,9 @@ def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper
         stale.write_bytes(b"unsupported executable")
         return stale
 
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.delenv("FABER_CONFORMANCE_BIN", raising=False)
+    monkeypatch.setenv("FABER_ALLOW_RUNTIME_CARGO_BUILD", "1")
     monkeypatch.setattr(core_adapter, "_build", build)
     snapshot = Path(core_adapter.command(tmp_path)[0])
     assert snapshot.parent.name == hashlib.sha256(helper.read_bytes()).hexdigest()
@@ -113,6 +116,9 @@ def test_worker_survives_concurrent_relink(tmp_path, helper, monkeypatch):
             shutil.copy2(helper, artifact)
         return artifact
 
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.delenv("FABER_CONFORMANCE_BIN", raising=False)
+    monkeypatch.setenv("FABER_ALLOW_RUNTIME_CARGO_BUILD", "1")
     monkeypatch.setattr(core_adapter, "_build", relink)
     command = core_adapter.command(tmp_path)
     assert len(calls) == 2
@@ -120,3 +126,30 @@ def test_worker_survives_concurrent_relink(tmp_path, helper, monkeypatch):
     response = subprocess.check_output([*command, "grade", "--json"], text=True,
                                        input="test-file 1 0 0 0\n")
     assert json.loads(response) is True
+
+
+def test_prebuilt_binary_used_without_runtime_cargo_build(tmp_path, helper, monkeypatch):
+    manifest = tmp_path / "core/conformance/Cargo.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    prebuilt = tmp_path / "core/target/debug/faber-conformance"
+    prebuilt.parent.mkdir(parents=True)
+    shutil.copy2(helper, prebuilt)
+    monkeypatch.delenv("FABER_CONFORMANCE_BIN", raising=False)
+    monkeypatch.delenv("FABER_ALLOW_RUNTIME_CARGO_BUILD", raising=False)
+    monkeypatch.setattr(core_adapter, "_build", lambda *_: pytest.fail("unexpected Cargo build"))
+    core_adapter.command.cache_clear()
+    assert core_adapter.command(tmp_path) == (str(prebuilt),)
+
+
+def test_missing_prebuilt_refuses_runtime_cargo_build_by_default(tmp_path, monkeypatch):
+    manifest = tmp_path / "core/conformance/Cargo.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.delenv("FABER_CONFORMANCE_BIN", raising=False)
+    monkeypatch.delenv("FABER_ALLOW_RUNTIME_CARGO_BUILD", raising=False)
+    monkeypatch.setattr(core_adapter, "_build", lambda *_: pytest.fail("unexpected Cargo build"))
+    core_adapter.command.cache_clear()
+    with pytest.raises(FileNotFoundError, match="FABER_ALLOW_RUNTIME_CARGO_BUILD"):
+        core_adapter.command(tmp_path)

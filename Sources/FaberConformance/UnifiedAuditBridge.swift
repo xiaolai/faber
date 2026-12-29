@@ -334,6 +334,8 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
 /// Options passed to `conformance/audit.py`.
 public struct UnifiedAuditOptions: Hashable, Sendable {
     public let targetPath: URL?
+    public let sourcePaths: [URL]?
+    public let skipSurfaceCoverage: Bool
     public let inspectJSONURL: URL?
     public let bundleDirectory: URL?
     public let imageURL: URL?
@@ -356,6 +358,8 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
 
     public init(
         targetPath: URL? = nil,
+        sourcePaths: [URL]? = nil,
+        skipSurfaceCoverage: Bool = false,
         inspectJSONURL: URL? = nil,
         bundleDirectory: URL? = nil,
         imageURL: URL? = nil,
@@ -377,6 +381,8 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         authorFamily: String? = nil
     ) {
         self.targetPath = targetPath
+        self.sourcePaths = sourcePaths
+        self.skipSurfaceCoverage = skipSurfaceCoverage
         self.inspectJSONURL = inspectJSONURL
         self.bundleDirectory = bundleDirectory
         self.imageURL = imageURL
@@ -416,7 +422,10 @@ public struct UnifiedAuditBridge: Sendable {
         )
     }
 
-    public func run(options: UnifiedAuditOptions) throws -> UnifiedAuditReceipt {
+    public func run(
+        options: UnifiedAuditOptions,
+        environmentOverrides: [String: String] = [:]
+    ) throws -> UnifiedAuditReceipt {
         var args: [String] = [
             "--platform", options.platform.guidelinesKey,
             "--json",
@@ -455,6 +464,14 @@ public struct UnifiedAuditBridge: Sendable {
         if options.includeInferred { args.append("--include-inferred") }
         if let targetPath = options.targetPath {
             args.append(contentsOf: ["--target", targetPath.path])
+        }
+        if let sourcePaths = options.sourcePaths {
+            for sp in sourcePaths {
+                args.append(contentsOf: ["--source-paths", sp.path])
+            }
+        }
+        if options.skipSurfaceCoverage {
+            args.append("--skip-surface-coverage")
         }
         if let inspectJSONURL = options.inspectJSONURL {
             args.append(contentsOf: ["--geometry-json", inspectJSONURL.path])
@@ -496,7 +513,11 @@ public struct UnifiedAuditBridge: Sendable {
             args.append(contentsOf: ["--author-family", authorFamily])
         }
 
-        let output = try runner.run(scriptName: "audit.py", arguments: args)
+        let output = try runner.run(
+            scriptName: "audit.py",
+            arguments: args,
+            environmentOverrides: environmentOverrides
+        )
         guard !output.stdout.isEmpty else {
             throw ConformanceBridgeError.executionFailed(
                 script: "audit.py",

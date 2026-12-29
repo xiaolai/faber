@@ -147,16 +147,26 @@ public final class SQLiteLedger: @unchecked Sendable {
                          includeSuspended: Bool = false) throws -> [Session] {
         try lock.withLock {
             let rows = try query(.sessions, [targetId, platform?.rawValue, includeSuspended ? "1" : "0"])
-            return try rows.map { row in
-                guard let id = row[0], let targetId = row[1], let platform = row[2].flatMap(FaberPlatform.init),
-                      let kind = row[5].flatMap(CaptureKind.init), let epoch = row[6].flatMap(UInt64.init),
-                      let status = row[7], let ram = row[9].flatMap(UInt64.init),
-                      let disk = row[10].flatMap(UInt64.init) else { throw Failure.corruptRecord }
-                return Session(session: id, targetId: targetId, platform: platform, device: row[3], posture: row[4],
-                               captureKind: kind, epoch: epoch, status: status, manifestPath: row[8],
-                               ramReservedBytes: ram, diskReservedBytes: disk)
-            }
+            return try rows.map(Self.decodeSessionRow)
         }
+    }
+
+    /// Single-row primary-key lookup avoiding full `sessions()` scans on preview ticks.
+    public func session(_ id: String) throws -> Session? {
+        try lock.withLock {
+            guard let row = try query(.sessionById, [id]).first else { return nil }
+            return try Self.decodeSessionRow(row)
+        }
+    }
+
+    private static func decodeSessionRow(_ row: [String?]) throws -> Session {
+        guard let id = row[0], let targetId = row[1], let platform = row[2].flatMap(FaberPlatform.init),
+              let kind = row[5].flatMap(CaptureKind.init), let epoch = row[6].flatMap(UInt64.init),
+              let status = row[7], let ram = row[9].flatMap(UInt64.init),
+              let disk = row[10].flatMap(UInt64.init) else { throw Failure.corruptRecord }
+        return Session(session: id, targetId: targetId, platform: platform, device: row[3], posture: row[4],
+                       captureKind: kind, epoch: epoch, status: status, manifestPath: row[8],
+                       ramReservedBytes: ram, diskReservedBytes: disk)
     }
 
     /// The daemon has just acquired both sockets. Keep durable identities and

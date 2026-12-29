@@ -1,7 +1,8 @@
-import FaberRust
 import CryptoKit
 import FaberConformance
+import FaberRust
 import Foundation
+import Synchronization
 
 public struct StateMatrixCellReceipt: Codable, Equatable, Hashable, Sendable {
     public let cellId: String
@@ -159,7 +160,7 @@ public struct CaptureMatrixRunner: Sendable {
         verifyVisual: Bool = false,
         sessionIds: [LivePlatform: String] = [:],
         source: String = "cli",
-        navigate: (RouteManifest, String, LivePlatform, LiveTheme?, String?, String?, String?, Int?, String?, String?, String?, Bool, String?, String) throws -> LiveActionReceipt
+        navigate: @escaping @Sendable (RouteManifest, String, LivePlatform, LiveTheme?, String?, String?, String?, Int?, String?, String?, String?, Bool, String?, String) throws -> LiveActionReceipt
     ) throws -> LiveCaptureMatrixReport {
         // Refuse direct session/wall writes BEFORE running any target navigations while faberd holds writer.lock.
         if source != "studio" {
@@ -182,13 +183,16 @@ public struct CaptureMatrixRunner: Sendable {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let resolvedThemes = themes.isEmpty ? [LiveTheme.light] : themes
 
-        var captures: [LiveCaptureReceipt] = []
-        var matrixCells: [StateMatrixCellReceipt] = []
-        var errors: [String] = []
-        var platformFailureDetails: [(platform: LivePlatform, message: String)] = []
+        struct PlatformOutcome: Sendable {
+            var planned: UInt64 = 0
+            var captures: [LiveCaptureReceipt] = []
+            var matrixCells: [StateMatrixCellReceipt] = []
+            var errors: [String] = []
+            var platformFailureDetails: [(platform: LivePlatform, message: String)] = []
+        }
 
-        var planned: UInt64 = 0
-        for platform in platforms {
+        let executePlatform: @Sendable (LivePlatform) throws -> PlatformOutcome = { platform in
+            var outcome = PlatformOutcome()
             let allowed: [UInt8] = targetRoutes.map { $0.platforms.contains(platform) ? 1 : 0 }
             let capacity = allowed.count.multipliedReportingOverflow(by: resolvedThemes.count)
             guard !capacity.overflow else { throw LiveRuntimeError.invalidInput("Capture matrix is too large.") }
@@ -196,21 +200,22 @@ public struct CaptureMatrixRunner: Sendable {
             let count = faber_observe_plan_v1(allowed, allowed.count, resolvedThemes.count, &plan, capacity.partialValue)
             guard faber_observe_capture_count_v1(!platforms.isEmpty, count > 0, !resolvedThemes.isEmpty) else {
                 let detail = "No selected route is declared for \(platform.rawValue)."
-                errors.append(detail)
-                platformFailureDetails.append((platform, detail))
-                continue
+                outcome.errors.append(detail)
+                outcome.platformFailureDetails.append((platform, detail))
+                return outcome
             }
-            planned += UInt64(count)
+            outcome.planned += UInt64(count)
             let adapter: any LiveSurfaceAdapter
             do {
                 adapter = try registry.adapter(for: platform)
             } catch {
                 let errText = error.localizedDescription
-                errors.append("[\(platform.rawValue)] \(errText)")
-                platformFailureDetails.append((platform, errText))
-                continue
+                outcome.errors.append("[\(platform.rawValue)] \(errText)")
+                outcome.platformFailureDetails.append((platform, errText))
+                return outcome
             }
 
+            // Cells within a single platform run serially to avoid colliding on one guest/device.
             for cell in plan.prefix(count) {
                 let route = targetRoutes[cell.route]
                 let theme = resolvedThemes[cell.theme]
@@ -265,8 +270,8 @@ public struct CaptureMatrixRunner: Sendable {
                         visualGrade = grade
                         if grade.failed {
                             let detail = grade.findings.first?.message ?? "Visual grader verdict: \(grade.verdict)"
-                            errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(detail)")
-                            platformFailureDetails.append((platform, detail))
+                            outcome.errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(detail)")
+                            outcome.platformFailureDetails.append((platform, detail))
                         }
                     }
                     let normalizedReceipt = LiveCaptureReceipt(
@@ -281,11 +286,11 @@ public struct CaptureMatrixRunner: Sendable {
                         note: receipt.note,
                         visualGrade: visualGrade
                     )
-                    captures.append(normalizedReceipt)
+                    outcome.captures.append(normalizedReceipt)
 
                     let fileSHA = Self.sha256Hex(ofFileAtPath: normalizedReceipt.outputPath)
                     let effectiveBundleId = cleanBundleId ?? session.metadata["bundleId"]
-                    matrixCells.append(StateMatrixCellReceipt(
+                    outcome.matrixCells.append(StateMatrixCellReceipt(
                         cellId: cellId,
                         routeId: route.id,
                         platform: platform,
@@ -301,10 +306,41 @@ public struct CaptureMatrixRunner: Sendable {
                     ))
                 } catch {
                     let msg = "[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)"
-                    errors.append(msg)
-                    platformFailureDetails.append((platform, error.localizedDescription))
+                    outcome.errors.append(msg)
+                    outcome.platformFailureDetails.append((platform, error.localizedDescription))
                 }
             }
+            return outcome
+        }
+
+        // Parallelize across independent platforms while preserving deterministic output order.
+        let slotResults = Mutex<[Result<PlatformOutcome, Error>?]>(Array(repeating: nil, count: platforms.count))
+        if platforms.count <= 1 {
+            for idx in platforms.indices {
+                let res = Result { try executePlatform(platforms[idx]) }
+                slotResults.withLock { $0[idx] = res }
+            }
+        } else {
+            DispatchQueue.concurrentPerform(iterations: platforms.count) { idx in
+                let res = Result { try executePlatform(platforms[idx]) }
+                slotResults.withLock { $0[idx] = res }
+            }
+        }
+
+        var captures: [LiveCaptureReceipt] = []
+        var matrixCells: [StateMatrixCellReceipt] = []
+        var errors: [String] = []
+        var platformFailureDetails: [(platform: LivePlatform, message: String)] = []
+        var planned: UInt64 = 0
+        let orderedResults = slotResults.withLock { $0 }
+        for res in orderedResults {
+            guard let res else { continue }
+            let outcome = try res.get()
+            planned += outcome.planned
+            captures.append(contentsOf: outcome.captures)
+            matrixCells.append(contentsOf: outcome.matrixCells)
+            errors.append(contentsOf: outcome.errors)
+            platformFailureDetails.append(contentsOf: outcome.platformFailureDetails)
         }
 
         let matrixOK = faber_live_finish_v1(planned, UInt64(matrixCells.count), UInt64(errors.count),

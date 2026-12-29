@@ -28,6 +28,10 @@ public enum AppleNativeAuditDriver {
     public static let remoteSyncExcludes: [String] = [
         ".git",
         ".build",
+        "core/target",
+        "runtime/target",
+        ".pytest_cache",
+        "*.xcresult",
         "node_modules",
         ".faber",
         ".env",
@@ -694,37 +698,19 @@ public enum AppleNativeAuditDriver {
         let prep = runRemoteCommand(host: remoteHost, command: "mkdir -p \(shellQuote(remoteDir))", timeout: 15)
         guard prep.exitCode == 0 && !prep.timedOut else { return false }
 
-        let tempArchive = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-apple-sync-\(UUID().uuidString.lowercased()).tar.gz")
-        defer { try? FileManager.default.removeItem(at: tempArchive) }
-
-        guard let tarResult = try? SafeSubprocess.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: tarSyncArguments(localRoot: localRoot, archivePath: tempArchive.path),
-            timeout: 60
-        ), tarResult.exitCode == 0, !tarResult.timedOut else {
-            return false
-        }
-
-        guard let archiveHandle = try? FileHandle(forReadingFrom: tempArchive) else {
-            return false
-        }
-        defer { try? archiveHandle.close() }
-
-        guard let sshResult = try? SafeSubprocess.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
-            arguments: [
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=10",
-                remoteHost,
-                "tar -xzf - -C \(shellQuote(remoteDir))",
-            ],
-            stdin: archiveHandle,
-            timeout: 120
+        let tarArgs = tarSyncArguments(localRoot: localRoot, archivePath: "-")
+        let sshSpec = remoteSSHSpec(host: remoteHost, command: "tar -xzf - -C \(shellQuote(remoteDir))", timeout: 120)
+        guard let pipeResult = try? SafeSubprocess.runPipeline(
+            producerExecutable: URL(fileURLWithPath: "/usr/bin/tar"),
+            producerArguments: tarArgs,
+            consumerExecutable: URL(fileURLWithPath: sshSpec.executable),
+            consumerArguments: sshSpec.arguments,
+            timeout: 120,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
         ) else {
             return false
         }
-        return sshResult.exitCode == 0 && !sshResult.timedOut
+        return !pipeResult.timedOut && pipeResult.producerExit == 0 && pipeResult.consumerExit == 0
     }
 
     private static func cleanupRemoteDir(remoteHost: String, remoteDir: String) {
@@ -732,11 +718,22 @@ public enum AppleNativeAuditDriver {
         _ = runRemoteCommand(host: remoteHost, command: "rm -rf \(shellQuote(remoteDir))", timeout: 15)
     }
 
+    private static func remoteSSHSpec(host: String, command: String, timeout: TimeInterval) -> RuntimeCommandSpec {
+        if let target = try? SSHConnectionSpec.parse(host) {
+            return SSHCommandBuilder.wrapRawCommand(command, target: target, connectTimeout: 10, timeout: timeout)
+        }
+        return RuntimeCommandSpec(
+            executable: "/usr/bin/ssh",
+            arguments: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command],
+            timeout: timeout
+        )
+    }
+
     private static func runRemoteCommand(host: String, command: String, timeout: TimeInterval) -> SafeSubprocessResult {
-        let args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command]
+        let spec = remoteSSHSpec(host: host, command: command, timeout: timeout)
         if let result = try? SafeSubprocess.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
-            arguments: args,
+            executableURL: URL(fileURLWithPath: spec.executable),
+            arguments: spec.arguments,
             timeout: timeout
         ) {
             return result

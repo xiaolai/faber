@@ -327,6 +327,8 @@ enum CheckCommands {
         }
 
         let targets = resolveTargets(baseDir: baseDir, explicitPlatform: command.platform)
+        let conformanceBin = resolveConformanceBin(baseDir: baseDir)
+        let auditEnv: [String: String] = conformanceBin.map { ["FABER_CONFORMANCE_BIN": $0] } ?? [:]
         let bridge = UnifiedAuditBridge()
         var staticResults: [UnifiedAuditReceipt] = []
         var remediation: [String] = []
@@ -341,7 +343,7 @@ enum CheckCommands {
         var budgetExceededFromChild = false
         var staticExecuted = false
 
-        // Stage 1: Static audit per target platform
+        // Stage 1: Static audit batched once per target platform (skipping embedded surface coverage).
         for (platform, dirs) in targets {
             let specPlatform: PlatformID
             do {
@@ -351,10 +353,15 @@ enum CheckCommands {
                 remediation.append("Unsupported platform '\(platform.rawValue)'.")
                 continue
             }
-            for dir in dirs {
-                do {
-                    let receipt = try bridge.run(options: UnifiedAuditOptions(
-                        targetPath: dir,
+            let batchedSourcePaths: [URL]? = (dirs.count == 1 && dirs[0].standardizedFileURL == baseDir.standardizedFileURL)
+                ? nil
+                : dirs
+            do {
+                let receipt = try bridge.run(
+                    options: UnifiedAuditOptions(
+                        targetPath: baseDir,
+                        sourcePaths: batchedSourcePaths,
+                        skipSurfaceCoverage: true,
                         platform: specPlatform,
                         staticAudit: true,
                         liveAudit: false,
@@ -362,45 +369,46 @@ enum CheckCommands {
                         strict: command.strict,
                         changedOnly: command.changedOnly,
                         maxSuppressions: command.maxSuppressions
-                    ))
-                    staticResults.append(receipt)
-                    if receipt.exitCode == 1 || receipt.verdict == .fail {
-                        hadFail = true
-                    } else if receipt.exitCode == 3 || receipt.verdict == .infraError || receipt.verdict == .skipped {
-                        hadInfra = true
-                        if let reason = receipt.reason, !reason.isEmpty {
-                            remediation.append("[\(platform.rawValue)] \(reason)")
-                        }
-                    }
-                    let childUnmeasuredStatic = receipt.unmeasuredTiers?.contains("static") ?? false
-                    if receipt.exitCode != 3
-                        && receipt.verdict != .infraError
-                        && receipt.verdict != .skipped
-                        && receipt.summary.filesScanned > 0
-                        && !childUnmeasuredStatic {
-                        staticExecuted = true
-                    }
-                    if resolvedMaxAllowed == nil, let childMax = receipt.suppressionBudget?.maxAllowed {
-                        resolvedMaxAllowed = childMax
-                    }
-                    if receipt.suppressionBudget?.exceeded == true {
-                        budgetExceededFromChild = true
-                    }
-                    for item in receipt.suppressed {
-                        let repoRelPath = repoRelativePath(item.path, scannedDir: dir, baseDir: baseDir)
-                        let key = "\(repoRelPath)|\(item.line)|\(item.ruleId)"
-                        guard seenSuppressedKeys.insert(key).inserted else { continue }
-                        if item.reason == "faber.allowlist.json" {
-                            allowlistCount += 1
-                        } else {
-                            inlineCount += 1
-                        }
-                        byRule[item.ruleId, default: 0] += 1
-                    }
-                } catch {
+                    ),
+                    environmentOverrides: auditEnv
+                )
+                staticResults.append(receipt)
+                if receipt.exitCode == 1 || receipt.verdict == .fail {
+                    hadFail = true
+                } else if receipt.exitCode == 3 || receipt.verdict == .infraError || receipt.verdict == .skipped {
                     hadInfra = true
-                    remediation.append("[\(platform.rawValue)] Static audit failed to launch: \(error.localizedDescription)")
+                    if let reason = receipt.reason, !reason.isEmpty {
+                        remediation.append("[\(platform.rawValue)] \(reason)")
+                    }
                 }
+                let childUnmeasuredStatic = receipt.unmeasuredTiers?.contains("static") ?? false
+                if receipt.exitCode != 3
+                    && receipt.verdict != .infraError
+                    && receipt.verdict != .skipped
+                    && receipt.summary.filesScanned > 0
+                    && !childUnmeasuredStatic {
+                    staticExecuted = true
+                }
+                if resolvedMaxAllowed == nil, let childMax = receipt.suppressionBudget?.maxAllowed {
+                    resolvedMaxAllowed = childMax
+                }
+                if receipt.suppressionBudget?.exceeded == true {
+                    budgetExceededFromChild = true
+                }
+                for item in receipt.suppressed {
+                    let repoRelPath = repoRelativePath(item.path, scannedDir: baseDir, baseDir: baseDir)
+                    let key = "\(repoRelPath)|\(item.line)|\(item.ruleId)"
+                    guard seenSuppressedKeys.insert(key).inserted else { continue }
+                    if item.reason == "faber.allowlist.json" {
+                        allowlistCount += 1
+                    } else {
+                        inlineCount += 1
+                    }
+                    byRule[item.ruleId, default: 0] += 1
+                }
+            } catch {
+                hadInfra = true
+                remediation.append("[\(platform.rawValue)] Static audit failed to launch: \(error.localizedDescription)")
             }
         }
 
@@ -619,6 +627,57 @@ enum CheckCommands {
             return String(fullURL.path.dropFirst(prefix.count))
         }
         return trimmed
+    }
+
+    /// Resolves `faber-conformance` once per `faber check` invocation so Python skips Cargo lookup.
+    static func resolveConformanceBin(
+        baseDir: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        let fm = FileManager.default
+        if let envBin = environment["FABER_CONFORMANCE_BIN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envBin.isEmpty, fm.isExecutableFile(atPath: envBin) {
+            return URL(fileURLWithPath: envBin).standardizedFileURL.path
+        }
+
+        var candidates: [URL] = []
+        var exeURLs: [URL] = []
+        if let mainExe = Bundle.main.executableURL {
+            exeURLs.append(mainExe.resolvingSymlinksInPath())
+        }
+        if let argv0 = CommandLine.arguments.first, !argv0.isEmpty {
+            exeURLs.append(URL(fileURLWithPath: argv0).resolvingSymlinksInPath())
+        }
+        for exe in exeURLs {
+            let binDir = exe.deletingLastPathComponent()
+            let parentDir = binDir.deletingLastPathComponent()
+            candidates.append(binDir.appendingPathComponent("faber-conformance"))
+            candidates.append(binDir.appendingPathComponent("faber-conformance-dev"))
+            candidates.append(parentDir.appendingPathComponent("Helpers/faber-conformance"))
+            candidates.append(parentDir.appendingPathComponent("Helpers/faber-conformance-dev"))
+        }
+
+        let localBin = FaberEnvironment.systemHomeDirectory.appendingPathComponent(".local/bin", isDirectory: true)
+        candidates.append(localBin.appendingPathComponent("faber-conformance"))
+        candidates.append(localBin.appendingPathComponent("faber-conformance-dev"))
+
+        if let baseDir {
+            candidates.append(baseDir.appendingPathComponent("core/target/release/faber-conformance"))
+            candidates.append(baseDir.appendingPathComponent("core/target/debug/faber-conformance"))
+        }
+        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL
+        candidates.append(cwd.appendingPathComponent("core/target/release/faber-conformance"))
+        candidates.append(cwd.appendingPathComponent("core/target/debug/faber-conformance"))
+
+        var seen = Set<String>()
+        for candidate in candidates {
+            let path = candidate.standardizedFileURL.path
+            guard seen.insert(path).inserted else { continue }
+            if fm.isExecutableFile(atPath: path) {
+                return path
+            }
+        }
+        return nil
     }
 
     private static func resolveTargets(baseDir: URL, explicitPlatform: String?) -> [(FaberPlatform, [URL])] {

@@ -8,6 +8,7 @@ enum LedgerStatement: String, CaseIterable {
     case recordBootGCedSession
     case sessionRecordSummary
     case sessions
+    case sessionById
     case suspendedRAM
     case advanceEpoch
     case updatePosture

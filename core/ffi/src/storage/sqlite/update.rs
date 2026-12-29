@@ -40,7 +40,7 @@ fn inspect(path: &CStr, checks: &[(&CStr, &CStr)]) -> Option<Vec<bool>> {
     let mut db = null_mut();
     // READONLY | NOFOLLOW. Resolve platform aliases for parent directories only.
     let rc = unsafe { sqlite3_open_v2(file.as_ptr(), &mut db, 0x0100_0001, null()) };
-    let db = Connection(db);
+    let db = Connection::new(db, true);
     if rc != 0 || !db.exec(c"BEGIN") {
         return None;
     }

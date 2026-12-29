@@ -69,6 +69,18 @@ def _compatible(helper: Path) -> bool:
         return False
 
 
+def _prebuilt_candidates(root: Path) -> list[Path]:
+    exe_name = "faber-conformance.exe" if os.name == "nt" else "faber-conformance"
+    candidates = [
+        root / "core/target/release" / exe_name,
+        root / "core/target/debug" / exe_name,
+    ]
+    home = os.environ.get("HOME")
+    if home:
+        candidates.append(Path(home) / ".local/bin" / exe_name)
+    return candidates
+
+
 @functools.lru_cache(maxsize=1)
 def command(root: Path) -> tuple[str, ...]:
     env_bin = os.environ.get("FABER_CONFORMANCE_BIN")
@@ -79,6 +91,15 @@ def command(root: Path) -> tuple[str, ...]:
         raise RuntimeError(f"FABER_CONFORMANCE_BIN '{env_bin}' is missing or incompatible with protocol {_PROTOCOL}")
     manifest = root / "core/conformance/Cargo.toml"
     if manifest.is_file():
+        for candidate in _prebuilt_candidates(root):
+            if candidate.is_file() and _compatible(candidate):
+                return (str(candidate),)
+        if os.environ.get("FABER_ALLOW_RUNTIME_CARGO_BUILD") != "1":
+            raise FileNotFoundError(
+                "No compatible prebuilt faber-conformance helper found "
+                "(checked core/target/{release,debug} and ~/.local/bin). "
+                "Build core/conformance or set FABER_ALLOW_RUNTIME_CARGO_BUILD=1."
+            )
         # rsync can leave shared artifacts newer than a changed library. An incompatible
         # binary may link successfully or Cargo may reject a stale rlib during linking.
         try:

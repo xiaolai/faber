@@ -136,14 +136,17 @@ INLINE_ALLOW_COMMENT_RE = re.compile(
 )
 
 
-def _scan_inline_allows(file_path: Path, root: Path) -> List[Dict[str, Any]]:
+def _scan_inline_allows(file_path: Path, root: Path, content: Optional[str] = None) -> List[Dict[str, Any]]:
     records: List[Dict[str, Any]] = []
-    try:
-        lines = file_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    if content is None:
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except OSError:
+            return records
+    if "faber-allow:" not in content:
         return records
     rel = _normalize_finding_path(str(file_path), root)
-    for idx, line in enumerate(lines, start=1):
+    for idx, line in enumerate(content.splitlines(), start=1):
         m = INLINE_ALLOW_COMMENT_RE.search(line)
         if m:
             records.append(
@@ -391,6 +394,8 @@ def run_unified_audit(
     critique: bool = False,
     require_critique: bool = False,
     author_family: str = "google",
+    source_paths: Optional[Sequence[Path]] = None,
+    skip_surface_coverage: bool = False,
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
     if static is None:
@@ -479,7 +484,23 @@ def run_unified_audit(
         if platform in ("windows", "macos", "linux"):
             raw_static.extend(_check_repo_level_guards(resolved, changed_paths=changed_paths))
 
-        files = _collect_source_files(resolved, changed_paths=changed_paths)
+        files: List[Path]
+        if source_paths:
+            seen_files: Set[Path] = set()
+            collected: List[Path] = []
+            for sp in source_paths:
+                sp_path = sp if sp.is_absolute() else (root / sp)
+                sp_resolved = sp_path.resolve()
+                if not sp_resolved.exists():
+                    continue
+                for candidate in _collect_source_files(sp_resolved, changed_paths=changed_paths):
+                    key = candidate.resolve()
+                    if key not in seen_files:
+                        seen_files.add(key)
+                        collected.append(candidate)
+            files = sorted(collected, key=lambda p: str(p))
+        else:
+            files = _collect_source_files(resolved, changed_paths=changed_paths)
         if allowed_exts is not None:
             files = [f for f in files if f.suffix.lower() in allowed_exts]
 
@@ -510,7 +531,7 @@ def run_unified_audit(
             else:
                 src = fpath.read_text(encoding="utf-8")
             files_scanned += 1
-            for item in _scan_inline_allows(fpath, root):
+            for item in _scan_inline_allows(fpath, root, content=src):
                 if item["ruleId"] not in excluded:
                     inline[(item["path"], item["line"], item["ruleId"])] = item
                     suppressed.append(item)
@@ -533,7 +554,8 @@ def run_unified_audit(
                 file_findings = [f for f in file_findings if f.rule_id != "TOK-002"]
             raw_static.extend(file_findings)
         static_executed = files_scanned > 0
-        surface_coverage = scan_surface_coverage(resolved, platform=platform, faber_cfg=faber_cfg)
+        if not skip_surface_coverage:
+            surface_coverage = scan_surface_coverage(resolved, platform=platform, faber_cfg=faber_cfg)
 
         for sf in raw_static:
             if sf.rule_id in excluded or sf.legacy_alias in excluded:
@@ -939,6 +961,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--target", type=Path, default=None, help="Source directory or file for static audit")
     parser.add_argument(
+        "--source-paths",
+        dest="source_paths",
+        action="append",
+        type=Path,
+        default=None,
+        help="Optional subset of source directories/files to scan under --target (repeatable)",
+    )
+    parser.add_argument(
+        "--skip-surface-coverage",
+        dest="skip_surface_coverage",
+        action="store_true",
+        help="Skip embedded surface_coverage scan (used when caller runs it once per repo)",
+    )
+    parser.add_argument(
         "--geometry-json",
         "--inspect-json",
         dest="geometry_json",
@@ -1015,6 +1051,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         critique=args.critique,
         require_critique=args.require_critique,
         author_family=args.author_family,
+        source_paths=args.source_paths,
+        skip_surface_coverage=args.skip_surface_coverage,
     )
 
     if args.json:

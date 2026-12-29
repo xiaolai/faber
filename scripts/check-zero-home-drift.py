@@ -76,7 +76,27 @@ def running_live_faber_app_pids() -> list[int]:
     return pids
 
 
-def snapshot(home: Path, *, skip_review_shm_profiles: tuple[str, ...] = ()) -> dict[str, tuple[str, int, int, str]]:
+def _sha256_file(path: Path) -> str:
+    h = sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def snapshot(
+    home: Path,
+    *,
+    skip_review_shm_profiles: tuple[str, ...] = (),
+    previous: dict[str, tuple[str, int, int, str]] | None = None,
+    hash_all: bool = False,
+) -> dict[str, tuple[str, int, int, str]]:
+    """Snapshot watched trees using (kind, size, mtime_ns, inode) metadata first.
+
+    SHA-256 is computed only when `hash_all=True`, when a file is newly created
+    relative to `previous`, or when its `(size, mtime_ns, inode)` metadata changed —
+    avoiding multi-GB redundant hashing of unchanged `vms/` and `review-shm/` files.
+    """
     state: dict[str, tuple[str, int, int, str]] = {}
     skip_dirs = {home / profile for profile in skip_review_shm_profiles}
     for rel in WATCHED_RELATIVE_PATHS:
@@ -94,14 +114,21 @@ def snapshot(home: Path, *, skip_review_shm_profiles: tuple[str, ...] = ()) -> d
                 key = p.relative_to(home).as_posix()
                 try:
                     st = p.lstat()
-                    if p.is_symlink():
+                    if stat.S_ISLNK(st.st_mode):
                         state[key] = ("symlink", st.st_size, st.st_mtime_ns, os.readlink(p))
-                    elif p.is_file():
-                        h = sha256()
-                        with p.open("rb") as fh:
-                            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                                h.update(chunk)
-                        state[key] = ("file", st.st_size, st.st_mtime_ns, h.hexdigest())
+                    elif stat.S_ISREG(st.st_mode):
+                        meta_tag = f"ino:{st.st_ino}"
+                        prev_entry = previous.get(key) if previous is not None else None
+                        if hash_all:
+                            state[key] = ("file", st.st_size, st.st_mtime_ns, f"{meta_tag}:sha256:{_sha256_file(p)}")
+                        elif prev_entry is not None and prev_entry[0] == "file" and prev_entry[1] == st.st_size and prev_entry[2] == st.st_mtime_ns and (prev_entry[3] == meta_tag or prev_entry[3].startswith(f"{meta_tag}:")):
+                            # Unchanged (size, mtime_ns, inode): reuse baseline token without hashing.
+                            state[key] = prev_entry
+                        elif previous is not None:
+                            # New file or changed metadata: record SHA-256 for diagnostics.
+                            state[key] = ("file", st.st_size, st.st_mtime_ns, f"{meta_tag}:sha256:{_sha256_file(p)}")
+                        else:
+                            state[key] = ("file", st.st_size, st.st_mtime_ns, meta_tag)
                     else:
                         state[key] = ("other", st.st_size, st.st_mtime_ns, "")
                 except OSError as exc:
@@ -119,6 +146,7 @@ def main() -> int:
     cmd = sys.argv[1:] if len(sys.argv) > 1 else ["swift", "test"]
     home = Path.home()
     strict = os.environ.get("FABER_ZERO_HOME_DRIFT_STRICT") == "1"
+    hash_all = os.environ.get("FABER_ZERO_HOME_DRIFT_HASH_ALL") == "1"
     skip_profiles = () if strict else active_review_shm_profiles(home)
     if skip_profiles:
         skipped = ", ".join(f"~/{profile}/review-shm/" for profile in skip_profiles)
@@ -126,9 +154,9 @@ def main() -> int:
             f"zero-home-drift: note: external live faberd holds sockets.lock; "
             f"skipping {skipped} live stream dir"
         )
-    before = snapshot(home, skip_review_shm_profiles=skip_profiles)
+    before = snapshot(home, skip_review_shm_profiles=skip_profiles, hash_all=hash_all)
     proc = subprocess.run(cmd)
-    after = snapshot(home, skip_review_shm_profiles=skip_profiles)
+    after = snapshot(home, skip_review_shm_profiles=skip_profiles, previous=before, hash_all=hash_all)
 
     created = sorted(after.keys() - before.keys())
     deleted = sorted(before.keys() - after.keys())

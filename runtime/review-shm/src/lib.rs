@@ -7,7 +7,10 @@ pub mod ring;
 pub mod slab;
 pub mod transport;
 
-pub use cas::{sha256_bytes, B3tMerkleTree, CasError, CasStore, DerivedCacheIndex, PublishResult, B3T_LEAF_BYTES};
+pub use cas::{
+    configured_max_bytes, sha256_bytes, B3tMerkleTree, CasError, CasStore, DerivedCacheIndex,
+    PruneStats, PublishResult, B3T_LEAF_BYTES, DEFAULT_MAX_BYTES, MAX_BYTES_ENV,
+};
 pub use ring::{SpscConsumer, SpscProducer, SpscRing};
 pub use slab::{SealedSlab, SlabError};
 pub use transport::{
@@ -168,6 +171,63 @@ mod tests {
             B3tMerkleTree::from_bytes(&raw),
             Err(CasError::CorruptB3t)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cas_lru_gc_ephemeral_publish_and_fast_dedup() {
+        let dir = temp_dir("lru-gc");
+        let cas = CasStore::open(&dir).unwrap();
+
+        // Ephemeral preview publish writes immutable blob without `.b3t` sidecar.
+        let prev_bytes = vec![0x11u8; 4096];
+        let eph = cas.publish_bytes_ephemeral(&prev_bytes).unwrap();
+        assert_eq!(eph.state, CasPublishState::PublishImmutable);
+        assert!(eph.b3t_path.is_none());
+        assert!(!cas.b3t_path(&eph.sha256).exists());
+        assert!(SealedSlab::open_immutable(&eph.object_path).is_ok());
+
+        // Fast dedup returns existing object without recreating it; requesting write_b3t backfills `.b3t`.
+        let promoted = cas.publish_bytes(&prev_bytes, true).unwrap();
+        assert_eq!(promoted.state, CasPublishState::DedupAlreadyImmutable);
+        assert!(cas.b3t_path(&eph.sha256).exists());
+
+        // Publish 3 distinct blobs (with `.b3t`) where oldest unpinned blob gets pruned first.
+        let b1 = vec![0x21u8; 8192];
+        let b2 = vec![0x22u8; 8192];
+        let b3 = vec![0x23u8; 8192];
+        let p1 = cas.publish_bytes(&b1, true).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let p2 = cas.publish_bytes(&b2, true).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let p3 = cas.publish_bytes(&b3, true).unwrap();
+
+        // Pin `eph` so even though it is oldest, GC retains it and evicts p1 + p2 + their `.b3t`.
+        cas.pin(&eph.sha256);
+        let max_bytes = (prev_bytes.len() + b3.len() + 2048) as u64;
+        let stats = cas.prune(max_bytes).unwrap();
+        assert!(stats.removed_blobs >= 2);
+        assert!(stats.removed_b3t >= 2);
+        assert!(stats.remaining_bytes <= max_bytes);
+        assert!(cas.object_path(&eph.sha256).exists(), "pinned blob must survive");
+        assert!(!cas.object_path(&p1.sha256).exists(), "oldest unpinned blob must be evicted");
+        assert!(!cas.b3t_path(&p1.sha256).exists(), "matching .b3t must be evicted");
+        assert!(!cas.object_path(&p2.sha256).exists(), "second oldest unpinned blob must be evicted");
+        assert!(cas.object_path(&p3.sha256).exists(), "newest blob must survive");
+
+        // Verify FABER_REVIEW_SHM_MAX_BYTES parsing and orphan `.b3t` cleanup.
+        let orphan_b3t = cas.b3t_path(&[0xEE; 32]);
+        std::fs::create_dir_all(orphan_b3t.parent().unwrap()).unwrap();
+        std::fs::write(&orphan_b3t, b"orphan").unwrap();
+        unsafe { std::env::set_var(MAX_BYTES_ENV, "0") };
+        assert_eq!(configured_max_bytes(), 0);
+        cas.unpin(&eph.sha256);
+        let stats2 = cas.prune_configured().unwrap();
+        unsafe { std::env::remove_var(MAX_BYTES_ENV) };
+        assert_eq!(configured_max_bytes(), DEFAULT_MAX_BYTES);
+        assert!(!orphan_b3t.exists());
+        assert_eq!(stats2.remaining_bytes, 0);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

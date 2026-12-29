@@ -542,70 +542,94 @@ class CallExpr:
     raw: str
 
 
+_COMMENT_OR_STRING_TOKEN_RE = re.compile(r'"""|["\'`]|//|/\*')
+_NUMERIC_EXPR_CHARS_RE = re.compile(r"^[A-Za-z0-9_.\s+\-*/(),]+$")
+_HAS_DIGIT_RE = re.compile(r"\d")
+
+
 def strip_c_comments(source: str, *, nested_block: bool = False) -> str:
     """Strip // and /* ... */ comments while preserving exact newlines and string literals."""
+    if "//" not in source and "/*" not in source:
+        return source
     out: List[str] = []
-    i = 0
+    pos = 0
     n = len(source)
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-
-        # String literal (", ', `)
-        if ch in ('"', "'", "`"):
-            quote = ch
-            # Triple-quoted string (Swift/Kotlin)
-            if quote == '"' and source[i : i + 3] == '"""':
-                out.append('"""')
-                i += 3
-                while i < n:
-                    if source[i : i + 3] == '"""':
-                        out.append('"""')
-                        i += 3
-                        break
-                    out.append(source[i])
-                    i += 1
-                continue
-            out.append(quote)
-            i += 1
+    search = _COMMENT_OR_STRING_TOKEN_RE.search
+    while pos < n:
+        match = search(source, pos)
+        if match is None:
+            out.append(source[pos:])
+            break
+        start = match.start()
+        if start > pos:
+            out.append(source[pos:start])
+        tok = match.group(0)
+        if tok == '"""':
+            end = source.find('"""', start + 3)
+            if end == -1:
+                out.append(source[start:])
+                break
+            out.append(source[start : end + 3])
+            pos = end + 3
+        elif tok in ('"', "'", "`"):
+            i = start + 1
             while i < n:
-                c = source[i]
-                out.append(c)
-                if c == "\\" and i + 1 < n:
-                    i += 1
-                    out.append(source[i])
-                elif c == quote:
-                    i += 1
+                q_pos = source.find(tok, i)
+                bs_pos = source.find("\\", i)
+                if q_pos == -1:
+                    i = n
                     break
-                i += 1
-            continue
-
-        # Line comment //
-        if ch == "/" and nxt == "/":
-            i += 2
-            while i < n and source[i] != "\n":
-                i += 1
-            continue
-
-        # Block comment /* ... */
-        if ch == "/" and nxt == "*":
+                if bs_pos != -1 and bs_pos < q_pos:
+                    i = bs_pos + 2
+                    continue
+                i = q_pos + 1
+                break
+            out.append(source[start:i])
+            pos = i
+        elif tok == "//":
+            nl = source.find("\n", start + 2)
+            if nl == -1:
+                break
+            pos = nl
+        else:
+            # Block comment /* ... */
             depth = 1
-            i += 2
-            while i < n and depth > 0:
-                if nested_block and source[i : i + 2] == "/*":
-                    depth += 1
-                    i += 2
-                elif source[i : i + 2] == "*/":
-                    depth -= 1
-                    i += 2
+            i = start + 2
+            if nested_block:
+                while i < n and depth > 0:
+                    open_pos = source.find("/*", i)
+                    close_pos = source.find("*/", i)
+                    if close_pos == -1:
+                        nl_count = source.count("\n", i)
+                        if nl_count:
+                            out.append("\n" * nl_count)
+                        i = n
+                        break
+                    if open_pos != -1 and open_pos < close_pos:
+                        nl_count = source.count("\n", i, open_pos + 2)
+                        if nl_count:
+                            out.append("\n" * nl_count)
+                        depth += 1
+                        i = open_pos + 2
+                    else:
+                        nl_count = source.count("\n", i, close_pos + 2)
+                        if nl_count:
+                            out.append("\n" * nl_count)
+                        depth -= 1
+                        i = close_pos + 2
+            else:
+                close_pos = source.find("*/", i)
+                if close_pos == -1:
+                    nl_count = source.count("\n", i)
+                    if nl_count:
+                        out.append("\n" * nl_count)
+                    i = n
                 else:
-                    if source[i] == "\n":
-                        out.append("\n")
-                    i += 1
-            continue
-
-        out.append(ch)
-        i += 1
+                    nl_count = source.count("\n", i, close_pos + 2)
+                    if nl_count:
+                        out.append("\n" * nl_count)
+                    i = close_pos + 2
+            pos = i
     return "".join(out)
 
 
@@ -787,6 +811,11 @@ def try_fold_numeric_expr(expr: str, local_constants: Optional[Dict[str, float]]
     if local_constants:
         for name, val in sorted(local_constants.items(), key=lambda kv: -len(kv[0])):
             cleaned = re.sub(rf"\b{re.escape(name)}\b", str(val), cleaned)
+
+    # Guard ast.parse against non-Python escape sequences/quotes in Swift/JS inputs
+    # so zero SyntaxWarnings emit and non-numeric expressions return immediately.
+    if not _HAS_DIGIT_RE.search(cleaned) or not _NUMERIC_EXPR_CHARS_RE.fullmatch(cleaned):
+        return None
 
     try:
         tree = ast.parse(cleaned, mode="eval")

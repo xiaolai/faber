@@ -321,7 +321,7 @@ public struct QEMUBackend: Sendable {
         let tpm = secure ? try launchTPM(state: state, monitor: monitor, prober: prober) : nil
         do { try executor.executeChecked(spec) }
         catch {
-            if let tpm, tpm.isRunning { tpm.terminate() }
+            if let tpm, tpm.isRunning { _ = SafeSubprocess.terminateAndReap(tpm, gracePeriod: 0.5) }
             throw error
         }
         return LocalVMActionReceipt(

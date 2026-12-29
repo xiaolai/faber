@@ -141,27 +141,11 @@ if [[ ! -f "${SELF_ICON_PROJECT}" ]]; then
     exit 1
 fi
 
-# SwiftPM otherwise reuses the pre-daemon package graph after switching tracks.
-build_faber_release() {
-    bash scripts/with-rust.sh build "${SWIFT_BUILD_FLAGS[@]}" "$@"
-}
-
-echo "==> Building faber CLI (release, profile: ${PROFILE}, used for self-icon dogfooding)..."
-build_faber_release --product faber
-CLI_BIN_DIR="$(build_faber_release --show-bin-path)"
-FABER_CLI="${CLI_BIN_DIR}/faber"
-if [[ ! -x "${FABER_CLI}" ]]; then
-    echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
-    exit 1
-fi
-
-cargo build --release --frozen --manifest-path core/Cargo.toml --target-dir core/target -p faber-conformance
-HELPERS+=(faber-conformance)
 # Track 1B supplies both source directories. Never package a stale binary
 # from a different checkout when building the protocol track by itself.
+HAS_DAEMON=0
 if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
-    echo "==> Building faberd (release, profile: ${PROFILE})..."
-    build_faber_release --product faberd
+    HAS_DAEMON=1
     HELPERS+=(faberd)
 elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
     echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
@@ -182,8 +166,24 @@ for schema in faber-manifest.v1 faber-agent-io.v1; do
         exit 1
     fi
 done
-echo "==> Building FaberApp (release, Direct, profile: ${PROFILE})..."
-build_faber_release --product FaberApp
+
+cargo build --release --frozen --manifest-path core/Cargo.toml --target-dir core/target -p faber-conformance
+HELPERS+=(faber-conformance)
+
+# Build faber, faberd (when present), and FaberApp in a single with-rust.sh build invocation
+# (SwiftPM only accepts a single --product flag; omitting --product builds all package products once).
+echo "==> Building faber, faberd, and FaberApp (release, Direct, profile: ${PROFILE})..."
+bash scripts/with-rust.sh build "${SWIFT_BUILD_FLAGS[@]}"
+CLI_BIN_DIR="$(FABER_CORE_ARCHIVE="${REPO_ROOT}/runtime/target/release/libfaber_host_bridge.a" swift build "${SWIFT_BUILD_FLAGS[@]}" --show-bin-path)"
+FABER_CLI="${CLI_BIN_DIR}/faber"
+if [[ ! -x "${FABER_CLI}" ]]; then
+    echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
+    exit 1
+fi
+if [[ "${HAS_DAEMON}" -eq 1 && ! -x "${CLI_BIN_DIR}/faberd" ]]; then
+    echo "ERROR: Release daemon binary not found at ${CLI_BIN_DIR}/faberd" >&2
+    exit 1
+fi
 APP_BIN_DIR="${CLI_BIN_DIR}"
 
 EXECUTABLE="${APP_BIN_DIR}/FaberApp"
@@ -277,7 +277,9 @@ if [[ -f "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
     mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest"
     cp "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift"
     cp "${REPO_ROOT}/tools/faber-macos-guest/GuestPolicy.h" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
-    bash "${REPO_ROOT}/scripts/build-guest-policy.sh"
+    if [[ ! -f "${REPO_ROOT}/core/target/GuestPolicy.o" ]]; then
+        bash "${REPO_ROOT}/scripts/build-guest-policy.sh"
+    fi
     cp "${REPO_ROOT}/core/target/GuestPolicy.o" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
 fi
 

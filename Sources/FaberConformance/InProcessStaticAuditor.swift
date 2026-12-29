@@ -278,10 +278,11 @@ public struct InProcessStaticAuditor: Sendable {
         return Self.tokenPaths.contains { lower.contains($0) }
     }
 
+    private static let hexColorRegex = try? NSRegularExpression(pattern: #"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\b"#)
+
     private func firstHexColorLiteral(in line: String) -> String? {
         // Match #RRGGBB or #RRGGBBAA in quotes or CSS properties
-        let pattern = #"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = Self.hexColorRegex,
               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let range = Range(match.range, in: line) else {
             return nil

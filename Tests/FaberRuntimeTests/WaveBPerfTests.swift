@@ -1,0 +1,159 @@
+import FaberConformance
+@testable import FaberRuntime
+import Foundation
+import Synchronization
+import Testing
+
+@Suite("Wave B: CaptureMatrixRunner parallel platforms & AppleNativeAuditDriver streaming")
+struct WaveBRuntimePerfTests {
+    private static let tinyPNG = Data(
+        base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )!
+
+    private struct NoopExecutor: RuntimeCommandExecutor {
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+    }
+
+    private final class StubAdapter: LiveSurfaceAdapter, @unchecked Sendable {
+        let platform: LivePlatform
+        let isImplemented: Bool = true
+        private let delaySeconds: TimeInterval
+        private let recorded = Mutex<[String]>([])
+
+        init(platform: LivePlatform, delaySeconds: TimeInterval) {
+            self.platform = platform
+            self.delaySeconds = delaySeconds
+        }
+
+        var recordedPaths: [String] { recorded.withLock { $0 } }
+
+        func probe(host: String?) -> LiveCapabilityStatus {
+            LiveCapabilityStatus(
+                platform: platform,
+                tier: 1,
+                available: true,
+                implemented: true,
+                host: host ?? "local",
+                tools: []
+            )
+        }
+
+        func start(options: LiveStartOptions) throws -> LiveSession {
+            LiveSession(
+                sessionId: "stub-\(platform.rawValue)",
+                platform: platform,
+                device: "dev-\(platform.rawValue)",
+                posture: nil,
+                host: "local",
+                status: "running",
+                startedAt: "2026-12-29T00:00:00Z"
+            )
+        }
+
+        func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+            LiveActionReceipt(ok: true, platform: platform, sessionId: sessionId, action: "stop", detail: "ok")
+        }
+
+        func navigate(
+            route: RouteDefinition,
+            deepLink: String,
+            fixture: String?,
+            theme: LiveTheme?,
+            session: LiveSession?
+        ) throws -> LiveActionReceipt {
+            LiveActionReceipt(ok: true, platform: platform, sessionId: session?.sessionId, action: "navigate", detail: "ok")
+        }
+
+        func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+            LiveActionReceipt(ok: true, platform: platform, sessionId: session?.sessionId, action: action.actionName, detail: "ok")
+        }
+
+        func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+            if delaySeconds > 0 {
+                Thread.sleep(forTimeInterval: delaySeconds)
+            }
+            recorded.withLock { $0.append(outputPath) }
+            try WaveBRuntimePerfTests.tinyPNG.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
+            return LiveCaptureReceipt(
+                ok: true,
+                platform: platform,
+                outputPath: outputPath,
+                bytes: WaveBRuntimePerfTests.tinyPNG.count
+            )
+        }
+    }
+
+    @Test("CaptureMatrixRunner parallelizes across platforms while preserving deterministic output order")
+    func parallelPlatformsPreserveDeterministicOrder() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wb-matrix-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let webAdapter = StubAdapter(platform: .web, delaySeconds: 0.08)
+        let androidAdapter = StubAdapter(platform: .android, delaySeconds: 0.01)
+        let runnerRegistry = RunnerProfileRegistry(configURL: tmp.appendingPathComponent("runners.json"))
+        let store = LiveSessionStore(sessionsFileURL: tmp.appendingPathComponent("sessions.json"), runnerRegistry: runnerRegistry)
+        let wall = LiveWallStateStore(fileURL: tmp.appendingPathComponent("wall.json"))
+        let registry = LiveRunnerRegistry(
+            executor: NoopExecutor(),
+            adapters: [.web: webAdapter, .android: androidAdapter],
+            runnerRegistry: runnerRegistry,
+            sessionStore: store,
+            liveWallStateStore: wall
+        )
+        let runner = CaptureMatrixRunner(registry: registry, sessionStore: store, liveWallStateStore: wall, grader: GraderBridge())
+
+        let manifest = RouteManifest(
+            app: "WaveBDemo",
+            deepLinkScheme: "waveb",
+            routes: [
+                RouteDefinition(id: "home", title: "Home", group: "main", deepLink: "waveb://home", fixtures: [], platforms: [.web, .android]),
+                RouteDefinition(id: "settings", title: "Settings", group: "main", deepLink: "waveb://settings", fixtures: [], platforms: [.web, .android]),
+            ]
+        )
+
+        let report = try runner.captureMatrix(
+            manifest: manifest,
+            routeSelector: "all",
+            platforms: [.web, .android],
+            themes: [.light, .dark],
+            outputDirectory: tmp.appendingPathComponent("out", isDirectory: true),
+            navigate: { _, routeId, platform, _, _, _, _, _, _, _, _, _, sessionId, _ in
+                LiveActionReceipt(ok: true, platform: platform, sessionId: sessionId, action: "navigate:\(routeId)", detail: "ok")
+            }
+        )
+
+        #expect(report.ok)
+        #expect(report.captures.count == 8)
+        // Deterministic ordering: all .web cells first (in route x theme order), then all .android cells.
+        let orderedKeys = report.captures.map { "\($0.platform.rawValue)/\($0.routeId ?? "")/\($0.theme?.rawValue ?? "")" }
+        #expect(orderedKeys == [
+            "web/home/light",
+            "web/home/dark",
+            "web/settings/light",
+            "web/settings/dark",
+            "android/home/light",
+            "android/home/dark",
+            "android/settings/light",
+            "android/settings/dark",
+        ])
+        // Each platform executed its own 4 cells serially without dropping any frame.
+        #expect(webAdapter.recordedPaths.count == 4)
+        #expect(androidAdapter.recordedPaths.count == 4)
+    }
+
+    @Test("AppleNativeAuditDriver excludes heavy build artifacts and streams tar to stdout")
+    func appleRemoteSyncExcludesAndStreamingTar() {
+        for expected in ["core/target", "runtime/target", ".pytest_cache", "*.xcresult"] {
+            #expect(AppleNativeAuditDriver.remoteSyncExcludes.contains(expected))
+        }
+        let args = AppleNativeAuditDriver.tarSyncArguments(localRoot: URL(fileURLWithPath: "/tmp/demo"), archivePath: "-")
+        #expect(args.contains("-czf"))
+        #expect(args.contains("-"))
+        #expect(args.contains("--exclude=core/target"))
+        #expect(args.contains("--exclude=runtime/target"))
+    }
+}

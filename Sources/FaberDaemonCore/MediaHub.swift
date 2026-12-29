@@ -21,19 +21,31 @@ public final class MediaHub: Sendable {
         var overlays: [String: FrozenConsole] = [:]
         var streams: [UInt64: Stream] = [:]
         var subscriptions: [String: Subscriber] = [:]
+        var expiryTimers: [String: DispatchWorkItem] = [:]
         var listeners: [Data: UnixSocket] = [:]
         var shmFramesSent: UInt64 = 0
         var shmBytesAvoidedOnSocket: UInt64 = 0
         var socketFallbackFrames: UInt64 = 0
+        var pruneInFlight = false
+
+        mutating func cancelExpiry(_ token: String) {
+            expiryTimers.removeValue(forKey: token)?.cancel()
+        }
 
         mutating func removeListener(_ peer: Data) {
             listeners.removeValue(forKey: peer)?.close()
             for (token, sub) in subscriptions where sub.peer == peer && !sub.dedicated {
+                cancelExpiry(token)
                 subscriptions.removeValue(forKey: token)?.close()
             }
         }
     }
     private let state = Mutex(State())
+
+    /// Exposed for unit tests to verify pending expiry timers are cancelled on detach/attach/stop.
+    var pendingExpiryTimerCount: Int {
+        state.withLock { $0.expiryTimers.count }
+    }
 
     let allowsListeners: Bool
     let logsDirectory: URL?
@@ -221,7 +233,10 @@ public final class MediaHub: Sendable {
                                               dedicated, old != nil, state.subscriptions.count) {
             case 1: break
             case 2:
-                if let old { state.subscriptions.removeValue(forKey: old.key)?.close() }
+                if let old {
+                    state.cancelExpiry(old.key)
+                    state.subscriptions.removeValue(forKey: old.key)?.close()
+                }
             case 3: throw JSONRPCError(code: -32000, message: "Too many media subscriptions")
             default: throw JSONRPCError(code: -32602, message: "Invalid media subscription")
             }
@@ -229,14 +244,21 @@ public final class MediaHub: Sendable {
             let subscriber = Subscriber(hash: hash, generation: generation, maxFps: maxFps,
                                         peer: peer, dedicated: dedicated,
                                         shmCapable: shmCapable, logsDirectory: logsDirectory)
-            if !dedicated, let peer, let socket = state.listeners[peer] { _ = subscriber.attach(socket) }
+            let attachedImmediately = !dedicated && peer.flatMap { state.listeners[$0] }.map { subscriber.attach($0) } == true
             if let stream = state.streams[hash], let first = stream.keyframe {
                 Self.enqueueResolved(subscriber, inlineFrame: first, shmRef: stream.shmRef,
                                      descriptorFrame: nil, state: &state)
             }
             state.subscriptions[token] = subscriber
-            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(Int(faber_stream_expiry_v1()))) { [weak self] in
-                self?.expireUnused(token)
+            if !attachedImmediately {
+                let timer = DispatchWorkItem { [weak self] in
+                    self?.expireUnused(token)
+                }
+                state.expiryTimers[token] = timer
+                DispatchQueue.global().asyncAfter(
+                    deadline: .now() + .seconds(Int(faber_stream_expiry_v1())),
+                    execute: timer
+                )
             }
             let value = Int64(exactly: generation).map(JSONValue.integer) ?? .unsigned(generation)
             return .object(["streamToken": .string(token), "generation": value])
@@ -248,6 +270,9 @@ public final class MediaHub: Sendable {
         guard header.payloadLen == frame.payload.count else { throw WireCodecError.invalidLength }
         let publishedShmRef: ReviewShmFrameRef?
         if let channel = shmChannel, preferShm || frame.payload.count > Self.shmFrameThresholdBytes {
+            // Skip fsync + dir sync + `.b3t` for ephemeral `.sampledPreview` frames while retaining
+            // full durability and `.b3t` Merkle sidecars for settled/continuous review frames.
+            let isSampledPreview = header.captureKind == .sampledPreview
             publishedShmRef = try? channel.publishFrame(
                 frame.payload,
                 viewEpoch: header.generation,
@@ -256,7 +281,9 @@ public final class MediaHub: Sendable {
                 height: UInt32(header.height),
                 pixelFormat: UInt32(header.codec.rawValue),
                 flags: UInt32(header.flags.rawValue),
-                timestampNs: header.ptsNs
+                timestampNs: header.ptsNs,
+                writeB3t: !isSampledPreview,
+                durable: !isSampledPreview
             )
         } else {
             publishedShmRef = nil
@@ -298,7 +325,46 @@ public final class MediaHub: Sendable {
         state.withLock { state in
             state.streams[hash] = nil
             for (token, subscriber) in state.subscriptions where subscriber.hash == hash {
+                state.cancelExpiry(token)
                 state.subscriptions.removeValue(forKey: token)?.close()
+            }
+        }
+        scheduleShmPrune()
+    }
+
+    /// Gently prunes `review-shm` on a background utility queue (coalesced so concurrent calls collapse).
+    public func scheduleShmPrune(maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes) {
+        guard let channel = shmChannel else { return }
+        let shouldStart = state.withLock { state -> Bool in
+            guard !state.pruneInFlight else { return false }
+            state.pruneInFlight = true
+            return true
+        }
+        guard shouldStart else { return }
+        let logsDir = self.logsDirectory
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            defer {
+                self?.state.withLock { $0.pruneInFlight = false }
+            }
+            do {
+                let reclaimed = try channel.prune(maxBytes: maxBytes)
+                if reclaimed > 0 {
+                    FaberErrorLog.log(
+                        level: .info,
+                        source: .daemon,
+                        component: "review.shm.gc",
+                        message: "Pruned \(reclaimed) bytes from review-shm CAS (cap=\(maxBytes)).",
+                        directory: logsDir
+                    )
+                }
+            } catch {
+                FaberErrorLog.log(
+                    level: .warn,
+                    source: .daemon,
+                    component: "review.shm.gc",
+                    message: "review-shm CAS prune failed: \(error.localizedDescription)",
+                    directory: logsDir
+                )
             }
         }
     }
@@ -327,8 +393,10 @@ public final class MediaHub: Sendable {
             default: return false
             }
             state.listeners[peer] = socket
-            for subscriber in state.subscriptions.values where subscriber.peer == peer && !subscriber.dedicated {
-                _ = subscriber.attach(socket)
+            for (token, subscriber) in state.subscriptions where subscriber.peer == peer && !subscriber.dedicated {
+                if subscriber.attach(socket) {
+                    state.cancelExpiry(token)
+                }
             }
             return true
         }
@@ -347,21 +415,28 @@ public final class MediaHub: Sendable {
                   subscriber.peer == peer, subscriber.attach(socket) else {
                 throw POSIXError(.EACCES)
             }
+            state.cancelExpiry(token)
         }
     }
 
     private func expireUnused(_ token: String) {
         state.withLock { state in
+            state.expiryTimers[token] = nil
             if state.subscriptions[token]?.isPending == true { state.subscriptions[token] = nil }
         }
     }
 
     func detach(_ token: String) {
-        state.withLock { state in state.subscriptions.removeValue(forKey: token)?.close() }
+        state.withLock { state in
+            state.cancelExpiry(token)
+            state.subscriptions.removeValue(forKey: token)?.close()
+        }
     }
 
     func stop() {
         state.withLock { state in
+            for timer in state.expiryTimers.values { timer.cancel() }
+            state.expiryTimers.removeAll()
             for subscriber in state.subscriptions.values { subscriber.close() }
             state.subscriptions.removeAll()
             for socket in state.listeners.values { socket.close() }

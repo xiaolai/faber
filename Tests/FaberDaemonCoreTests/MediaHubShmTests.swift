@@ -63,4 +63,70 @@ struct MediaHubShmTests {
         try hub.publish(MediaFrame(header: smallHeader, payload: smallPayload))
         #expect(hub.shmFrameRef(session: smallSession, generation: 1) == nil)
     }
+
+    @Test("Sampled preview skips .b3t sidecar while settled frames write .b3t, and expiry timers cancel on detach")
+    func ephemeralPreviewAndCancellableExpiryTimers() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-mediahub-wb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let channel = try ReviewShmChannel(rootURL: dir)
+        let hub = MediaHub(allowsListeners: false, shmChannel: channel)
+        let sessionID = "sess-ephemeral"
+        let size = MediaHub.shmFrameThresholdBytes + 4096
+        let previewPayload = Data((0..<size).map { UInt8(($0 * 11 + 3) & 0xFF) })
+        let previewHeader = try MediaFrameHeader(
+            codec: .png,
+            captureKind: .sampledPreview,
+            flags: [.keyframe],
+            sessionHash: MediaFrameHeader.sessionHash(sessionID),
+            generation: 1,
+            seq: 1,
+            ptsNs: 100,
+            width: 800,
+            height: 600,
+            payloadLen: UInt32(previewPayload.count)
+        )
+        try hub.publish(MediaFrame(header: previewHeader, payload: previewPayload))
+        let previewRef = try #require(hub.shmFrameRef(session: sessionID, generation: 1))
+        let prefix = String(previewRef.sha256Hex.prefix(2))
+        let b3tURL = dir.appendingPathComponent("b3t").appendingPathComponent(prefix).appendingPathComponent("\(previewRef.sha256Hex).b3t")
+        #expect(!FileManager.default.fileExists(atPath: b3tURL.path))
+
+        // Settled frame writes `.b3t` sidecar cleanly.
+        let settledPayload = Data((0..<size).map { UInt8(($0 * 17 + 9) & 0xFF) })
+        let settledHeader = try MediaFrameHeader(
+            codec: .png,
+            captureKind: .settledStill,
+            flags: [.keyframe, .settled],
+            sessionHash: MediaFrameHeader.sessionHash(sessionID),
+            generation: 2,
+            seq: 2,
+            ptsNs: 200,
+            width: 800,
+            height: 600,
+            payloadLen: UInt32(settledPayload.count)
+        )
+        try hub.publish(MediaFrame(header: settledHeader, payload: settledPayload))
+        let settledRef = try #require(hub.shmFrameRef(session: sessionID, generation: 2))
+        let settledPrefix = String(settledRef.sha256Hex.prefix(2))
+        let settledB3tURL = dir.appendingPathComponent("b3t").appendingPathComponent(settledPrefix).appendingPathComponent("\(settledRef.sha256Hex).b3t")
+        #expect(FileManager.default.fileExists(atPath: settledB3tURL.path))
+
+        // Cancellable expiry timers track subscribe/detach/end/stop cleanly.
+        let reply1 = try hub.subscribe(session: sessionID, generation: 2, maxFps: 10)
+        guard case .object(let fields1) = reply1, case .string(let token1) = fields1["streamToken"] else {
+            Issue.record("Expected streamToken")
+            return
+        }
+        #expect(hub.pendingExpiryTimerCount == 1)
+        hub.detach(token1)
+        #expect(hub.pendingExpiryTimerCount == 0)
+
+        _ = try hub.subscribe(session: sessionID, generation: 2, maxFps: 10)
+        #expect(hub.pendingExpiryTimerCount == 1)
+        hub.end(session: sessionID)
+        #expect(hub.pendingExpiryTimerCount == 0)
+    }
 }

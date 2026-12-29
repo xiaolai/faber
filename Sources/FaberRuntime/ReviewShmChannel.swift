@@ -200,6 +200,8 @@ public final class ReviewShmChannel: @unchecked Sendable {
     /// Frames strictly larger than 256 KiB are routed through `review-shm` instead of control JSON sockets.
     public static let defaultThresholdBytes = 256 * 1024
     public static var leafBytes: Int { Int(faber_shm_b3t_leaf_bytes_v1()) }
+    /// Configured `review-shm` CAS cap (`FABER_REVIEW_SHM_MAX_BYTES`, default 512 MiB).
+    public static var configuredMaxBytes: UInt64 { faber_shm_cas_default_max_bytes_v1() }
 
     public let rootURL: URL
     private let ring: OpaquePointer?
@@ -254,8 +256,8 @@ public final class ReviewShmChannel: @unchecked Sendable {
         return ringLock.withLock { _ in faber_shm_ring_advance_seek_v1(ring, epoch) }
     }
 
-    /// Publishes frame bytes into the immutable CAS (`.b3t` Merkle sidecar optional) and commits
-    /// a 128-byte `Fbm2Slot` entry into the SPSC ring.
+    /// Publishes frame bytes into the immutable CAS (`.b3t` Merkle sidecar and `fsync` optional)
+    /// and commits a 128-byte `Fbm2Slot` entry into the SPSC ring.
     public func publishFrame(
         _ payload: Data,
         viewEpoch: UInt64,
@@ -267,17 +269,19 @@ public final class ReviewShmChannel: @unchecked Sendable {
         timestampNs: UInt64 = 0,
         fenceElapsedUs: UInt64 = 100,
         fenceTimeoutUs: UInt64 = 100_000,
-        writeB3t: Bool = true
+        writeB3t: Bool = true,
+        durable: Bool = true
     ) throws -> ReviewShmFrameRef {
         var sha = [UInt8](repeating: 0, count: 32)
         var dedup: UInt8 = 0
         let pubRc = payload.withUnsafeBytes { raw in
             sha.withUnsafeMutableBufferPointer { shaPtr in
-                faber_shm_cas_publish_frame_v1(
+                faber_shm_cas_publish_frame_ext_v1(
                     cas,
                     raw.bindMemory(to: UInt8.self).baseAddress,
                     raw.count,
                     writeB3t,
+                    durable,
                     shaPtr.baseAddress,
                     &dedup
                 )
@@ -408,6 +412,18 @@ public final class ReviewShmChannel: @unchecked Sendable {
             length: ref.payloadLength,
             verifyDigest: verifyDigest
         )
+    }
+
+    /// Prunes oldest unpinned `sha256/*` blobs and matching `.b3t` sidecars down to `maxBytes`.
+    /// Returns the number of reclaimed bytes.
+    @discardableResult
+    public func prune(maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes) throws -> UInt64 {
+        var reclaimed: UInt64 = 0
+        let rc = faber_shm_cas_prune_v1(cas, maxBytes, &reclaimed)
+        guard rc == 0 else {
+            throw ReviewShmError.readFailed(rc)
+        }
+        return reclaimed
     }
 
     public func verifyLeaf(sha256Bytes: [UInt8], leafIndex: UInt64, bytes: Data) -> Bool {
