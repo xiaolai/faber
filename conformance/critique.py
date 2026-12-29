@@ -120,6 +120,17 @@ def chunk_som_panels(
     return sheets
 
 
+def _panel_has_visual_evidence(panel: Dict[str, Any]) -> bool:
+    for key in ("imagePath", "annotatedImagePath", "image"):
+        val = panel.get(key)
+        if isinstance(val, str) and val.strip():
+            return True
+    elements = panel.get("elements")
+    if isinstance(elements, list) and elements:
+        return any(isinstance(el, dict) and el.get("bounds") is not None for el in elements)
+    return False
+
+
 def _load_design_checklist(repo_root: Optional[Path]) -> List[Dict[str, Any]]:
     if repo_root is None:
         return []
@@ -191,13 +202,14 @@ def build_analyze_packet(
     """Build Step 1 Analyze packet with <=4 SoM panels per sheet referencing deterministic metrics."""
     validate_cross_family(author_family, evaluator_family)
     sheets = chunk_som_panels(panels, max_panels=MAX_PANELS_PER_SHEET)
+    has_som = bool(som) and bool(panels) and all(_panel_has_visual_evidence(p) for p in panels)
     return {
         "schemaVersion": "1.0",
         "step": "analyze",
         "platform": platform_key(platform),
         "authorFamily": infer_model_family(author_family),
         "evaluatorFamily": infer_model_family(evaluator_family),
-        "somAnnotated": bool(som),
+        "somAnnotated": has_som,
         "maxPanelsPerSheet": MAX_PANELS_PER_SHEET,
         "sheetCount": len(sheets),
         "totalPanels": sum(len(s) for s in sheets),
@@ -208,7 +220,7 @@ def build_analyze_packet(
         "deterministicMetrics": dict(detectors_metrics or {}),
         "instructions": (
             "Describe only observable visual facts per annotated SoM panel (no subjective pass/fail verdicts yet). "
-            "Emit JSON {\"observations\": [{\"panelId\": str, \"bounds\": [x,y,w,h], \"fact\": str}]}."
+            "Emit JSON {\"modelFamily\": str, \"observations\": [{\"panelId\": str, \"bounds\": [x,y,w,h], \"fact\": str}]}."
         ),
     }
 
@@ -222,23 +234,45 @@ def _resolve_evaluator_cmd(evaluator_family: str, explicit_cmd: Optional[str] = 
     return None
 
 
-def _remediation_for(evaluator_family: str) -> List[str]:
+def _declared_cmd_family(cmd: Sequence[str]) -> Optional[str]:
+    env_family = os.environ.get("FABER_CRITIQUE_FAMILY")
+    if env_family and env_family.strip():
+        return infer_model_family(env_family)
+    if cmd:
+        inferred = infer_model_family(Path(cmd[0]).name)
+        if inferred != "unknown":
+            return inferred
+    return None
+
+
+def _reported_response_family(payload: Dict[str, Any]) -> Optional[str]:
+    for key in ("modelFamily", "family", "evaluatorFamily"):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return infer_model_family(raw)
+    return None
+
+
+def _remediation_for(evaluator_family: str, reason: Optional[str] = None) -> List[str]:
     cli_hint = "/".join(FAMILY_CLI_CANDIDATES.get(evaluator_family, ("agy", "codex", "grok")))
-    return [
+    lines = [
         f"Configure an external cross-family evaluator ({evaluator_family} via {cli_hint}) via FABER_CRITIQUE_CMD or --evaluator-cmd.",
         "Critique is opt-in and non-blocking unless --require-critique is passed; no critique findings were fabricated.",
     ]
+    if reason:
+        lines.insert(0, reason)
+    return lines
 
 
-def _normalize_judge_items(raw_items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _normalize_judge_items(raw_items: Sequence[Any]) -> Optional[List[Dict[str, Any]]]:
     normalized: List[Dict[str, Any]] = []
     allowed = {"PASS", "FAIL", "NEEDS_FOUNDER_REVIEW"}
     for entry in raw_items:
         if not isinstance(entry, dict):
-            continue
-        status = str(entry.get("status") or "NEEDS_FOUNDER_REVIEW").upper()
+            return None
+        status = str(entry.get("status") or "").upper()
         if status not in allowed:
-            status = "NEEDS_FOUNDER_REVIEW"
+            return None
         normalized.append({
             "ruleId": str(entry.get("ruleId") or "RUBRIC-UNKNOWN"),
             "status": status,
@@ -296,33 +330,71 @@ def run_critique(
         som=som,
     )
     checklist = load_rubric_criteria(plat, repo_root=repo_root)
+    valid_panel_ids = {str(p.get("panelId") or "") for p in panels if isinstance(p, dict) and str(p.get("panelId") or "")}
+
+    def _fail_status(status: str, reason: str, judge_packet: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return {
+            "schemaVersion": "1.0",
+            "status": status,
+            "reason": reason,
+            "platform": plat,
+            "authorFamily": norm_author,
+            "evaluatorFamily": chosen_eval,
+            "requireCritique": require_critique,
+            "analyzePacket": analyze_packet,
+            "judgePacket": judge_packet,
+            "rubricChecklist": checklist,
+            "items": [],
+            "founderSignoffRequired": False,
+            "founderSignoffPacket": None,
+            "remediation": _remediation_for(chosen_eval, reason=reason),
+            "exitCode": 1 if require_critique else 0,
+        }
+
+    if require_critique and not panels:
+        return _fail_status("UNMEASURED", "NO_PANELS: --require-critique requires at least one observable panel.")
 
     if evaluator_runner is None:
         resolved_cmd = _resolve_evaluator_cmd(chosen_eval, explicit_cmd=evaluator_cmd)
         if resolved_cmd is None:
-            return {
-                "schemaVersion": "1.0",
-                "status": "UNMEASURED",
-                "platform": plat,
-                "authorFamily": norm_author,
-                "evaluatorFamily": chosen_eval,
-                "requireCritique": require_critique,
-                "analyzePacket": analyze_packet,
-                "judgePacket": None,
-                "rubricChecklist": checklist,
-                "items": [],
-                "founderSignoffRequired": False,
-                "founderSignoffPacket": None,
-                "remediation": _remediation_for(chosen_eval),
-                "exitCode": 1 if require_critique else 0,
-            }
+            return _fail_status("UNMEASURED", "EVALUATOR_UNCONFIGURED")
+        cmd_family = _declared_cmd_family(resolved_cmd)
+        if cmd_family == norm_author:
+            return _fail_status(
+                "SAME_FAMILY_REJECTED",
+                f"SAME_FAMILY_REJECTED: evaluator command declares family '{cmd_family}' matching author '{norm_author}'.",
+            )
         runner: Callable[[Dict[str, Any]], Dict[str, Any]] = lambda pkt: _invoke_external_evaluator(resolved_cmd, pkt)
     else:
         runner = evaluator_runner
 
     # Step 1: Analyze (factual inventory)
-    analyze_result = runner(analyze_packet)
-    observations = list(analyze_result.get("observations") or [])
+    try:
+        analyze_result = runner(analyze_packet)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError) as exc:
+        return _fail_status("UNMEASURED", f"EVALUATOR_FAILED: {exc}")
+
+    if not isinstance(analyze_result, dict):
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Analyze response must be a JSON object.")
+    reported_analyze_family = _reported_response_family(analyze_result)
+    if reported_analyze_family is not None and (reported_analyze_family == norm_author or reported_analyze_family == "unknown"):
+        return _fail_status(
+            "SAME_FAMILY_REJECTED",
+            f"SAME_FAMILY_REJECTED: analyze response reported model family '{reported_analyze_family}' (author='{norm_author}').",
+        )
+    raw_observations = analyze_result.get("observations")
+    if not isinstance(raw_observations, list) or (panels and not raw_observations):
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Analyze response missing required non-empty 'observations' list.")
+    observations: List[Dict[str, Any]] = []
+    observed_panel_ids: set[str] = set()
+    for obs in raw_observations:
+        if not isinstance(obs, dict) or not isinstance(obs.get("panelId"), str) or not isinstance(obs.get("fact"), str):
+            return _fail_status("INVALID_EVALUATOR_OUTPUT", "Each observation must contain string 'panelId' and 'fact'.")
+        pid = obs["panelId"].strip()
+        if valid_panel_ids and pid not in valid_panel_ids:
+            return _fail_status("INVALID_EVALUATOR_OUTPUT", f"Analyze response cited unknown panelId '{pid}'.")
+        observed_panel_ids.add(pid)
+        observations.append(obs)
 
     # Step 2: Judge (binary rubric scoring over factual inventory)
     judge_packet = {
@@ -336,12 +408,42 @@ def run_critique(
         "deterministicMetrics": dict(detectors_metrics or {}),
         "instructions": (
             "Score each rubricChecklist item strictly against the factual observations. "
-            "Emit JSON {\"items\": [{\"ruleId\": str, \"status\": \"PASS|FAIL|NEEDS_FOUNDER_REVIEW\", "
+            "Emit JSON {\"modelFamily\": str, \"items\": [{\"ruleId\": str, \"status\": \"PASS|FAIL|NEEDS_FOUNDER_REVIEW\", "
             "\"panelId\": str, \"bounds\": [x,y,w,h], \"citation\": str, \"rationale\": str}]}."
         ),
     }
-    judge_result = runner(judge_packet)
-    items = _normalize_judge_items(judge_result.get("items") or [])
+    try:
+        judge_result = runner(judge_packet)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError) as exc:
+        return _fail_status("UNMEASURED", f"EVALUATOR_FAILED: {exc}", judge_packet=judge_packet)
+
+    if not isinstance(judge_result, dict):
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge response must be a JSON object.", judge_packet=judge_packet)
+    reported_judge_family = _reported_response_family(judge_result)
+    if reported_judge_family is not None and (reported_judge_family == norm_author or reported_judge_family == "unknown"):
+        return _fail_status(
+            "SAME_FAMILY_REJECTED",
+            f"SAME_FAMILY_REJECTED: judge response reported model family '{reported_judge_family}' (author='{norm_author}').",
+            judge_packet=judge_packet,
+        )
+    raw_items = judge_result.get("items")
+    if not isinstance(raw_items, list):
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge response missing required 'items' list.", judge_packet=judge_packet)
+    if checklist and not raw_items:
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge response returned zero items for non-empty rubricChecklist.", judge_packet=judge_packet)
+    items = _normalize_judge_items(raw_items)
+    if items is None:
+        return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge items must be objects with status PASS, FAIL, or NEEDS_FOUNDER_REVIEW.", judge_packet=judge_packet)
+
+    for item in items:
+        pid = item["panelId"].strip()
+        if pid and observed_panel_ids and pid not in observed_panel_ids:
+            return _fail_status(
+                "INVALID_EVALUATOR_OUTPUT",
+                f"Judge item '{item['ruleId']}' cited unobserved panelId '{pid}'.",
+                judge_packet=judge_packet,
+            )
+
     review_items = [i for i in items if i["status"] == "NEEDS_FOUNDER_REVIEW"]
     fail_items = [i for i in items if i["status"] == "FAIL"]
     founder_required = bool(review_items)
@@ -360,9 +462,10 @@ def run_critique(
     return {
         "schemaVersion": "1.0",
         "status": "MEASURED",
+        "reason": None,
         "platform": plat,
         "authorFamily": norm_author,
-        "evaluatorFamily": chosen_eval,
+        "evaluatorFamily": reported_judge_family or reported_analyze_family or chosen_eval,
         "requireCritique": require_critique,
         "analyzePacket": analyze_packet,
         "judgePacket": judge_packet,

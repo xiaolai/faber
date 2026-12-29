@@ -3,7 +3,9 @@
 
 Compares `visualEvidenceSha` in saved visual/matrix receipts against the current
 git `HEAD` commit (`headSha`). When they differ AND tracked UI files changed
-between `<visualEvidenceSha>..HEAD`, emits `AUD-STALE-EVIDENCE`.
+between `<visualEvidenceSha>..HEAD` — or when an explicit `--evidence-receipt`
+is missing, malformed, lacks `visualEvidenceSha`, or cannot be diffed — emits
+`AUD-STALE-EVIDENCE`.
 """
 
 from __future__ import annotations
@@ -18,8 +20,9 @@ from typing import Any, Dict, List, Optional, Sequence
 
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _UI_EXTENSIONS = frozenset({
-    ".swift", ".html", ".htm", ".css", ".ts", ".tsx", ".jsx",
-    ".kt", ".ets", ".xaml", ".cs", ".rs", ".xcstrings", ".storyboard", ".xib",
+    ".swift", ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".svg",
+    ".ts", ".tsx", ".jsx", ".kt", ".ets", ".xaml", ".cs", ".rs",
+    ".xcstrings", ".storyboard", ".xib",
 })
 _NON_UI_DIR_SEGMENTS = frozenset({
     "docs", "dev-docs", "tests", "test", "__tests__", "conformance",
@@ -99,15 +102,38 @@ def _changed_files_between(repo: Path, base_sha: str, head_sha: str) -> Optional
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
-def _extract_visual_sha(payload: Dict[str, Any], *, explicit: bool) -> Optional[str]:
+def _extract_visual_sha(payload: Dict[str, Any]) -> Optional[str]:
+    """Strictly read `visualEvidenceSha`; never fall back to `headSha`."""
     raw = payload.get("visualEvidenceSha")
-    if raw is None and explicit:
-        raw = payload.get("headSha")
     if isinstance(raw, str):
         cleaned = raw.strip()
         if _SHA_RE.fullmatch(cleaned):
             return cleaned
     return None
+
+
+def _make_finding(
+    *,
+    severity: str,
+    receipt_rel: str,
+    message: str,
+    snippet: str = "",
+) -> Dict[str, Any]:
+    return {
+        "ruleId": "AUD-STALE-EVIDENCE",
+        "legacyAlias": None,
+        "source": "audit",
+        "tier": "runtime",
+        "severity": severity,
+        "confidence": "measured",
+        "message": message,
+        "path": receipt_rel,
+        "line": 0,
+        "snippet": snippet,
+        "elementId": "",
+        "officialCitation": None,
+        "nativeFix": "Re-run `faber matrix` or `faber check --native` on HEAD to refresh visualEvidenceSha.",
+    }
 
 
 def check_evidence_freshness(
@@ -121,83 +147,164 @@ def check_evidence_freshness(
     root = repo.resolve()
     root_dir = root if root.is_dir() else root.parent
     head_sha = get_head_sha(root_dir)
+    explicit = evidence_receipt_path is not None
     receipts = discover_evidence_receipts(root_dir, explicit_path=evidence_receipt_path)
+    severity = "error" if (strict or require_full) else "warning"
 
     stale_receipts: List[Dict[str, Any]] = []
+    findings: List[Dict[str, Any]] = []
     fresh_count = 0
     latest_visual_sha: Optional[str] = None
     unmeasured_reason: Optional[str] = None
 
-    if evidence_receipt_path is not None and not receipts:
-        unmeasured_reason = f"RECEIPT_NOT_FOUND:{evidence_receipt_path}"
+    def _rel(path: Path) -> str:
+        try:
+            return path.resolve().relative_to(root_dir).as_posix()
+        except ValueError:
+            return str(path)
+
+    if explicit and not receipts:
+        missing_path = str(evidence_receipt_path)
+        unmeasured_reason = f"RECEIPT_NOT_FOUND:{missing_path}"
+        findings.append(_make_finding(
+            severity=severity,
+            receipt_rel=missing_path,
+            message=f"Explicit evidence receipt not found: '{missing_path}'.",
+        ))
+        stale_receipts.append({
+            "receipt": missing_path,
+            "visualEvidenceSha": "",
+            "headSha": head_sha or "",
+            "changedUIFiles": [],
+            "reason": "RECEIPT_NOT_FOUND",
+        })
 
     for receipt_path in receipts:
+        rel = _rel(receipt_path)
         try:
             payload = json.loads(receipt_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            if explicit:
+                unmeasured_reason = "INVALID_RECEIPT"
+                findings.append(_make_finding(
+                    severity=severity,
+                    receipt_rel=rel,
+                    message=f"Explicit evidence receipt '{rel}' is unreadable or invalid JSON.",
+                ))
+                stale_receipts.append({
+                    "receipt": rel,
+                    "visualEvidenceSha": "",
+                    "headSha": head_sha or "",
+                    "changedUIFiles": [],
+                    "reason": "INVALID_RECEIPT",
+                })
             continue
         if not isinstance(payload, dict):
+            if explicit:
+                unmeasured_reason = "INVALID_RECEIPT"
+                findings.append(_make_finding(
+                    severity=severity,
+                    receipt_rel=rel,
+                    message=f"Explicit evidence receipt '{rel}' must be a JSON object.",
+                ))
+                stale_receipts.append({
+                    "receipt": rel,
+                    "visualEvidenceSha": "",
+                    "headSha": head_sha or "",
+                    "changedUIFiles": [],
+                    "reason": "INVALID_RECEIPT",
+                })
             continue
-        visual_sha = _extract_visual_sha(payload, explicit=(evidence_receipt_path is not None))
+
+        visual_sha = _extract_visual_sha(payload)
         if not visual_sha:
+            if explicit:
+                unmeasured_reason = "NO_VISUAL_EVIDENCE"
+                findings.append(_make_finding(
+                    severity=severity,
+                    receipt_rel=rel,
+                    message=f"Evidence receipt '{rel}' lacks a valid visualEvidenceSha (NO_VISUAL_EVIDENCE).",
+                ))
+                stale_receipts.append({
+                    "receipt": rel,
+                    "visualEvidenceSha": "",
+                    "headSha": head_sha or "",
+                    "changedUIFiles": [],
+                    "reason": "NO_VISUAL_EVIDENCE",
+                })
             continue
+
         latest_visual_sha = visual_sha
         if head_sha is None:
             unmeasured_reason = "NOT_A_GIT_REPO"
+            if explicit:
+                findings.append(_make_finding(
+                    severity=severity,
+                    receipt_rel=rel,
+                    message=f"Cannot verify visualEvidenceSha '{visual_sha[:7]}' in '{rel}': target is not a git repository.",
+                    snippet=visual_sha[:12],
+                ))
+                stale_receipts.append({
+                    "receipt": rel,
+                    "visualEvidenceSha": visual_sha,
+                    "headSha": "",
+                    "changedUIFiles": [],
+                    "reason": "NOT_A_GIT_REPO",
+                })
             continue
+
         if visual_sha.lower() == head_sha.lower() or head_sha.lower().startswith(visual_sha.lower()):
             fresh_count += 1
             continue
+
         changed = _changed_files_between(root_dir, visual_sha, head_sha)
         if changed is None:
             unmeasured_reason = "DIFF_UNAVAILABLE"
+            if explicit:
+                findings.append(_make_finding(
+                    severity=severity,
+                    receipt_rel=rel,
+                    message=f"Cannot diff '{visual_sha[:7]}..{head_sha[:7]}' for evidence receipt '{rel}' (DIFF_UNAVAILABLE).",
+                    snippet=visual_sha[:12],
+                ))
+                stale_receipts.append({
+                    "receipt": rel,
+                    "visualEvidenceSha": visual_sha,
+                    "headSha": head_sha,
+                    "changedUIFiles": [],
+                    "reason": "DIFF_UNAVAILABLE",
+                })
             continue
-        changed_ui = [p for p in changed if is_ui_file(p)]
-        try:
-            rel = receipt_path.resolve().relative_to(root_dir).as_posix()
-        except ValueError:
-            rel = str(receipt_path)
+
+        changed_ui = sorted(set(p for p in changed if is_ui_file(p)))
         if changed_ui:
+            sample = ", ".join(changed_ui[:5])
+            suffix = f" (+{len(changed_ui) - 5} more)" if len(changed_ui) > 5 else ""
             stale_receipts.append({
                 "receipt": rel,
                 "visualEvidenceSha": visual_sha,
                 "headSha": head_sha,
-                "changedUIFiles": sorted(set(changed_ui)),
+                "changedUIFiles": changed_ui,
             })
+            findings.append(_make_finding(
+                severity=severity,
+                receipt_rel=rel,
+                message=(
+                    f"Visual evidence receipt '{rel}' was captured at "
+                    f"{visual_sha[:7]}, but HEAD is {head_sha[:7]} "
+                    f"with {len(changed_ui)} changed UI file(s): {sample}{suffix}."
+                ),
+                snippet=visual_sha[:12],
+            ))
         else:
             fresh_count += 1
 
     if stale_receipts:
-        status = "STALE"
+        status = "NO_VISUAL_EVIDENCE" if unmeasured_reason == "NO_VISUAL_EVIDENCE" and all(r.get("reason") == "NO_VISUAL_EVIDENCE" for r in stale_receipts) else "STALE"
     elif fresh_count > 0:
         status = "FRESH"
     else:
         status = "UNMEASURED"
-
-    findings: List[Dict[str, Any]] = []
-    severity = "error" if (strict or require_full) else "warning"
-    for item in stale_receipts:
-        sample = ", ".join(item["changedUIFiles"][:5])
-        suffix = f" (+{len(item['changedUIFiles']) - 5} more)" if len(item["changedUIFiles"]) > 5 else ""
-        findings.append({
-            "ruleId": "AUD-STALE-EVIDENCE",
-            "legacyAlias": None,
-            "source": "audit",
-            "tier": "runtime",
-            "severity": severity,
-            "confidence": "measured",
-            "message": (
-                f"Visual evidence receipt '{item['receipt']}' was captured at "
-                f"{item['visualEvidenceSha'][:7]}, but HEAD is {item['headSha'][:7]} "
-                f"with {len(item['changedUIFiles'])} changed UI file(s): {sample}{suffix}."
-            ),
-            "path": item["receipt"],
-            "line": 0,
-            "snippet": item["visualEvidenceSha"][:12],
-            "elementId": "",
-            "officialCitation": None,
-            "nativeFix": "Re-run `faber matrix` or `faber check --native` on HEAD to refresh visualEvidenceSha.",
-        })
 
     return {
         "status": status,

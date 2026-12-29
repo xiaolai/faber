@@ -4,7 +4,7 @@
 Discovers declared UI surfaces across SwiftUI (`.swift`) and Web (`.html`, `.htm`,
 `.tsx`, `.jsx`, `.ts`) sources while ignoring comments, string literals, tests,
 and `faber.yaml` exclusions, then compares them against `faber.yaml` `routes`,
-`fixtures`, and `matrix`.
+`fixtures`, and `matrix` scoped strictly to the audited platform.
 """
 
 from __future__ import annotations
@@ -51,8 +51,9 @@ SWIFT_TAB_CALL_RE = re.compile(r"\bTab\s*\(\s*\"([^\"]+)\"")
 SWIFT_TAB_ITEM_LABEL_RE = re.compile(r"\.\s*tabItem\s*\{[^}]*?\bLabel\s*\(\s*\"([^\"]+)\"", re.DOTALL)
 SWIFT_TAB_ITEM_TEXT_RE = re.compile(r"\.\s*tabItem\s*\{[^}]*?\bText\s*\(\s*\"([^\"]+)\"", re.DOTALL)
 SWIFT_TAB_ITEM_RE = re.compile(r"\.\s*tabItem\s*\{")
-SWIFT_STRUCT_RE = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*:")
-SWIFT_PRESENTED_RE = re.compile(r"(?:isPresented|item)\s*:\s*\$?([A-Za-z_][A-Za-z0-9_]*)")
+SWIFT_STRUCT_RE = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^{]*\{")
+SWIFT_STRUCT_NAME_RE = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*:")
+SWIFT_PRESENTED_RE = re.compile(r"(?:isPresented|item)\s*:\s*\$?([A-Za-z_][A-Za-z0-9_.]*)")
 SWIFT_VIEW_INIT_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\s*\(")
 SWIFT_A11Y_ID_RE = re.compile(r"accessibilityIdentifier\s*\(\s*\"([^\"]+)\"")
 
@@ -72,15 +73,22 @@ WEB_ATTR_ID_RE = re.compile(
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 HTML_SCRIPT_RE = re.compile(r"(<script\b[^>]*>)(.*?)(</script\s*>)", re.IGNORECASE | re.DOTALL)
 
+_SWIFT_LAYOUT_CONTAINERS = frozenset({
+    "VStack", "HStack", "ZStack", "NavigationStack", "NavigationView",
+    "Form", "List", "ScrollView", "Group", "Section", "Text", "Button",
+    "Label", "Image", "Spacer", "Divider", "Color", "GeometryReader",
+    "AsyncImage", "Toggle", "Picker", "ForEach", "EmptyView",
+})
 _GENERIC_TOKENS = frozenset({
     "view", "sheet", "popover", "modal", "dialog", "alertdialog", "drawer",
     "tab", "panel", "screen", "page", "component", "content", "main", "app",
     "root", "item", "row", "cell", "list", "split", "show", "showing",
     "presented", "visible", "open", "is", "has", "active", "selected",
-    "the", "and", "for", "with", "from", "faber", "state", "ui",
+    "the", "and", "for", "with", "from", "faber", "state", "ui", "model",
 })
 _EMPTY_STATE_REQUIRED_KINDS = frozenset({"sheet", "popover", "split", "list", "dialog", "drawer"})
 _EMPTY_STATE_ROUTE_KEYWORDS = frozenset({"sheet", "popover", "modal", "dialog", "drawer", "workspace", "split"})
+_WORKSPACE_ROUTE_KEYWORDS = frozenset({"home", "workspace", "player", "library", "split"})
 
 
 def _blank_preserving_newlines(text: str) -> str:
@@ -187,31 +195,68 @@ def _distinctive_tokens(raw: str) -> Set[str]:
     return {tok for tok in _split_tokens(raw) if len(tok) >= 2 and tok not in _GENERIC_TOKENS}
 
 
-def _slug_name(raw: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw.strip()).strip("-_").lower()
+def _slug_name(raw: str, fallback: str, *, keep_dots: bool = False) -> str:
+    pattern = r"[^a-zA-Z0-9_.-]+" if keep_dots else r"[^a-zA-Z0-9_-]+"
+    cleaned = re.sub(pattern, "-", raw.strip()).strip("-_.").lower()
     if not cleaned:
-        cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", fallback.strip()).strip("-_").lower()
+        cleaned = re.sub(pattern, "-", fallback.strip()).strip("-_.").lower()
     return cleaned or "unnamed"
 
 
 def _strip_binding_prefix(name: str) -> str:
-    cleaned = re.sub(r"^(?:isShowing|show|isPresenting|present|presented|isOpen|open|isVisible|is|has)(?=[A-Z])", "", name)
-    return cleaned or name
+    parts = name.split(".")
+    tail = re.sub(r"^(?:isShowing|show|isPresenting|present|presented|isOpen|open|isVisible|is|has)(?=[A-Z])", "", parts[-1])
+    if len(parts) > 1:
+        parts[-1] = parts[-1]
+        return ".".join(parts)
+    return tail or name
 
 
 def _extract_enclosing_struct(code: str, offset: int, fallback: str) -> str:
     last_name = fallback
-    for m in SWIFT_STRUCT_RE.finditer(code, 0, offset):
+    for m in SWIFT_STRUCT_NAME_RE.finditer(code, 0, offset):
         last_name = m.group(1)
     return last_name
+
+
+def _extract_swift_struct_bodies(swift_sources: Sequence[Tuple[Path, str, str]]) -> Dict[str, str]:
+    """Index Swift `struct Name: View { ... }` bodies (comment-stripped) for 1-hop Settings lookup."""
+    bodies: Dict[str, str] = {}
+    for _, _, source in swift_sources:
+        no_comments = strip_c_comments(source, nested_block=True)
+        for m in SWIFT_STRUCT_RE.finditer(no_comments):
+            brace_idx = m.end() - 1
+            try:
+                body, _ = extract_brace_block(no_comments, brace_idx)
+            except Exception:
+                continue
+            bodies[m.group(1)] = body
+    return bodies
+
+
+def _extract_tab_labels_from_body(body_raw: str) -> List[Tuple[str, int]]:
+    tabs: List[Tuple[str, int]] = []
+    for tm in SWIFT_TAB_CALL_RE.finditer(body_raw):
+        tabs.append((tm.group(1), tm.start()))
+    for tm in SWIFT_TAB_ITEM_LABEL_RE.finditer(body_raw):
+        tabs.append((tm.group(1), tm.start()))
+    if not tabs:
+        for tm in SWIFT_TAB_ITEM_TEXT_RE.finditer(body_raw):
+            tabs.append((tm.group(1), tm.start()))
+    return tabs
 
 
 def _extract_swift_presentation_name(
     code_no_comments: str,
     paren_offset: int,
     fallback: str,
-) -> str:
-    """Infer a concise SwiftUI surface name from a `.sheet(...)` or `.popover(...)` call."""
+) -> Tuple[str, bool]:
+    """Infer a SwiftUI surface name from `.sheet(...)` or `.popover(...)`.
+
+    Returns `(raw_name, is_dotted_binding)` so distinct bindings on the same
+    ObservableObject (e.g. `$model.showPatchSheet` vs `$model.showScarSheet`)
+    never collapse to `model`.
+    """
     i = paren_offset
     n = len(code_no_comments)
     depth = 1
@@ -224,7 +269,10 @@ def _extract_swift_presentation_name(
         j += 1
     args_text = code_no_comments[i + 1 : max(i + 1, j - 1)]
 
-    # Check trailing closure `{ ... }` for accessibilityIdentifier or first View struct name.
+    pres_match = SWIFT_PRESENTED_RE.search(args_text)
+    raw_binding = pres_match.group(1) if pres_match else None
+
+    # Check trailing closure `{ ... }` for explicit accessibilityIdentifier or concrete View struct.
     k = j
     while k < n and code_no_comments[k].isspace():
         k += 1
@@ -235,50 +283,58 @@ def _extract_swift_presentation_name(
             body = ""
         id_match = SWIFT_A11Y_ID_RE.search(body)
         if id_match:
-            return id_match.group(1)
+            return id_match.group(1), False
+        # When presented by a dotted binding (e.g. `$model.showPatchSheet`), prefer the binding path
+        # so sibling sheets sharing a helper wrapper view remain distinct.
+        if raw_binding and "." in raw_binding:
+            return _strip_binding_prefix(raw_binding), True
         for vm in SWIFT_VIEW_INIT_RE.finditer(body):
             cand = vm.group(1)
-            if cand not in {
-                "VStack", "HStack", "ZStack", "NavigationStack", "NavigationView",
-                "Form", "List", "ScrollView", "Group", "Section", "Text", "Button",
-                "Label", "Image", "Spacer", "Divider", "Color", "GeometryReader",
-                "AsyncImage", "Toggle", "Picker", "ForEach", "EmptyView",
-            }:
-                return cand
+            if cand not in _SWIFT_LAYOUT_CONTAINERS:
+                return cand, False
 
-    pres_match = SWIFT_PRESENTED_RE.search(args_text)
-    if pres_match:
-        return _strip_binding_prefix(pres_match.group(1))
-    return fallback
+    if raw_binding:
+        return _strip_binding_prefix(raw_binding), ("." in raw_binding)
+    return fallback, False
 
 
-def _discover_swift_surfaces(fpath: Path, rel_path: str, source: str) -> List[Dict[str, Any]]:
+def _discover_swift_surfaces(
+    fpath: Path,
+    rel_path: str,
+    source: str,
+    struct_bodies: Dict[str, str],
+) -> List[Dict[str, Any]]:
     no_comments = strip_c_comments(source, nested_block=True)
     stripped = _strip_c_strings_preserving_newlines(no_comments)
     stem = fpath.stem
     surfaces: List[Dict[str, Any]] = []
 
-    def _add(kind: str, name: str, offset: int) -> None:
+    def _add(kind: str, raw_name: str, offset: int, *, keep_dots: bool = False, unnamed_settings: bool = False) -> None:
         line = line_at_offset(stripped, offset)
-        slug = _slug_name(name, stem)
+        slug = _slug_name(raw_name, stem, keep_dots=keep_dots)
         surfaces.append({
             "id": f"{kind}:{slug}",
             "kind": kind,
             "name": slug,
             "path": rel_path,
             "line": line,
-            "tokens": sorted(_distinctive_tokens(name) or set(_split_tokens(slug))),
+            "tokens": sorted(_distinctive_tokens(raw_name) or set(_split_tokens(slug))),
+            "unnamedSettings": unnamed_settings,
         })
 
     for m in SWIFT_SHEET_RE.finditer(stripped):
         paren_idx = stripped.find("(", m.start())
-        name = _extract_swift_presentation_name(no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem))
-        _add("sheet", name, m.start())
+        name, is_dotted = _extract_swift_presentation_name(
+            no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem)
+        )
+        _add("sheet", name, m.start(), keep_dots=is_dotted)
 
     for m in SWIFT_POPOVER_RE.finditer(stripped):
         paren_idx = stripped.find("(", m.start())
-        name = _extract_swift_presentation_name(no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem))
-        _add("popover", name, m.start())
+        name, is_dotted = _extract_swift_presentation_name(
+            no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem)
+        )
+        _add("popover", name, m.start(), keep_dots=is_dotted)
 
     for m in SWIFT_SETTINGS_RE.finditer(stripped):
         brace_idx = stripped.find("{", m.start())
@@ -287,14 +343,24 @@ def _discover_swift_surfaces(fpath: Path, rel_path: str, source: str) -> List[Di
             body_raw, _ = extract_brace_block(no_comments, brace_idx)
         except Exception:
             body_stripped, body_raw = "", ""
-        tab_names: List[Tuple[str, int]] = []
-        for tm in SWIFT_TAB_CALL_RE.finditer(body_raw):
-            tab_names.append((tm.group(1), brace_idx + tm.start()))
-        for tm in SWIFT_TAB_ITEM_LABEL_RE.finditer(body_raw):
-            tab_names.append((tm.group(1), brace_idx + tm.start()))
+        tab_names = [(lbl, brace_idx + off) for lbl, off in _extract_tab_labels_from_body(body_raw)]
         if not tab_names:
-            for tm in SWIFT_TAB_ITEM_TEXT_RE.finditer(body_raw):
-                tab_names.append((tm.group(1), brace_idx + tm.start()))
+            # 1-hop lookup into a root view instantiated inside `Settings { FaberSettingsView() }`.
+            for vm in SWIFT_VIEW_INIT_RE.finditer(body_stripped):
+                cand = vm.group(1)
+                if cand in _SWIFT_LAYOUT_CONTAINERS:
+                    continue
+                target_body = struct_bodies.get(cand)
+                if target_body:
+                    hop_tabs = _extract_tab_labels_from_body(target_body)
+                    if hop_tabs:
+                        tab_names = [(lbl, brace_idx + off) for lbl, off in hop_tabs]
+                        break
+                    # Check `.tabItem` without literal label
+                    hop_items = list(SWIFT_TAB_ITEM_RE.finditer(strip_c_comments(target_body, nested_block=True)))
+                    if hop_items:
+                        tab_names = [(f"tab-{idx}", m.start()) for idx, _ in enumerate(hop_items, start=1)]
+                        break
         if tab_names:
             for label, off in tab_names:
                 _add("settings", label, off)
@@ -304,7 +370,7 @@ def _discover_swift_surfaces(fpath: Path, rel_path: str, source: str) -> List[Di
                 for idx, im in enumerate(item_matches, start=1):
                     _add("settings", f"tab-{idx}", brace_idx + im.start())
             else:
-                _add("settings", stem, m.start())
+                _add("settings", stem, m.start(), unnamed_settings=True)
 
     for m in SWIFT_SPLIT_RE.finditer(stripped):
         _add("split", _extract_enclosing_struct(stripped, m.start(), stem), m.start())
@@ -319,6 +385,7 @@ def _discover_swift_surfaces(fpath: Path, rel_path: str, source: str) -> List[Di
                 "path": rel_path,
                 "line": call.start_line,
                 "tokens": sorted(_distinctive_tokens(owner) or set(_split_tokens(owner))),
+                "unnamedSettings": False,
             })
 
     return surfaces
@@ -338,19 +405,20 @@ def _discover_web_surfaces(fpath: Path, rel_path: str, source: str) -> List[Dict
     surfaces: List[Dict[str, Any]] = []
     seen_line_kind: Set[Tuple[int, str]] = set()
 
-    def _add(kind: str, name: str, offset: int) -> None:
+    def _add(kind: str, raw_name: str, offset: int) -> None:
         line = line_at_offset(cleaned, offset)
         if (line, kind) in seen_line_kind:
             return
         seen_line_kind.add((line, kind))
-        slug = _slug_name(name, stem)
+        slug = _slug_name(raw_name, stem)
         surfaces.append({
             "id": f"{kind}:{slug}",
             "kind": kind,
             "name": slug,
             "path": rel_path,
             "line": line,
-            "tokens": sorted(_distinctive_tokens(name) or set(_split_tokens(slug))),
+            "tokens": sorted(_distinctive_tokens(raw_name) or set(_split_tokens(slug))),
+            "unnamedSettings": False,
         })
 
     def _window(start: int, end: int) -> str:
@@ -396,17 +464,56 @@ def _load_manifest_doc(root: Path, manifest_dir: Optional[Path]) -> Dict[str, An
     return {}
 
 
-def _build_route_index(manifest: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Set[str]]:
+def _target_platforms(manifest: Dict[str, Any]) -> Dict[str, str]:
+    """Map target key -> normalized platform name from `faber.yaml`."""
+    mapping: Dict[str, str] = {}
+    raw_targets = manifest.get("targets")
+    if isinstance(raw_targets, dict):
+        for tkey, spec in raw_targets.items():
+            if not isinstance(tkey, str):
+                continue
+            plat = str((spec or {}).get("platform") or tkey).strip().lower() if isinstance(spec, dict) else tkey.strip().lower()
+            if plat == "harmonyos":
+                plat = "harmony"
+            mapping[tkey] = plat
+    return mapping
+
+
+def _build_route_index(
+    manifest: Dict[str, Any],
+    *,
+    platform: Optional[str] = None,
+) -> Tuple[Dict[str, Dict[str, Any]], Set[str]]:
+    norm_plat = platform.strip().lower() if platform else None
+    if norm_plat == "harmonyos":
+        norm_plat = "harmony"
+    target_plats = _target_platforms(manifest)
+
+    def _matches_platform(key: str) -> bool:
+        if not norm_plat:
+            return True
+        resolved = target_plats.get(key, key.strip().lower())
+        if resolved == "harmonyos":
+            resolved = "harmony"
+        return resolved == norm_plat
+
     raw_routes = manifest.get("routes")
     raw_matrix = manifest.get("matrix")
     matrix_empty_routes: Set[str] = set()
+    matrix_populated_routes: Set[str] = set()
     if isinstance(raw_matrix, dict):
         for cell in raw_matrix.values():
-            if isinstance(cell, dict):
-                route_id = str(cell.get("route") or "").strip()
-                fixture_id = str(cell.get("fixture") or "").strip().lower()
-                if route_id and fixture_id == "empty":
-                    matrix_empty_routes.add(route_id)
+            if not isinstance(cell, dict):
+                continue
+            cell_target = str(cell.get("target") or "").strip()
+            if norm_plat and cell_target and not _matches_platform(cell_target):
+                continue
+            route_id = str(cell.get("route") or "").strip()
+            fixture_id = str(cell.get("fixture") or "").strip().lower()
+            if route_id and fixture_id == "empty":
+                matrix_empty_routes.add(route_id)
+            if route_id and fixture_id == "populated":
+                matrix_populated_routes.add(route_id)
 
     routes: Dict[str, Dict[str, Any]] = {}
     if not isinstance(raw_routes, dict):
@@ -417,20 +524,32 @@ def _build_route_index(manifest: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, An
             continue
         chunks: List[str] = [route_id, str(spec.get("title") or "")]
         has_empty = route_id in matrix_empty_routes
+        has_populated = route_id in matrix_populated_routes
+        matched_any_platform_binding = False
         for key, val in spec.items():
             if key == "title" or not isinstance(val, dict):
                 continue
+            if not _matches_platform(key):
+                continue
+            matched_any_platform_binding = True
             chunks.append(str(val.get("open") or ""))
             chunks.append(str(val.get("ready") or ""))
             fixtures = val.get("fixtures")
             if isinstance(fixtures, dict):
-                if any(str(fk).strip().lower() == "empty" for fk in fixtures.keys()):
+                fkeys = {str(fk).strip().lower() for fk in fixtures.keys()}
+                if "empty" in fkeys:
                     has_empty = True
+                if "populated" in fkeys:
+                    has_populated = True
+        if norm_plat and not matched_any_platform_binding:
+            continue
         raw_text = " ".join(chunks)
         routes[route_id] = {
             "id": route_id,
             "tokens": _distinctive_tokens(raw_text) | set(_split_tokens(route_id)),
+            "idTokens": set(_split_tokens(route_id)),
             "hasEmpty": has_empty,
+            "hasPopulated": has_populated,
             "rawText": raw_text.lower(),
         }
     return routes, matrix_empty_routes
@@ -438,12 +557,21 @@ def _build_route_index(manifest: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, An
 
 def _surface_matches_route(surface: Dict[str, Any], route: Dict[str, Any]) -> bool:
     kind = surface["kind"]
-    route_id_tokens = set(_split_tokens(route["id"]))
+    route_id_tokens = route["idTokens"]
     surface_tokens = set(surface.get("tokens") or [])
     if kind == "settings":
-        if "settings" in route_id_tokens or "preferences" in route_id_tokens:
+        # A generic `settings` route only covers an unnamed single Settings root, not distinct tabs.
+        if surface.get("unnamedSettings"):
+            return "settings" in route_id_tokens or "preferences" in route_id_tokens or bool(surface_tokens & route["tokens"])
+        return bool(surface_tokens & (route["tokens"] - {"settings", "preferences"}))
+    if kind in ("split", "list"):
+        if surface_tokens & route["tokens"]:
             return True
-        return bool(surface_tokens & route["tokens"])
+        # Match module workspace shells (`NavigationSplitView` / `List(selection:)`) to
+        # declared workspace routes with both `empty` and `populated` fixtures.
+        if route["hasEmpty"] and route["hasPopulated"] and (route_id_tokens & _WORKSPACE_ROUTE_KEYWORDS):
+            return True
+        return False
     if not surface_tokens:
         return kind in route_id_tokens
     return bool(surface_tokens & route["tokens"])
@@ -462,45 +590,65 @@ def scan_surface_coverage(
     excludes = cfg.get("exclude") or []
     manifest_dir = cfg.get("manifest_dir")
 
-    files = walk_files(resolved, extra_excludes=excludes, manifest_dir=manifest_dir)
-    discovered: List[Dict[str, Any]] = []
-    seen_ids: Set[str] = set()
+    norm_plat = platform.strip().lower() if platform else None
+    if norm_plat == "harmonyos":
+        norm_plat = "harmony"
+
+    if norm_plat in ("macos", "ios"):
+        allowed_exts: Set[str] = {".swift"}
+    elif norm_plat == "web":
+        allowed_exts = set(WEB_SURFACE_EXTENSIONS)
+    elif norm_plat in ("android", "linux", "windows", "harmony"):
+        allowed_exts = set()
+    else:
+        allowed_exts = {".swift", *WEB_SURFACE_EXTENSIONS}
+
+    files = walk_files(resolved, extra_excludes=excludes, manifest_dir=manifest_dir) if allowed_exts else []
+    swift_sources: List[Tuple[Path, str, str]] = []
+    web_sources: List[Tuple[Path, str, str]] = []
 
     for fpath in files:
         if is_test_file(fpath, root=root):
             continue
         ext = fpath.suffix.lower()
-        if ext not in (".swift", *WEB_SURFACE_EXTENSIONS):
-            continue
-        if platform == "web" and ext == ".swift":
-            continue
-        if platform in ("macos", "ios") and ext in WEB_SURFACE_EXTENSIONS:
+        if ext not in allowed_exts:
             continue
         try:
             source = fpath.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if ext == ".swift" and platform in ("macos", "ios"):
-            if not is_swift_file_for_platform(fpath, source, platform, root=root):
+        if ext == ".swift" and norm_plat in ("macos", "ios"):
+            if not is_swift_file_for_platform(fpath, source, norm_plat, root=root):
                 continue
         try:
             rel_path = fpath.resolve().relative_to(root).as_posix()
         except ValueError:
             rel_path = fpath.name
-        found = (
-            _discover_swift_surfaces(fpath, rel_path, source)
-            if ext == ".swift"
-            else _discover_web_surfaces(fpath, rel_path, source)
-        )
-        for item in found:
-            sid = item["id"]
-            if sid in seen_ids:
+        if ext == ".swift":
+            swift_sources.append((fpath, rel_path, source))
+        else:
+            web_sources.append((fpath, rel_path, source))
+
+    struct_bodies = _extract_swift_struct_bodies(swift_sources) if swift_sources else {}
+    discovered: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+
+    for fpath, rel_path, source in swift_sources:
+        for item in _discover_swift_surfaces(fpath, rel_path, source, struct_bodies):
+            if item["id"] in seen_ids:
                 continue
-            seen_ids.add(sid)
+            seen_ids.add(item["id"])
+            discovered.append(item)
+
+    for fpath, rel_path, source in web_sources:
+        for item in _discover_web_surfaces(fpath, rel_path, source):
+            if item["id"] in seen_ids:
+                continue
+            seen_ids.add(item["id"])
             discovered.append(item)
 
     manifest = _load_manifest_doc(root, manifest_dir)
-    routes, _ = _build_route_index(manifest)
+    routes, _ = _build_route_index(manifest, platform=norm_plat)
 
     covered_ids: List[str] = []
     missing_surfaces: List[str] = []
@@ -518,7 +666,7 @@ def scan_surface_coverage(
 
     # Also flag declared sheet/popover/workspace routes lacking an `empty` fixture.
     for route_id, rinfo in routes.items():
-        if not rinfo["hasEmpty"] and (_distinctive_tokens(route_id) | set(_split_tokens(route_id))) & _EMPTY_STATE_ROUTE_KEYWORDS:
+        if not rinfo["hasEmpty"] and (_distinctive_tokens(route_id) | rinfo["idTokens"]) & _EMPTY_STATE_ROUTE_KEYWORDS:
             missing_empty_states.add(f"route:{route_id}")
 
     declared_count = len(discovered)
@@ -557,12 +705,15 @@ def surface_coverage_warning(coverage: Dict[str, Any]) -> Optional[str]:
         + int(coverage.get("settingsCount") or 0)
     )
     covered = int(coverage.get("coveredSurfaces") or 0)
+    missing_surfaces = list(coverage.get("missingSurfaces") or [])
     missing_empty = list(coverage.get("missingEmptyStates") or [])
     parts: List[str] = []
-    if interactive_count > 0 and covered == 0:
-        parts.append(
-            f"{interactive_count} declared sheet/popover/settings surface(s) with 0 covered in faber.yaml"
-        )
+    if interactive_count > 0 and (covered == 0 or any(s.startswith(("sheet:", "popover:", "settings:")) for s in missing_surfaces)):
+        uncovered_interactive = [s for s in missing_surfaces if s.startswith(("sheet:", "popover:", "settings:"))]
+        if covered == 0:
+            parts.append(f"{interactive_count} declared sheet/popover/settings surface(s) with 0 covered in faber.yaml")
+        else:
+            parts.append(f"uncovered interactive surfaces: {', '.join(uncovered_interactive)}")
     if missing_empty:
         parts.append(f"missing empty-state fixtures for: {', '.join(missing_empty)}")
     if not parts:

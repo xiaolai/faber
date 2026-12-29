@@ -746,6 +746,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
             effectOutcome = reconciled.outcome.rawValue
             detail += " [\(reconciled.outcome.rawValue): \(reconciled.detail)]"
+        } else if shouldReconcileTap {
+            effectOutcome = PostActionEffectOutcome.outcomeUnknown.rawValue
+            detail += " [OUTCOME_UNKNOWN: Pre-action AX tree could not be captured before dispatch.]"
         }
 
         return LiveActionReceipt(

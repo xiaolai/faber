@@ -204,14 +204,32 @@ public struct PostActionReconciliationResult: Equatable, Sendable {
 
 /// Bounded post-action AX/DOM reconciliation classifying dispatched remote taps honestly.
 public enum PostActionReconciler {
+    private static let protectedIdentityIDs: Set<String> = [
+        "faber.route",
+        "route.observed",
+        "faber.fixture",
+        "export.subtitle",
+    ]
+
+    public static func isClockOrCountdownTickText(_ oldText: String, _ newText: String) -> Bool {
+        guard oldText != newText else { return false }
+        let patterns = [
+            #/^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*$/#,
+            #/(?i)^\s*\d{1,3}\s*(?:s|sec|secs)\s*$/#,
+            #/(?i)^\s*(?:expires?|refreshes?|resets?|valid for|next code)\s+(?:in\s+)?\d{1,3}\s*(?:s|sec|secs)\s*$/#,
+            #/^\s*(?:\d{3}\s\d{3}|\d{4}\s\d{4}|\d{6}|\d{8})\s*$/#,
+        ]
+        return patterns.contains { pattern in
+            oldText.wholeMatch(of: pattern) != nil && newText.wholeMatch(of: pattern) != nil
+        }
+    }
+
     public static func hasSemanticDifference(
         before: LiveAXNode,
         after: LiveAXNode,
         boundsTolerance: Int = 2
     ) -> Bool {
-        if before.automationId != after.automationId
-            || before.name != after.name
-            || before.controlType != after.controlType
+        if before.controlType != after.controlType
             || before.isEnabled != after.isEnabled
             || before.hasKeyboardFocus != after.hasKeyboardFocus
             || before.isOffscreen != after.isOffscreen
@@ -222,6 +240,27 @@ public enum PostActionReconciler {
             || abs(before.bounds.height - after.bounds.height) > boundsTolerance
             || before.children.count != after.children.count {
             return true
+        }
+        let isNonInteractiveLeaf = before.isInteractive != true
+            && after.isInteractive != true
+            && before.children.isEmpty
+            && after.children.isEmpty
+            && !protectedIdentityIDs.contains(before.automationId)
+            && !protectedIdentityIDs.contains(after.automationId)
+        if before.automationId != after.automationId {
+            // WDA falls back to element name as automationId on non-interactive labels.
+            let isTickingFallbackID = isNonInteractiveLeaf
+                && before.automationId == before.name
+                && after.automationId == after.name
+                && isClockOrCountdownTickText(before.automationId, after.automationId)
+            if !isTickingFallbackID {
+                return true
+            }
+        }
+        if before.name != after.name {
+            if !(isNonInteractiveLeaf && isClockOrCountdownTickText(before.name, after.name)) {
+                return true
+            }
         }
         for (oldChild, newChild) in zip(before.children, after.children) {
             if hasSemanticDifference(before: oldChild, after: newChild, boundsTolerance: boundsTolerance) {
@@ -239,13 +278,14 @@ public enum PostActionReconciler {
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) -> PostActionReconciliationResult {
         let totalAttempts = max(1, 1 + max(0, maxRetries))
-        var sawObservation = false
+        let requiredUnchangedForNoEffect = min(2, totalAttempts)
+        var unchangedCount = 0
+        var sawError = false
         var lastError: String?
 
         for attempt in 1...totalAttempts {
             do {
                 let after = try observeAfter()
-                sawObservation = true
                 if hasSemanticDifference(before: before, after: after) {
                     return PostActionReconciliationResult(
                         outcome: .verifiedEffect,
@@ -253,7 +293,9 @@ public enum PostActionReconciler {
                         detail: "AX state changed after \(attempt) observation(s)."
                     )
                 }
+                unchangedCount += 1
             } catch {
+                sawError = true
                 lastError = error.localizedDescription
             }
             if attempt < totalAttempts && retryDelayMilliseconds > 0 {
@@ -261,17 +303,24 @@ public enum PostActionReconciler {
             }
         }
 
-        if sawObservation {
+        if unchangedCount >= requiredUnchangedForNoEffect && !sawError {
             return PostActionReconciliationResult(
                 outcome: .noEffect,
                 attempts: totalAttempts,
-                detail: "Settled AX tree matched pre-action snapshot after \(totalAttempts) observation(s)."
+                detail: "Settled AX tree matched pre-action snapshot across \(unchangedCount) consistent observation(s)."
+            )
+        }
+        if sawError {
+            return PostActionReconciliationResult(
+                outcome: .outcomeUnknown,
+                attempts: totalAttempts,
+                detail: "Post-action observation errored (unchanged=\(unchangedCount)/\(totalAttempts)): \(lastError ?? "unknown error")."
             )
         }
         return PostActionReconciliationResult(
             outcome: .outcomeUnknown,
             attempts: totalAttempts,
-            detail: "Post-action observation failed across \(totalAttempts) attempt(s): \(lastError ?? "unknown error")."
+            detail: "Insufficient consistent observations (\(unchangedCount)/\(requiredUnchangedForNoEffect)) to classify NO_EFFECT."
         )
     }
 }

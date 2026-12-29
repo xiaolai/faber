@@ -606,6 +606,49 @@ struct NativeObservationTests {
         #expect(receipt.effect == .unverified)
         #expect(receipt.settle == .timeout)
         #expect(receipt.observation == nil)
+        #expect(receipt.effectOutcome == "OUTCOME_UNKNOWN")
         #expect(h.driver.state(session.session).actions.count == 1)
+    }
+
+    @Test("Desktop act reconciles effectOutcome and explicit settleAllowLocalizedTick rejects large diffs without SSIM fallthrough")
+    func desktopActReconcileAndSettleNoFallthrough() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.macos)
+        h.driver.update(session.session) { $0.shiftOnSend = 8 }
+        let before = try h.inspect(session, interactive: true)
+        let receipt = try h.tap(before, id: "desktop-tap-changed", thenInspect: true)
+        #expect(receipt.dispatch == .sent)
+        #expect(receipt.effectOutcome == "VERIFIED_EFFECT")
+
+        // Confirm SessionStart decodes settle metadata cleanly (finding #20).
+        let decodedStart = try JSONDecoder().decode(
+            SessionStart.self,
+            from: Data(#"{"targetId":"t","platform":"macos","settleIgnoreRegions":[{"x":0,"y":0,"width":20,"height":10}],"settleAllowLocalizedTick":true}"#.utf8)
+        )
+        #expect(decodedStart.settleAllowLocalizedTick == true)
+        #expect(decodedStart.settleIgnoreRegions?.count == 1)
+
+        // Confirm explicit ignore-region rejection returns unstable even when pixels differ in a small region (finding #19).
+        let w = 100, hh = 100
+        let beforeRGBA = [UInt8](repeating: 240, count: w * hh * 4)
+        var afterRGBA = beforeRGBA
+        for y in 20..<40 {
+            for x in 20..<40 {
+                let idx = (y * w + x) * 4
+                afterRGBA[idx] = 20
+                afterRGBA[idx + 1] = 20
+                afterRGBA[idx + 2] = 20
+            }
+        }
+        let verdict = SettleStabilityEvaluator.evaluateRGBA(
+            beforeRGBA: beforeRGBA,
+            afterRGBA: afterRGBA,
+            width: w,
+            height: hh,
+            ignoreRegions: [SettleIgnoreRegion(x: 0, y: 0, width: 10, height: 10)],
+            structuralStable: true
+        )
+        #expect(!verdict.isStable)
     }
 }

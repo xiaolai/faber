@@ -168,7 +168,8 @@ public final class LiveSessionStore: Sendable {
         return LiveActionReceipt(
             ok: receipt.ok, platform: receipt.platform, sessionId: session.sessionId,
             action: receipt.action, detail: receipt.detail,
-            commands: prefixCommands + receipt.commands, artifactPath: receipt.artifactPath
+            commands: prefixCommands + receipt.commands, artifactPath: receipt.artifactPath,
+            effectOutcome: receipt.effectOutcome
         )
     }
 

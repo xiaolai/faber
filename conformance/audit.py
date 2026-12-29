@@ -813,7 +813,7 @@ def run_unified_audit(
             )
             findings.extend(evidence_freshness.get("findings") or [])
 
-    if critique:
+    if critique or require_critique:
         panels: List[Dict[str, Any]] = []
         if shelf is not None and isinstance(shelf.get("screens"), list):
             for s in shelf["screens"]:
@@ -823,6 +823,23 @@ def run_unified_audit(
                         "bounds": s.get("bounds"),
                         "image": s.get("image"),
                         "citation": s.get("citation"),
+                    })
+        elif live:
+            if inspect_payload is not None:
+                panels.append({
+                    "panelId": str(inspect_payload.get("snapshot") or inspect_payload.get("id") or "live-inspect"),
+                    "bounds": inspect_payload.get("viewport"),
+                    "image": str(image_path) if image_path else None,
+                    "elements": inspect_payload.get("nodes") if isinstance(inspect_payload.get("nodes"), list) else [],
+                })
+            elif bundle_dir is not None and bundle_dir.is_dir():
+                from .rubric import _bundle_screens
+                for screen_id, data, frame_path in _bundle_screens(bundle_dir, platform):
+                    panels.append({
+                        "panelId": screen_id,
+                        "bounds": data.get("viewport"),
+                        "image": str(frame_path) if frame_path else None,
+                        "elements": data.get("nodes") if isinstance(data.get("nodes"), list) else [],
                     })
         repo_for_critique = (
             (target_path.resolve() if target_path.resolve().is_dir() else target_path.resolve().parent)
@@ -849,7 +866,7 @@ def run_unified_audit(
                     "confidence": "measured",
                     "message": (
                         f"Required cross-family critique status={critique_result.get('status')} "
-                        f"(evaluator={critique_result.get('evaluatorFamily')})."
+                        f"(reason={critique_result.get('reason')}, evaluator={critique_result.get('evaluatorFamily')})."
                     ),
                     "path": "",
                     "line": 0,

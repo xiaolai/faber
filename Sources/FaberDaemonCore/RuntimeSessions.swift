@@ -855,7 +855,9 @@ struct RuntimeSessions: SessionRuntime {
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
             allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false),
-            launchArgs: ((platform == .ios || platform == .android) && physicalMode && !launchArgs.isEmpty) ? launchArgs : nil)
+            launchArgs: ((platform == .ios || platform == .android) && physicalMode && !launchArgs.isEmpty) ? launchArgs : nil,
+            settleIgnoreRegions: request.settleIgnoreRegions,
+            settleAllowLocalizedTick: request.settleAllowLocalizedTick == true)
         return try lifecycle(platform) {
             let manager = manager()
             let activeSessions = try manager.loadSessions()

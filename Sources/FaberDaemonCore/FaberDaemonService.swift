@@ -216,6 +216,32 @@ struct SessionStart: Decodable {
     let posture: FaberPosture?
     let viewport: [Int]?
     let baseURL, bundleId, manifestPath: String?
+    let settleIgnoreRegions: [SettleIgnoreRegion]?
+    let settleAllowLocalizedTick: Bool?
+
+    init(
+        targetId: String,
+        platform: FaberPlatform,
+        device: String? = nil,
+        posture: FaberPosture? = nil,
+        viewport: [Int]? = nil,
+        baseURL: String? = nil,
+        bundleId: String? = nil,
+        manifestPath: String? = nil,
+        settleIgnoreRegions: [SettleIgnoreRegion]? = nil,
+        settleAllowLocalizedTick: Bool? = nil
+    ) {
+        self.targetId = targetId
+        self.platform = platform
+        self.device = device
+        self.posture = posture
+        self.viewport = viewport
+        self.baseURL = baseURL
+        self.bundleId = bundleId
+        self.manifestPath = manifestPath
+        self.settleIgnoreRegions = settleIgnoreRegions
+        self.settleAllowLocalizedTick = settleAllowLocalizedTick
+    }
 }
 
 typealias Session = SQLiteLedger.Session

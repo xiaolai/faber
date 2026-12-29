@@ -275,7 +275,9 @@ public final class LiveSessionManager: Sendable {
             proxyJump: LiveSessionStore.normalizedOptional(options.proxyJump), baseURL: effectiveBaseURL,
             viewportWidth: options.viewportWidth, viewportHeight: options.viewportHeight,
             bundleId: effectiveBundleId, allowHostWindow: options.allowHostWindow,
-            launchArgs: options.launchArgs
+            launchArgs: options.launchArgs,
+            settleIgnoreRegions: options.settleIgnoreRegions,
+            settleAllowLocalizedTick: options.settleAllowLocalizedTick
         )
         let startup = MobileGuestStartup()
         let session: LiveSession
@@ -307,6 +309,14 @@ public final class LiveSessionManager: Sendable {
                 metadata.removeValue(forKey: "allowHostWindow")
             }
             if let effectiveBundleId { metadata["bundleId"] = effectiveBundleId }
+            if let ignoreRegions = effectiveOptions.settleIgnoreRegions, !ignoreRegions.isEmpty,
+               let encoded = try? JSONEncoder().encode(ignoreRegions),
+               let json = String(data: encoded, encoding: .utf8) {
+                metadata["settleIgnoreRegions"] = json
+            }
+            if effectiveOptions.settleAllowLocalizedTick {
+                metadata["settleAllowLocalizedTick"] = "1"
+            }
             if let owner {
                 let guest = try owner.windowsGuest(forwardedHost: started.host)
                 guard guest.name == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)),

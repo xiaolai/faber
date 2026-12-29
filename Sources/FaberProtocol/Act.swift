@@ -117,9 +117,11 @@ public struct ActReceipt: Codable, Hashable, Sendable {
     public let settle: Settle
     public let routeObserved: String?
     public let observation: InspectObservation?
+    public let effectOutcome: String?
 
     public init(session: String, epoch: UInt64, snapshot: String, actionId: String, dispatch: Dispatch,
-                effect: Effect, settle: Settle, routeObserved: String? = nil, observation: InspectObservation? = nil) throws {
+                effect: Effect, settle: Settle, routeObserved: String? = nil,
+                observation: InspectObservation? = nil, effectOutcome: String? = nil) throws {
         guard faber_receipt_v1(!session.isEmpty && !snapshot.isEmpty && !actionId.isEmpty,
               dispatch == .rejected, effect == .verified, observation.map { $0.session == session } ?? true) else {
             throw AgentContractError.invalid("invalid receipt identity or contradictory action outcome")
@@ -133,6 +135,7 @@ public struct ActReceipt: Codable, Hashable, Sendable {
         self.settle = settle
         self.routeObserved = routeObserved
         self.observation = observation
+        self.effectOutcome = effectOutcome
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,7 +145,8 @@ public struct ActReceipt: Codable, Hashable, Sendable {
             snapshot: c.decode(String.self, forKey: .snapshot), actionId: c.decode(String.self, forKey: .actionId),
             dispatch: c.decode(Dispatch.self, forKey: .dispatch), effect: c.decode(Effect.self, forKey: .effect),
             settle: c.decode(Settle.self, forKey: .settle), routeObserved: c.decodeIfPresent(String.self, forKey: .routeObserved),
-            observation: c.decodeIfPresent(InspectObservation.self, forKey: .observation)
+            observation: c.decodeIfPresent(InspectObservation.self, forKey: .observation),
+            effectOutcome: c.decodeIfPresent(String.self, forKey: .effectOutcome)
         )
     }
 }

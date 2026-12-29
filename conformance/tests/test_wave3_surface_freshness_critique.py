@@ -105,15 +105,18 @@ def test_surface_coverage_swift_ignores_comments_strings_and_excludes(tmp_path: 
     assert cov["popoverCount"] == 1
     assert cov["settingsCount"] == 2
     assert cov["declaredSurfaces"] == 6
-    assert cov["coveredSurfaces"] == 0
-    assert cov["status"] == "UNCOVERED"
+    # Workspace split/list match declared `home` route with empty+populated fixtures (finding #7),
+    # while sheet, popover, and both settings tabs stay uncovered!
+    assert cov["coveredSurfaces"] == 2
+    assert cov["status"] == "PARTIAL"
     assert "sheet:exportsheet" in cov["missingSurfaces"]
     assert "popover:filterpopover" in cov["missingSurfaces"]
     assert "settings:general" in cov["missingSurfaces"]
     assert "settings:sync" in cov["missingSurfaces"]
     assert all("hidden" not in s for s in cov["missingSurfaces"])
 
-    # Matching camelCase SwiftUI sheet (ExportSheet) to route `export` with empty+populated fixtures
+    # Matching camelCase SwiftUI sheet (ExportSheet) to route `export` with empty+populated fixtures,
+    # and generic `settings` route must NOT cover distinct tabs `general`/`sync` (finding #5)!
     (tmp_path / "faber.yaml").write_text(
         "\n".join([
             "version: 1",
@@ -126,6 +129,9 @@ def test_surface_coverage_swift_ignores_comments_strings_and_excludes(tmp_path: 
             "        populated: {}",
             "  settings:",
             "    title: Settings",
+            "    macos:",
+            "      fixtures:",
+            "        populated: {}",
             "  mainview:",
             "    title: MainView",
             "    macos:",
@@ -138,8 +144,81 @@ def test_surface_coverage_swift_ignores_comments_strings_and_excludes(tmp_path: 
     matched = scan_surface_coverage(tmp_path, platform="macos")
     assert "sheet:exportsheet" not in matched["missingSurfaces"]
     assert "sheet:exportsheet" not in matched["missingEmptyStates"]
-    assert "settings:general" not in matched["missingSurfaces"]
-    assert "settings:sync" not in matched["missingSurfaces"]
+    assert "settings:general" in matched["missingSurfaces"]
+    assert "settings:sync" in matched["missingSurfaces"]
+
+    # Android/Linux/Windows/Harmony platform audit must NOT scan Swift or web files (finding #6).
+    android_cov = scan_surface_coverage(tmp_path, platform="android")
+    assert android_cov["declaredSurfaces"] == 0
+    assert android_cov["status"] == "FULL"
+
+
+def test_surface_coverage_dotted_bindings_1hop_settings_and_platform_filtering(tmp_path: Path) -> None:
+    (tmp_path / "faber.yaml").write_text(
+        "\n".join([
+            "version: 1",
+            "targets:",
+            "  macos: { platform: macos }",
+            "  web: { platform: web }",
+            "routes:",
+            "  settings-general:",
+            "    title: General Settings",
+            "    web:",
+            "      fixtures: { empty: {}, populated: {} }",
+            "matrix:",
+            "  web-gen:",
+            "    target: web",
+            "    route: settings-general",
+            "    fixture: empty",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    src = tmp_path / "Sources" / "Demo"
+    src.mkdir(parents=True)
+    (src / "App.swift").write_text(
+        """
+        import SwiftUI
+        struct DemoApp: App {
+            @StateObject private var model = AppModel()
+            var body: some Scene {
+                WindowGroup {
+                    Text("Root")
+                        .sheet(isPresented: $model.showPatchSheet) { SharedSheet() }
+                        .sheet(isPresented: $model.showScarSheet) { SharedSheet() }
+                }
+                Settings {
+                    FaberSettingsView()
+                }
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+    (src / "FaberSettingsView.swift").write_text(
+        """
+        import SwiftUI
+        struct FaberSettingsView: View {
+            var body: some View {
+                TabView {
+                    Text("A").tabItem { Label("General", systemImage: "gear") }
+                    Text("B").tabItem { Label("Updates", systemImage: "arrow.down") }
+                }
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    cov = scan_surface_coverage(tmp_path, platform="macos")
+    # Dotted bindings stay distinct (finding #4).
+    assert cov["sheetCount"] == 2
+    assert "sheet:model.showpatchsheet" in cov["missingSurfaces"]
+    assert "sheet:model.showscarsheet" in cov["missingSurfaces"]
+    # 1-hop Settings root discovers both tabs (finding #5), and web route doesn't cover macos (finding #6).
+    assert cov["settingsCount"] == 2
+    assert "settings:general" in cov["missingSurfaces"]
+    assert "settings:updates" in cov["missingSurfaces"]
+    assert cov["coveredSurfaces"] == 0
 
 
 def test_surface_coverage_web_and_require_full_audit_warning(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -248,6 +327,35 @@ def test_evidence_freshness_ui_diff_vs_doc_only_and_matching_sha(tmp_path: Path)
     stale_err = check_evidence_freshness(repo, strict=True)
     assert stale_err["findings"][0]["severity"] == "error"
 
+    # Explicit receipt lacking visualEvidenceSha MUST NOT fall back to headSha (finding #1).
+    no_visual = repo / "no-visual.json"
+    current_sha = _git(repo, "rev-parse", "HEAD")
+    no_visual.write_text(json.dumps({"headSha": current_sha}), encoding="utf-8")
+    no_vis_res = check_evidence_freshness(repo, evidence_receipt_path=no_visual, strict=True)
+    assert no_vis_res["status"] == "NO_VISUAL_EVIDENCE"
+    assert any(f["ruleId"] == "AUD-STALE-EVIDENCE" and f["severity"] == "error" for f in no_vis_res["findings"])
+
+    # Missing or malformed explicit receipt MUST emit AUD-STALE-EVIDENCE (finding #2).
+    missing_res = check_evidence_freshness(repo, evidence_receipt_path=repo / "does-not-exist.json", strict=True)
+    assert missing_res["status"] == "STALE"
+    assert any(f["ruleId"] == "AUD-STALE-EVIDENCE" and f["severity"] == "error" for f in missing_res["findings"])
+    bad_json = repo / "bad.json"
+    bad_json.write_text("{not-json", encoding="utf-8")
+    bad_res = check_evidence_freshness(repo, evidence_receipt_path=bad_json, strict=True)
+    assert bad_res["status"] == "STALE"
+    assert any(f["ruleId"] == "AUD-STALE-EVIDENCE" and f["severity"] == "error" for f in bad_res["findings"])
+
+    # .js / .mjs / .cjs / .svg UI changes invalidate receipts (finding #3).
+    proof.write_text(json.dumps({"visualEvidenceSha": current_sha}), encoding="utf-8")
+    web_dir = repo / "web"
+    web_dir.mkdir()
+    (web_dir / "app.js").write_text("console.log('ui');\n", encoding="utf-8")
+    _git(repo, "add", "web/app.js")
+    _git(repo, "commit", "-m", "web js change")
+    js_stale = check_evidence_freshness(repo)
+    assert js_stale["status"] == "STALE"
+    assert "web/app.js" in js_stale["staleReceipts"][0]["changedUIFiles"]
+
 
 def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path) -> None:
     (tmp_path / "DESIGN.md").write_text(
@@ -300,8 +408,15 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
     def fake_evaluator(packet: dict) -> dict:
         seen_steps.append(packet["step"])
         if packet["step"] == "analyze":
-            return {"observations": [{"panelId": "p0", "bounds": [0, 0, 100, 100], "fact": "Sheet height is 120pt"}]}
+            return {
+                "modelFamily": "openai",
+                "observations": [
+                    {"panelId": "p0", "bounds": [0, 0, 100, 100], "fact": "Sheet height is 120pt"},
+                    {"panelId": "p1", "bounds": [0, 0, 100, 100], "fact": "Grouped form inside scroll view"},
+                ],
+            }
         return {
+            "modelFamily": "openai",
             "items": [
                 {
                     "ruleId": "DESIGN-01",
@@ -336,3 +451,115 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
     assert measured["founderSignoffRequired"] is True
     assert measured["founderSignoffPacket"]["failCount"] == 1
     assert measured["exitCode"] == 1
+    # Panels lack images/elements -> somAnnotated must be False honestly (finding #13).
+    assert measured["analyzePacket"]["somAnnotated"] is False
+
+    # Same-family reported by evaluator response rejected (finding #11).
+    same_family = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: {"modelFamily": "gemini-4-neon-high", "observations": [{"panelId": "p0", "fact": "x"}]},
+        require_critique=True,
+    )
+    assert same_family["status"] == "SAME_FAMILY_REJECTED"
+    assert same_family["exitCode"] == 1
+
+    # Missing observations / empty items / unknown panelId fail schema validation (findings #10, #13).
+    bad_obs = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: {"modelFamily": "openai"},
+        require_critique=True,
+    )
+    assert bad_obs["status"] == "INVALID_EVALUATOR_OUTPUT"
+    assert bad_obs["exitCode"] == 1
+
+    empty_items = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: (
+            {"modelFamily": "openai", "observations": [{"panelId": "p0", "fact": "ok"}]}
+            if pkt["step"] == "analyze"
+            else {"modelFamily": "openai", "items": []}
+        ),
+        require_critique=True,
+    )
+    assert empty_items["status"] == "INVALID_EVALUATOR_OUTPUT"
+    assert empty_items["exitCode"] == 1
+
+    unknown_panel = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: (
+            {"modelFamily": "openai", "observations": [{"panelId": "p0", "fact": "ok"}]}
+            if pkt["step"] == "analyze"
+            else {"modelFamily": "openai", "items": [{"ruleId": "DESIGN-01", "status": "PASS", "panelId": "p999"}]}
+        ),
+        require_critique=True,
+    )
+    assert unknown_panel["status"] == "INVALID_EVALUATOR_OUTPUT"
+    assert unknown_panel["exitCode"] == 1
+
+    # Evaluator exception returns honest UNMEASURED instead of crashing (finding #12).
+    def exploding_eval(_pkt: dict) -> dict:
+        raise RuntimeError("boom")
+
+    exploded = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=exploding_eval,
+        require_critique=False,
+    )
+    assert exploded["status"] == "UNMEASURED"
+    assert exploded["exitCode"] == 0
+
+    # Empty panels under --require-critique fails honestly (finding #10).
+    no_panels = run_critique(
+        platform="macos",
+        panels=[],
+        author_family="google",
+        repo_root=tmp_path,
+        evaluator_runner=fake_evaluator,
+        require_critique=True,
+    )
+    assert no_panels["status"] == "UNMEASURED"
+    assert no_panels["exitCode"] == 1
+
+    # audit.py --require-critique alone enforces critique AND --live --critique populates panels (findings #8, #9).
+    inspect_payload = {
+        "platform": "web",
+        "snapshot": "snap-1",
+        "settle": "stable",
+        "consistency": "instrumented",
+        "viewport": {"x": 0, "y": 0, "width": 800, "height": 600},
+        "nodes": [{"ref": "@e1", "name": "OK", "role": "button", "interactive": True, "bounds": {"x": 10, "y": 10, "width": 60, "height": 44}}],
+    }
+    req_only = run_unified_audit(
+        target_path=tmp_path,
+        inspect_payload=inspect_payload,
+        platform="web",
+        static=False,
+        live=True,
+        rubric=False,
+        critique=False,
+        require_critique=True,
+    )
+    assert req_only["critique"]["analyzePacket"]["totalPanels"] == 1
+    assert req_only["critique"]["analyzePacket"]["somAnnotated"] is True
+    assert any(f["ruleId"] == "AUD-CRITIQUE-REQUIRED" for f in req_only["findings"])
+    assert req_only["exitCode"] == 1

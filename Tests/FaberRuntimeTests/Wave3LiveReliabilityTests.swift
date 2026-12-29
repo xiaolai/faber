@@ -317,6 +317,122 @@ struct Wave3LiveReliabilityTests {
         )
         #expect(unknown.outcome == .outcomeUnknown)
         #expect(unknown.attempts == 3)
+
+        // Single unchanged observation followed by errors MUST return OUTCOME_UNKNOWN (finding #17).
+        var flakyAttempt = 0
+        let flaky = PostActionReconciler.reconcile(
+            before: before,
+            observeAfter: {
+                flakyAttempt += 1
+                if flakyAttempt == 1 { return before }
+                throw LiveRuntimeError.ioFailed("connection lost")
+            },
+            maxRetries: 2,
+            retryDelayMilliseconds: 0,
+            sleep: { _ in }
+        )
+        #expect(flaky.outcome == .outcomeUnknown)
+
+        // Pure unrelated clock/countdown tick MUST NOT classify as VERIFIED_EFFECT (finding #16).
+        let clockBefore = LiveAXNode(
+            automationId: "timer",
+            name: "29s",
+            controlType: "text",
+            bounds: LiveAXBounds(x: 10, y: 10, width: 40, height: 16),
+            isEnabled: true,
+            hasKeyboardFocus: false,
+            isInteractive: false
+        )
+        let clockAfter = LiveAXNode(
+            automationId: "timer",
+            name: "28s",
+            controlType: "text",
+            bounds: LiveAXBounds(x: 10, y: 10, width: 40, height: 16),
+            isEnabled: true,
+            hasKeyboardFocus: false,
+            isInteractive: false
+        )
+        #expect(!PostActionReconciler.hasSemanticDifference(before: clockBefore, after: clockAfter))
+        let clockTickResult = PostActionReconciler.reconcile(
+            before: clockBefore,
+            observeAfter: { clockAfter },
+            maxRetries: 2,
+            retryDelayMilliseconds: 0,
+            sleep: { _ in }
+        )
+        #expect(clockTickResult.outcome == .noEffect)
+    }
+
+    @Test("LiveSessionStore.checkedReceipt preserves effectOutcome and missing pre-action AX yields OUTCOME_UNKNOWN")
+    func checkedReceiptAndMissingBaselineAX() throws {
+        // Finding #15: checkedReceipt must preserve effectOutcome for standalone `faber live tap --json`.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave3-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let registry = RunnerProfileRegistry(configURL: tempDir.appendingPathComponent("runners.json"))
+        let store = LiveSessionStore(
+            sessionsFileURL: tempDir.appendingPathComponent("sessions.json"),
+            runnerRegistry: registry
+        )
+        let session = LiveSession(
+            sessionId: "mac-s1",
+            platform: .macos,
+            device: "remote",
+            posture: .desktop,
+            host: "remote-mac",
+            status: "running",
+            startedAt: "2026-12-29T00:00:00Z"
+        )
+        let rawReceipt = LiveActionReceipt(
+            ok: true,
+            platform: .macos,
+            sessionId: "mac-s1",
+            action: "tap",
+            detail: "tapped",
+            effectOutcome: PostActionEffectOutcome.verifiedEffect.rawValue
+        )
+        let checked = try store.checkedReceipt(rawReceipt, for: session)
+        #expect(checked.effectOutcome == PostActionEffectOutcome.verifiedEffect.rawValue)
+
+        // Finding #18: failed pre-action AX baseline while tap succeeds -> OUTCOME_UNKNOWN (not nil).
+        let failingAXExec = MockExecutor { spec, _ in
+            if spec.displayString.contains("cliclick") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "ax unavailable")
+        }
+        let macAdapter = MacOSLiveAdapter(executor: failingAXExec)
+        let macReceipt = try macAdapter.input(action: .tap(x: 40, y: 40, target: nil), session: session)
+        #expect(macReceipt.effectOutcome == PostActionEffectOutcome.outcomeUnknown.rawValue)
+
+        let linuxSession = LiveSession(
+            sessionId: "linux-s1",
+            platform: .linux,
+            device: "gnome",
+            posture: .desktop,
+            host: "remote-linux",
+            status: "running",
+            startedAt: "2026-12-29T00:00:00Z",
+            metadata: ["transport": "bare-metal-ssh"]
+        )
+        let linuxFailingAXExec = MockExecutor { spec, _ in
+            if spec.displayString.contains("ydotool") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "atspi unavailable")
+        }
+        let linuxAdapter = LinuxLiveAdapter(executor: linuxFailingAXExec)
+        let linuxReceipt = try linuxAdapter.input(action: .tap(x: 40, y: 40, target: nil), session: linuxSession)
+        #expect(linuxReceipt.effectOutcome == PostActionEffectOutcome.outcomeUnknown.rawValue)
+
+        // Finding #20: LiveStartOptions carries settleIgnoreRegions and settleAllowLocalizedTick.
+        let opts = LiveStartOptions(
+            device: "remote",
+            settleIgnoreRegions: [SettleIgnoreRegion(x: 1, y: 2, width: 30, height: 12)],
+            settleAllowLocalizedTick: true
+        )
+        #expect(opts.settleIgnoreRegions == [SettleIgnoreRegion(x: 1, y: 2, width: 30, height: 12)])
+        #expect(opts.settleAllowLocalizedTick == true)
     }
 
     @Test("MacOSLiveAdapter and LinuxLiveAdapter reconcile remote taps honestly")

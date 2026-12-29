@@ -207,6 +207,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
     public let bundleId: String?
     public let allowHostWindow: Bool
     public let launchArgs: [String]?
+    public let settleIgnoreRegions: [SettleIgnoreRegion]?
+    public let settleAllowLocalizedTick: Bool
 
     public init(
         device: String? = nil,
@@ -219,7 +221,9 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         viewportHeight: Int? = nil,
         bundleId: String? = nil,
         allowHostWindow: Bool = false,
-        launchArgs: [String]? = nil
+        launchArgs: [String]? = nil,
+        settleIgnoreRegions: [SettleIgnoreRegion]? = nil,
+        settleAllowLocalizedTick: Bool = false
     ) {
         self.device = device
         self.posture = posture
@@ -232,6 +236,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         self.bundleId = bundleId
         self.allowHostWindow = allowHostWindow
         self.launchArgs = launchArgs
+        self.settleIgnoreRegions = settleIgnoreRegions
+        self.settleAllowLocalizedTick = settleAllowLocalizedTick
     }
 }
 

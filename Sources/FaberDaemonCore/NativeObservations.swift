@@ -327,9 +327,8 @@ final class NativeObservations: Sendable {
                 ignoreRegions: settleIgnores,
                 structuralStable: structuralStable
             )
-            if verdict.isStable {
-                return (true, verdict.usedTickFallback)
-            }
+            // Never fall through to global SSIM after explicit ignore-region / localized-tick rejection.
+            return (verdict.isStable, verdict.usedTickFallback)
         }
         guard let tickingNodes else {
             let ok = VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h, ignoreRegions: combinedIgnores) >= 0.995
@@ -846,7 +845,7 @@ final class NativeObservations: Sendable {
         guard faber_observe_activity_epoch_v1(live.sessionId == request.session && previous.session == request.session,
                   previous.epoch == request.epoch, previous.snapshot == request.snapshot, previous.platform.rawValue == live.platform.rawValue),
               let viewport = previous.viewport else { throw stale }
-        func receipt(_ dispatch: ActReceipt.Dispatch, _ sample: Sample? = nil) throws -> ActReceipt {
+        func receipt(_ dispatch: ActReceipt.Dispatch, _ sample: Sample? = nil, effectOutcome: String? = nil) throws -> ActReceipt {
             var result: InspectObservation?
             var effect: ActReceipt.Effect = .unverified
             if let sample, request.thenInspect == true {
@@ -913,7 +912,40 @@ final class NativeObservations: Sendable {
             }
             return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
                 actionId: request.actionId, dispatch: dispatch, effect: effect,
-                settle: sample?.stable == true ? .stable : .timeout, observation: result)
+                settle: sample?.stable == true ? .stable : .timeout, observation: result,
+                effectOutcome: effectOutcome)
+        }
+
+        func convertRawToLiveAX(_ raw: [RawAccessibilityNode]) -> LiveAXNode {
+            func toNode(_ n: RawAccessibilityNode) -> LiveAXNode {
+                LiveAXNode(
+                    automationId: n.nativeId ?? "",
+                    name: n.name,
+                    controlType: n.role,
+                    bounds: LiveAXBounds(x: Int(n.x.rounded()), y: Int(n.y.rounded()), width: Int(max(0, n.width).rounded()), height: Int(max(0, n.height).rounded())),
+                    isEnabled: n.enabled,
+                    hasKeyboardFocus: false,
+                    isOffscreen: n.visible.map { !$0 },
+                    isInteractive: n.interactive,
+                    rowGroup: n.rowGroup,
+                    fgColor: n.fgColor,
+                    bgColor: n.bgColor,
+                    fontSizePt: n.fontSizePt,
+                    fontCJKVerified: n.fontCJKVerified,
+                    toggleState: n.toggleState,
+                    children: n.children.map(toNode)
+                )
+            }
+            if raw.count == 1 { return toNode(raw[0]) }
+            return LiveAXNode(
+                automationId: "faber.synthetic-root",
+                name: "root",
+                controlType: "root",
+                bounds: LiveAXBounds(x: 0, y: 0, width: Int(viewport.width.rounded()), height: Int(viewport.height.rounded())),
+                isEnabled: true,
+                hasKeyboardFocus: false,
+                children: raw.map(toNode)
+            )
         }
 
         let action = request.action
@@ -928,6 +960,7 @@ final class NativeObservations: Sendable {
         }
         var point = action.xy ?? action.norm.map { clamp($0[0] * w, $0[1] * h) }
         let source = driver(live)
+        var capturedBeforeRaw: [RawAccessibilityNode]?
         if let ref = action.ref ?? action.target {
             let binding = bindings.withLock { $0[live.sessionId] }
             let identities = binding?.snapshot == previous.snapshot ? binding?.index : AXIdentityIndex(previous.nodes)
@@ -937,6 +970,7 @@ final class NativeObservations: Sendable {
                   let node = current.first(where: { $0.ref == old.ref }),
                   faber_observe_activity_binding_v1(identities?.matchesPath(to: node, in: AXIdentityIndex(current)) == true,
                     node.interactive, node.enabled, node.visible != false) else { throw stale }
+            capturedBeforeRaw = raw
             let hit = node.hit ?? node.bounds
             func near(_ a: AgentRect, _ b: AgentRect) -> Bool {
                 faber_observe_near_v1(a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height)
@@ -973,6 +1007,10 @@ final class NativeObservations: Sendable {
         case .wait: commands = [.wait(durationMs: Int(action.durationMs!))]
         }
         guard ContinuousClock.now < deadline else { return try receipt(.rejected) }
+        let reconcileDesktopTap = action.op == .tap && (live.platform == .macos || live.platform == .linux)
+        if reconcileDesktopTap && capturedBeforeRaw == nil {
+            capturedBeforeRaw = try? source.tree(live)
+        }
         var dispatched = false
         do {
             for command in commands {
@@ -980,10 +1018,42 @@ final class NativeObservations: Sendable {
                 else { try source.send(command, session: live) }
             }
             dispatched = true
-            return try receipt(.sent, sample(live, until: deadline, retry: true, fastMode: fastMode))
+            let sampled = try sample(live, until: deadline, retry: true, fastMode: fastMode)
+            var reconciledOutcome: String?
+            if reconcileDesktopTap {
+                if let beforeRaw = capturedBeforeRaw {
+                    let result = PostActionReconciler.reconcile(
+                        before: convertRawToLiveAX(beforeRaw),
+                        observeAfter: {
+                            let afterRaw = try source.tree(live)
+                            return convertRawToLiveAX(afterRaw)
+                        }
+                    )
+                    reconciledOutcome = result.outcome.rawValue
+                } else {
+                    reconciledOutcome = PostActionEffectOutcome.outcomeUnknown.rawValue
+                }
+            }
+            return try receipt(.sent, sampled, effectOutcome: reconciledOutcome)
         } catch {
             if dispatched {
-                return try receipt(.sent, nil)
+                let fallbackOutcome: String?
+                if reconcileDesktopTap {
+                    if let beforeRaw = capturedBeforeRaw {
+                        fallbackOutcome = PostActionReconciler.reconcile(
+                            before: convertRawToLiveAX(beforeRaw),
+                            observeAfter: {
+                                let afterRaw = try source.tree(live)
+                                return convertRawToLiveAX(afterRaw)
+                            }
+                        ).outcome.rawValue
+                    } else {
+                        fallbackOutcome = PostActionEffectOutcome.outcomeUnknown.rawValue
+                    }
+                } else {
+                    fallbackOutcome = nil
+                }
+                return try receipt(.sent, nil, effectOutcome: fallbackOutcome)
             }
             throw AgentFailure(code: .outcomeUnknown, message: "Input or follow-up observation was not acknowledged.",
                                actionId: request.actionId)
