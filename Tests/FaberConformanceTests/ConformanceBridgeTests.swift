@@ -418,8 +418,11 @@ struct ConformanceBridgeTests {
 
         let build = try String(contentsOf: Self.repoRootURL.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
         #expect(build.contains("FaberDirect.entitlements"))
-        #expect(build.contains("--product faberd"))
-        #expect(build.contains(/--product\s+faber\b/))
+        #expect(build.contains("HELPERS=(faber)"))
+        #expect(build.contains("HELPERS+=(faberd)"))
+        #expect(build.contains("bash scripts/with-rust.sh build"))
+        #expect(build.contains("${CLI_BIN_DIR}/faber"))
+        #expect(build.contains("${CLI_BIN_DIR}/faberd"))
         #expect(!build.contains("--app-store"))
     }
 }
