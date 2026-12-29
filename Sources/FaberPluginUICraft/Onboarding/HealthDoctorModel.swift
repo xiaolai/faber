@@ -260,7 +260,7 @@ enum FaberProjectCLIClient {
 @MainActor
 final class HealthDoctorModel {
     typealias DoctorRunner = @Sendable (DoctorOptions) throws -> DoctorReport
-    typealias EnvironmentRunner = @Sendable () -> EnvironmentScanReport
+    typealias EnvironmentRunner = @Sendable () -> EnvironmentScanReport?
     typealias LANDiscoveryRunner = @Sendable () -> LANDiscoveryReport
     typealias PairRunner = @Sendable (RemotePairingRequest) -> RemotePairingReport
     typealias ProjectRunner = @Sendable (String, Bool) throws -> ProjectOnboardReport
@@ -400,7 +400,9 @@ final class HealthDoctorModel {
         let resolvedAIService = aiService ?? AIProviderService(daemonRoot: daemonPaths.rootURL)
         self.aiService = resolvedAIService
         self.doctorRunner = doctorRunner ?? { options in
-            let client = FaberDaemonClient(paths: daemonPaths, timeout: 15.0)
+            // Fast probes stay responsive (15s); deep probes match RuntimeDoctor's canary budget (1800s).
+            let timeout: TimeInterval = options.deep ? 1_800.0 : 15.0
+            let client = FaberDaemonClient(paths: daemonPaths, timeout: timeout)
             var params: [String: JSONValue] = [
                 "deep": .bool(options.deep),
                 "fix": .bool(options.fix),
@@ -429,27 +431,12 @@ final class HealthDoctorModel {
         }
         self.environmentRunner = environmentRunner ?? {
             let client = FaberDaemonClient(paths: daemonPaths, timeout: 10.0)
-            if let value = try? client.call("environment.scan", params: .object([:]), autoLaunch: false),
-               let report = try? value.decode(EnvironmentScanReport.self) {
-                return report
+            guard let value = try? client.call("environment.scan", params: .object([:]), autoLaunch: false),
+                  let report = try? value.decode(EnvironmentScanReport.self) else {
+                // Preserve nil rather than fabricating a 0 MB EnvironmentScanReport on RPC failure.
+                return nil
             }
-            #if arch(arm64)
-            let archName = "arm64"
-            #else
-            let archName = "x86_64"
-            #endif
-            return EnvironmentScanReport(
-                hostArch: archName,
-                diskFreeBytes: 0,
-                memoryCeilingBytes: 0,
-                virtualizationSupported: false,
-                artifacts: [],
-                readyPlatforms: [],
-                partialPlatforms: [],
-                missingPlatforms: FaberPlatform.allCases.map(\.rawValue),
-                totalEstimatedDownloadBytes: 0,
-                scannedAt: ISO8601DateFormatter().string(from: Date())
-            )
+            return report
         }
         self.lanDiscoveryRunner = lanDiscoveryRunner ?? {
             let client = FaberDaemonClient(paths: daemonPaths, timeout: 10.0)
@@ -949,7 +936,12 @@ final class HealthDoctorModel {
             }.value
             let (report, env) = try await (reportTask, envTask)
             doctorReport = report
-            environmentScan = env
+            if let env {
+                environmentScan = env
+            } else {
+                environmentScan = nil
+                statusMessage = "Environment scan unavailable from faberd; showing default size estimates."
+            }
             if !isFixtureBacked {
                 reloadConfiguredRunners()
                 reloadAIConfig()

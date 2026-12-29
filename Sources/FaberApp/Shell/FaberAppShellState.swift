@@ -159,19 +159,13 @@ public final class FaberWorkspaceNavigationState {
             activeLensID = "stage"
         case .settingsPermissions, .settingsUpdates:
             requestedSettingsTab = route.settingsTab
-        case .patchPreviewSheet, .scarPromotionSheet, .tracePopover:
-            activeWorkspaceID = Self.workbenchWorkspaceID
-            activeLensID = "artifacts"
         case .exportSheet:
             activeWorkspaceID = Self.workbenchWorkspaceID
             activeLensID = "icon"
-        case .healthDoctorSheet, .pinConfirmPopover, .consoleEvidenceSheet, .consoleNotePopover, .screenSharingSheet:
+        case .healthDoctorSheet, .screenSharingSheet:
             activeWorkspaceID = Self.workbenchWorkspaceID
         case .designAtlas:
             activeWorkspaceID = Self.designAtlasWorkspaceID
-        case .browserPinEditorSheet, .browserBoardsPopover:
-            activeWorkspaceID = Self.workbenchWorkspaceID
-            activeLensID = "compare"
         }
     }
 

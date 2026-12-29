@@ -585,6 +585,67 @@ struct UniversalReviewModelTests {
     }
 
     @MainActor
+    @Test("GUI source-path persistence uses daemon RPC first without pre-writing, and enforces 1024-entry cap offline")
+    func daemonFirstSourcePathPersistenceAndCap() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("urv-daemon-first-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let doc = dir.appendingPathComponent("sample.md")
+        try "hello\n".write(to: doc, atomically: true, encoding: .utf8)
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_df",
+            outputId: "out_df",
+            revisionId: "rev_df",
+            sequence: 1,
+            bladeId: "faber.doc-v1",
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "a", count: 64), mediaType: "text/markdown", bytes: 6)
+        )
+        let liveStore = dir.appendingPathComponent("never-prewritten.json")
+        final class LiveSourcePathBridge: FaberReviewV2Transport, @unchecked Sendable {
+            let packet: ReviewPacketV2
+            var persistedCalls: [(String, String)] = []
+            let prewrittenPath: String
+            var fileExistedAtRPCTime = true
+            init(packet: ReviewPacketV2, prewrittenPath: String) {
+                self.packet = packet
+                self.prewrittenPath = prewrittenPath
+            }
+            var usesLiveDaemonSocket: Bool { true }
+            var controlSocketExists: Bool { true }
+            func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
+                ReviewV2Receipt(packet: packet)
+            }
+            func fetchArtifactData(digest: String) async throws -> Data? { nil }
+            func loadSourcePaths() async throws -> [String: String]? { [:] }
+            func persistSourcePath(outputId: String, path: String) async throws -> [String: String]? {
+                fileExistedAtRPCTime = FileManager.default.fileExists(atPath: prewrittenPath)
+                persistedCalls.append((outputId, path))
+                return [outputId: path]
+            }
+        }
+        let liveBridge = LiveSourcePathBridge(packet: pkt, prewrittenPath: liveStore.path)
+        let liveModel = UniversalReviewModel(transport: liveBridge, sourcePathsStoreURL: liveStore)
+        await liveModel.openArtifact(at: doc)
+        #expect(liveBridge.persistedCalls.count == 1)
+        #expect(liveBridge.fileExistedAtRPCTime == false)
+        #expect(!FileManager.default.fileExists(atPath: liveStore.path))
+        #expect(liveModel.sourcePathsByOutputId["out_df"] == doc.path)
+
+        // Offline fallback enforces 1,024-entry cap and never admits a 1,025th entry.
+        let cappedURL = dir.appendingPathComponent("capped.json")
+        var fullMap: [String: String] = [:]
+        for i in 0..<1024 { fullMap["out_\(i)"] = "/tmp/item_\(i).md" }
+        try JSONEncoder().encode(fullMap).write(to: cappedURL)
+        let offlineBridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packet: pkt) }
+        let offlineModel = UniversalReviewModel(transport: offlineBridge, sourcePathsStoreURL: cappedURL)
+        await offlineModel.openArtifact(at: doc)
+        #expect(offlineModel.sourcePathsByOutputId["out_df"] == nil)
+        #expect(offlineModel.sourcePathsByOutputId.count == 1024)
+        #expect(offlineModel.lastError?.contains("1024") == true)
+    }
+
+    @MainActor
     @Test("Track 4: Founder priority layout, Attention Queue sidebar filter, 1-ID trace popover, and zero core imports in FaberApp")
     func founderSurfacePriorityAttentionTraceAndBoundaries() async throws {
         // 1. Non-visual/document surfaces place actionable founder info above raw view.items.

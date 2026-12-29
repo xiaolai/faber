@@ -108,3 +108,51 @@ sys.exit(7)
     assert fail_res["status"] == "UNMEASURED"
     assert fail_res["exitCode"] != 0
     assert "EVALUATOR_FAILED" in fail_res["reason"] or "evaluator crashed" in fail_res["reason"]
+
+
+def test_stage_mock_blade_distinguishes_decode_failure_from_missing_binary(tmp_path: Path) -> None:
+    import subprocess
+
+    blade_path = Path(__file__).resolve().parents[1] / "blades" / "stage_mock" / "blade.py"
+    sample = tmp_path / "missing-root.json"
+    sample.write_text(
+        json.dumps({"schema": "stage.mock.v1", "variants": [{"id": "A", "label": "Missing Root"}]}),
+        encoding="utf-8",
+    )
+
+    def run_inspect(cli_bin: str) -> dict:
+        env = dict(os.environ)
+        env["FABER_CLI_BIN"] = cli_bin
+        env["HOME"] = str(tmp_path)
+        env["PATH"] = "/usr/bin:/bin"
+        req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "inspect", "params": {"sourcePath": str(sample)}}) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(blade_path)],
+            input=req,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout.strip().splitlines()[-1])["result"]
+
+    # 1. Native validator rejects missing variant root with {"ok": false, "error": "..."} -> FAIL (blocking), NOT SKIPPED.
+    fake_cli = _write_exec_script(
+        tmp_path / "fake-faber",
+        """
+import json, sys
+print(json.dumps({"ok": False, "error": "Variant 'A' is missing required root node."}))
+sys.exit(1)
+""",
+    )
+    decode_fail = run_inspect(str(fake_cli))
+    assert decode_fail["status"] == "FAIL", decode_fail
+    assert decode_fail["blocking"] >= 1
+    assert any("missing required root" in f["detail"] for f in decode_fail["findings"])
+
+    # 2. Missing native CLI binary -> honest SKIPPED unavailability.
+    missing_cli = run_inspect(str(tmp_path / "nonexistent-faber"))
+    assert missing_cli["status"] == "SKIPPED", missing_cli
+    assert missing_cli["engine"] == "faber-stage-kernel-unavailable"
+

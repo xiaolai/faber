@@ -38,6 +38,8 @@ def _find_faber_bin() -> Optional[str]:
         explicit_path = os.path.abspath(explicit)
         if Path(explicit_path).is_file() and os.access(explicit_path, os.X_OK):
             return explicit_path
+        # Fail closed when caller explicitly overrides FABER_CLI_BIN to a missing/non-executable path.
+        return None
     for cand in (
         _ROOT / ".build" / "out" / "Products" / "Debug" / "faber",
         _ROOT / ".build" / "debug" / "faber",
@@ -93,12 +95,25 @@ def _run_native_validate(path: Path) -> Optional[Dict[str, Any]]:
             text=True,
             timeout=10,
         )
-        if proc.stdout.strip():
-            parsed = json.loads(proc.stdout)
-            if isinstance(parsed, dict) and "schemaCode" in parsed:
-                return parsed
-    except Exception:
+    except (FileNotFoundError, OSError, subprocess.SubprocessError):
         return None
+    stdout = proc.stdout.strip()
+    if stdout:
+        try:
+            parsed = json.loads(stdout)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            if "schemaCode" in parsed:
+                return parsed
+            if parsed.get("ok") is False and (parsed.get("error") or parsed.get("errors")):
+                errs = list(parsed.get("errors") or [])
+                if parsed.get("error"):
+                    errs.insert(0, str(parsed["error"]))
+                return {"ok": False, "errors": errs, "variantStats": list(parsed.get("variantStats") or [])}
+    if proc.returncode != 0:
+        detail = (proc.stderr.strip() or stdout or f"faber stage validate exited {proc.returncode}")
+        return {"ok": False, "errors": [detail], "variantStats": []}
     return None
 
 

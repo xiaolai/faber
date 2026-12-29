@@ -32,8 +32,8 @@ struct FaberRouteTests {
         #expect(empty.error == nil)
     }
 
-    @Test("Rejects unknown or missing --faber-route values explicitly")
-    func rejectsInvalidOrMissingRoute() {
+    @Test("Rejects unknown, missing, and data-dependent sub-overlay routes explicitly")
+    func rejectsInvalidMissingAndManualOnlyRoutes() {
         let unknown = FaberAppRoute.parse(
             arguments: ["FaberApp", "--faber-route", "not-a-real-route"],
             environment: [:]
@@ -47,15 +47,32 @@ struct FaberRouteTests {
         )
         #expect(missing.route == nil)
         #expect(missing.error?.contains("Missing value") == true)
+
+        // Data-/draft-dependent sub-overlays stay manual in faber.yaml and are rejected as launch routes.
+        for manualOnly in [
+            "patch-preview-sheet",
+            "scar-promotion-sheet",
+            "trace-popover",
+            "browser-pin-editor-sheet",
+            "browser-boards-popover",
+            "pin-confirm-popover",
+            "console-evidence-sheet",
+            "console-note-popover",
+        ] {
+            let parsed = FaberAppRoute.parse(arguments: ["FaberApp", "--faber-route", manualOnly], environment: [:])
+            #expect(parsed.route == nil)
+            #expect(parsed.error?.contains("Unknown --faber-route") == true)
+        }
     }
 
-    @Test("All 16 routes map cleanly onto FaberWorkspaceNavigationState and non-empty a11y identifiers")
+    @Test("All 8 self-presenting routes map cleanly onto FaberWorkspaceNavigationState and unique a11y identifiers")
     @MainActor
-    func appliesAllRoutesToNavigationState() {
+    func appliesAllAutomatedRoutesToNavigationState() {
         let suite = "review.faber.tests.routes.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        #expect(FaberAppRoute.allCases.count == 8)
         var seenIDs = Set<String>()
         for route in FaberAppRoute.allCases {
             let nav = FaberWorkspaceNavigationState(defaults: defaults)
@@ -71,17 +88,13 @@ struct FaberRouteTests {
                 #expect(nav.requestedSettingsTab == "updates")
             case .designAtlas:
                 #expect(nav.activeWorkspaceID == FaberWorkspaceNavigationState.designAtlasWorkspaceID)
-            case .patchPreviewSheet, .scarPromotionSheet, .tracePopover:
-                #expect(nav.activeLensID == "artifacts")
             case .exportSheet:
                 #expect(nav.activeLensID == "icon")
             case .stageRenderer:
                 #expect(nav.activeLensID == "stage")
-            case .browserPinEditorSheet, .browserBoardsPopover:
-                #expect(nav.activeLensID == "compare")
             case .workspace:
                 #expect(nav.activeLensID == FaberWorkspaceNavigationState.defaultLensID)
-            case .healthDoctorSheet, .pinConfirmPopover, .consoleEvidenceSheet, .consoleNotePopover, .screenSharingSheet:
+            case .healthDoctorSheet, .screenSharingSheet:
                 #expect(nav.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID)
             }
         }

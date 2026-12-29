@@ -209,13 +209,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         case "screen-sharing-sheet":
             currentWorkspaceID = WorkbenchMode.workbench.rawValue
             viewModel.sharingDestination = .machine
-        case "browser-pin-editor-sheet", "browser-boards-popover":
-            currentWorkspaceID = WorkbenchMode.workbench.rawValue
-            viewModel.selectLens(.compare)
-            viewModel.selectCompareSegment(.browsers)
-        case "pin-confirm-popover", "console-evidence-sheet", "console-note-popover":
-            currentWorkspaceID = WorkbenchMode.workbench.rawValue
-            viewModel.selectLens(.focus)
         default:
             break
         }

@@ -9,30 +9,32 @@ import Testing
 struct DevProfileIsolationTests {
     @Test("Dev profile isolates DaemonPaths, FaberPaths, LaunchAgent, ExportSheetPilot, and VM names")
     func devIsolationPathsAndLabels() {
+        let fakeHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-dev-iso-home-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+        let prodDev = FaberEnvironment.resolve(
+            profile: .dev,
+            environment: [:],
+            explicitHomeDirectory: fakeHome,
+            isTestProcess: false
+        )
+
         FaberRuntimeProfile.$currentOverride.withValue(.dev) {
-            let expectedRoot = FaberEnvironment.current.dataDir.path
-            let fakeHome = FileManager.default.temporaryDirectory
-                .appendingPathComponent("faber-dev-iso-home-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: fakeHome) }
-            let prodDev = FaberEnvironment.resolve(
-                profile: .dev,
-                environment: [:],
-                explicitHomeDirectory: fakeHome,
-                isTestProcess: false
-            )
+            FaberEnvironment.$currentOverride.withValue(prodDev) {
+                let expectedRoot = prodDev.dataDir.path
+                let paths = DaemonPaths.standard
+                #expect(paths.rootURL.path == expectedRoot)
+                #expect(paths.controlURL.path == "\(expectedRoot)/daemon/control.sock")
+                #expect(paths.mediaURL.path == "\(expectedRoot)/daemon/media.sock")
+                #expect(paths.databaseURL.path == "\(expectedRoot)/state/faber.db")
+                #expect(!paths.controlURL.path.contains("/.faber/"))
+                #expect(FaberPaths.rootDirectory.path == expectedRoot)
+                #expect(prodDev.dataDir.path == "\(fakeHome.path)/.faber-dev")
 
-            let paths = DaemonPaths.standard
-            #expect(paths.rootURL.path == expectedRoot)
-            #expect(paths.controlURL.path == "\(expectedRoot)/daemon/control.sock")
-            #expect(paths.mediaURL.path == "\(expectedRoot)/daemon/media.sock")
-            #expect(paths.databaseURL.path == "\(expectedRoot)/state/faber.db")
-            #expect(!paths.controlURL.path.contains("/.faber/"))
-            #expect(FaberPaths.rootDirectory.path == expectedRoot)
-            #expect(prodDev.dataDir.path == "\(fakeHome.path)/.faber-dev")
-
-            let expectedVMRoot = FaberEnvironment.current.sharedGoldenVMRootDir.path
-            #expect(FaberPaths.sharedGoldenVMRootDirectory.path == expectedVMRoot)
-            #expect(prodDev.sharedGoldenVMRootDir.path == "\(fakeHome.path)/.faber/vms")
+                let expectedVMRoot = prodDev.sharedGoldenVMRootDir.path
+                #expect(FaberPaths.sharedGoldenVMRootDirectory.path == expectedVMRoot)
+                #expect(prodDev.sharedGoldenVMRootDir.path == "\(fakeHome.path)/.faber/vms")
+            }
 
             #expect(DaemonLaunchAgent.label == "review.faber.dev.daemon")
             #expect(DaemonLaunchAgent.legacyLabels.isEmpty)

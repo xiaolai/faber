@@ -1,23 +1,16 @@
 import Foundation
 
 /// Deterministic launch/automation routes accepted via `--faber-route <route>` or `FABER_ROUTE`.
-/// Mirrors the `routes:` keys declared in `faber.yaml`.
+/// Declares strictly self-presenting top-level surfaces/sheets that open cleanly on launch
+/// without requiring pre-seeded draft, packet, or console state.
 public enum FaberAppRoute: String, CaseIterable, Equatable, Sendable {
     case workspace
     case stageRenderer = "stage-renderer"
     case settingsPermissions = "settings-permissions"
     case settingsUpdates = "settings-updates"
-    case patchPreviewSheet = "patch-preview-sheet"
-    case scarPromotionSheet = "scar-promotion-sheet"
-    case tracePopover = "trace-popover"
     case exportSheet = "export-sheet"
     case healthDoctorSheet = "health-doctor-sheet"
     case designAtlas = "design-atlas"
-    case browserPinEditorSheet = "browser-pin-editor-sheet"
-    case browserBoardsPopover = "browser-boards-popover"
-    case pinConfirmPopover = "pin-confirm-popover"
-    case consoleEvidenceSheet = "console-evidence-sheet"
-    case consoleNotePopover = "console-note-popover"
     case screenSharingSheet = "screen-sharing-sheet"
 
     /// Settings tab identifier when the route opens the macOS Settings scene.
@@ -83,17 +76,9 @@ public enum FaberAppRoute: String, CaseIterable, Equatable, Sendable {
         case .stageRenderer: "faber.stage.root"
         case .settingsPermissions: "faber.settings.permissions.root"
         case .settingsUpdates: "faber.settings.updates.root"
-        case .patchPreviewSheet: "faber.review.patch-preview-sheet"
-        case .scarPromotionSheet: "faber.review.scar-promotion-sheet"
-        case .tracePopover: "faber.review.trace-popover"
         case .exportSheet: "export.sheet"
         case .healthDoctorSheet: "faber.health-doctor.sheet"
         case .designAtlas: "faber.design-atlas.root"
-        case .browserPinEditorSheet: "faber.browser.pin-editor-sheet"
-        case .browserBoardsPopover: "faber.browser.boards-popover"
-        case .pinConfirmPopover: "faber.workbench.pin-confirm-popover"
-        case .consoleEvidenceSheet: "faber.console.evidence-sheet"
-        case .consoleNotePopover: "faber.console.note-popover"
         case .screenSharingSheet: "faber.workbench.screen-sharing-sheet"
         }
     }

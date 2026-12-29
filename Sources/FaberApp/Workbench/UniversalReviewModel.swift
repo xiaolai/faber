@@ -162,6 +162,7 @@ final class UniversalReviewModel {
     private(set) var sourcePathsByOutputId: [String: String] = [:]
     private var sourcePathPersistGenerations: [String: UInt64] = [:]
     private let sourcePathsStoreURL: URL
+    private let hasExplicitSourcePathsStoreURL: Bool
     private let errorStateStore: (any FaberGUIErrorMirroring)?
     private let fallbackProvider: (any FaberReviewFallbackProviding)?
     /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
@@ -185,6 +186,7 @@ final class UniversalReviewModel {
         self.localBladesFallbackProvider = localBladesFallbackProvider
         self.fallbackProvider = fallbackProvider
         let resolvedStore = sourcePathsStoreURL ?? fallbackProvider?.defaultSourcePathsStoreURL ?? Self.defaultSourcePathsStoreURL
+        self.hasExplicitSourcePathsStoreURL = (sourcePathsStoreURL != nil)
         self.sourcePathsStoreURL = resolvedStore.standardizedFileURL
         self.errorStateStore = errorStateStore
         self.sourcePathsByOutputId = Self.loadSourcePaths(
@@ -209,9 +211,61 @@ final class UniversalReviewModel {
         return fallbackProvider?.loadSourcePaths() ?? [:]
     }
 
-    private func persistSourcePath(outputId: String, path: String) {
+    private static let maxSourcePathEntries = 1024
+    private static let maxSourcePathBytes = 4096
+    private static let maxSourcePathsStoreBytes = 2 * 1024 * 1024
+
+    private static func isValidSourcePathEntry(outputId: String, path: String) -> Bool {
+        let tid = outputId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tpath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !tid.isEmpty && tid.utf8.count <= 256 && !tid.utf8.contains(0)
+            && !tpath.isEmpty && tpath.utf8.count <= maxSourcePathBytes
+            && tpath.hasPrefix("/") && !tpath.utf8.contains(0)
+            && !tpath.split(separator: "/").contains("..")
+    }
+
+    private func persistSourcePath(outputId: String, path: String) async {
         let nextGen = (sourcePathPersistGenerations[outputId] ?? 0) &+ 1
         sourcePathPersistGenerations[outputId] = nextGen
+
+        // 1. Daemon-authoritative path: write via faberd RPC first; never pre-write ahead of faberd.
+        if transport.usesLiveDaemonSocket && transport.controlSocketExists {
+            do {
+                if let remoteMap = try await transport.persistSourcePath(outputId: outputId, path: path) {
+                    guard self.sourcePathPersistGenerations[outputId] == nextGen else { return }
+                    var merged = self.sourcePathsByOutputId
+                    for (key, value) in remoteMap where self.sourcePathPersistGenerations[key] == nil || (key == outputId && self.sourcePathPersistGenerations[key] == nextGen) {
+                        merged[key] = value
+                    }
+                    self.sourcePathsByOutputId = merged
+                    return
+                }
+            } catch {
+                // Fall through to bounded local fallback only when daemon RPC is genuinely unreachable.
+                lastError = "faberd source-path RPC unavailable; using bounded local store (\(Self.formatError(error)))."
+            }
+        }
+
+        // 2. Offline / isolated fallback: enforce the same validation, 1,024-entry, and 2 MiB caps.
+        guard Self.isValidSourcePathEntry(outputId: outputId, path: path) else {
+            let msg = "Rejected invalid source path mapping."
+            lastError = msg
+            setBanner(msg, isError: true)
+            return
+        }
+        if let fallbackProvider, !hasExplicitSourcePathsStoreURL {
+            do {
+                let merged = try fallbackProvider.persistSourcePath(outputId: outputId, path: path)
+                guard self.sourcePathPersistGenerations[outputId] == nextGen else { return }
+                self.sourcePathsByOutputId = merged
+            } catch {
+                let formatted = Self.formatError(error)
+                lastError = "Could not persist source path mapping: \(formatted)"
+                setBanner("Opened locally, but failed to persist source path mapping: \(formatted)", isError: true)
+            }
+            return
+        }
+
         let store = AtomicLockedJSONStore<[String: String]>(
             fileURL: sourcePathsStoreURL,
             mode: 0o600,
@@ -221,38 +275,28 @@ final class UniversalReviewModel {
         do {
             let merged: [String: String] = try store.withLock(exclusive: true) {
                 var current: [String: String]
-                if let data = try store.readDataUnlocked() {
+                if let data = try store.readDataUnlocked(maxBytes: Self.maxSourcePathsStoreBytes) {
                     current = try JSONDecoder().decode([String: String].self, from: data)
                 } else {
                     current = [:]
                 }
+                if current[outputId] == nil && current.count >= Self.maxSourcePathEntries {
+                    throw AtomicStoreError.corruptState("Source paths store reached entry cap (\(Self.maxSourcePathEntries)).")
+                }
                 current[outputId] = path
-                try store.writeUnlocked(current)
+                let encoded = try store.encode(current)
+                guard encoded.count <= Self.maxSourcePathsStoreBytes else {
+                    throw AtomicStoreError.corruptState("Source paths store exceeds \(Self.maxSourcePathsStoreBytes) byte limit.")
+                }
+                try store.writeDataUnlocked(encoded)
                 return current
             }
+            guard self.sourcePathPersistGenerations[outputId] == nextGen else { return }
             sourcePathsByOutputId = merged
         } catch {
-            sourcePathsByOutputId[outputId] = path
             let formatted = Self.formatError(error)
             lastError = "Could not persist source path mapping: \(formatted)"
             setBanner("Opened locally, but failed to persist source path mapping: \(formatted)", isError: true)
-        }
-        if transport.usesLiveDaemonSocket && transport.controlSocketExists {
-            let activeTransport = transport
-            Task {
-                if let remoteMap = try? await activeTransport.persistSourcePath(outputId: outputId, path: path) {
-                    // Guard against out-of-order daemon responses clobbering newer local writes.
-                    guard self.sourcePathPersistGenerations[outputId] == nextGen,
-                          self.sourcePathsByOutputId[outputId] == path else {
-                        return
-                    }
-                    var merged = self.sourcePathsByOutputId
-                    for (key, value) in remoteMap where self.sourcePathPersistGenerations[key] == nil || (key == outputId && self.sourcePathPersistGenerations[key] == nextGen) {
-                        merged[key] = value
-                    }
-                    self.sourcePathsByOutputId = merged
-                }
-            }
         }
     }
 
@@ -762,6 +806,14 @@ final class UniversalReviewModel {
             }
             let listReceipt = try await execute(ReviewV2Request(op: .list))
             if listReceipt.ok {
+                if transport.usesLiveDaemonSocket && transport.controlSocketExists,
+                   let remoteMap = try? await transport.loadSourcePaths() {
+                    var merged = sourcePathsByOutputId
+                    for (key, value) in remoteMap where sourcePathPersistGenerations[key] == nil {
+                        merged[key] = value
+                    }
+                    sourcePathsByOutputId = merged
+                }
                 packets = listReceipt.packets
                 await refreshAttention()
                 if let current = selectedPacketId,
@@ -928,7 +980,7 @@ final class UniversalReviewModel {
                 setBanner(receipt.message.isEmpty ? "Failed to open \(url.lastPathComponent)." : receipt.message, isError: true)
                 return
             }
-            persistSourcePath(outputId: packet.outputId, path: url.path)
+            await persistSourcePath(outputId: packet.outputId, path: url.path)
             selectedPacketId = packet.packetId
             pinnedSelectedPacket = packet
             activeView = receipt.view

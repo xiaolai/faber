@@ -949,12 +949,18 @@ struct UniversalReviewerV2Tests {
             isBundle: false,
             candidatePath: emptyFile.path
         ) == nil)
+        let oversizeFile = dir.appendingPathComponent("too-big.bin")
+        let overLimitSize = ReviewV2Engine.maxVerifyFileBytes + 1
+        #expect(FileManager.default.createFile(atPath: oversizeFile.path, contents: nil))
+        let overHandle = try FileHandle(forWritingTo: oversizeFile)
+        try overHandle.truncate(atOffset: UInt64(overLimitSize))
+        try overHandle.close()
         #expect(ReviewV2Engine.verifyLocalSourcePath(
-            outputId: "out_empty",
+            outputId: "out_oversize_file",
             sourceDigest: emptyDigest,
-            sourceBytes: ReviewV2Engine.maxVerifyFileBytes + 1,
+            sourceBytes: overLimitSize,
             isBundle: false,
-            candidatePath: emptyFile.path
+            candidatePath: oversizeFile.path
         ) == nil)
 
         // 2. Path traversal, relative path, NUL byte, and symlink/FIFO are rejected fail-closed.
@@ -1028,7 +1034,12 @@ struct UniversalReviewerV2Tests {
         #expect(updated["out_0"] == "/tmp/updated.png")
 
         let oversizeStoreURL = dir.appendingPathComponent("oversize-source-paths.json")
-        try Data(repeating: 0x20, count: ReviewV2SourcePathsStore.maxStoreBytes + 1).write(to: oversizeStoreURL)
+        let bigValidEntry = "/" + String(repeating: "x", count: 3000)
+        var oversizeDict: [String: String] = [:]
+        for i in 0..<720 { oversizeDict["k_\(i)"] = bigValidEntry }
+        let oversizeJSON = try JSONEncoder().encode(oversizeDict)
+        #expect(oversizeJSON.count > ReviewV2SourcePathsStore.maxStoreBytes)
+        try oversizeJSON.write(to: oversizeStoreURL)
         #expect(ReviewV2SourcePathsStore.load(from: oversizeStoreURL).isEmpty)
         #expect(throws: (any Error).self) {
             try ReviewV2SourcePathsStore.persist(outputId: "out_big", path: "/tmp/a.png", at: oversizeStoreURL)

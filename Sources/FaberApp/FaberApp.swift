@@ -541,11 +541,7 @@ struct FaberApp: App {
             if let openExport = (FaberPluginUIRegistry.shared.plugin(forLensID: "icon") as? any ExportSheetOpeningPlugin) {
                 openExport.openExportSheet()
             }
-        case .patchPreviewSheet, .scarPromotionSheet, .tracePopover:
-            if let artifactsPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: "artifacts") as? ArtifactsReviewPluginUI {
-                artifactsPlugin.openRouteOverlay(route)
-            }
-        case .browserPinEditorSheet, .browserBoardsPopover, .pinConfirmPopover, .consoleEvidenceSheet, .consoleNotePopover, .screenSharingSheet:
+        case .screenSharingSheet:
             workbenchHost.handleAppRoute(route.rawValue)
         case .stageRenderer, .designAtlas:
             break

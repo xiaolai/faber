@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "fafad2dcb5b7d485bbc507e6415cb93f6ab7491de8066826b813c3b0f2b4132e"
+    "sha256": "464df92809f8368d0eb58909d69e79d6f2e6e65e78a3d3ac3285dd7a289c9d36"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -17,17 +17,17 @@
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
     "role": "adapter",
-    "sha256": "068e03258693e058819744765caa29b3af0e1249eb18bb850017e9119240e9d9"
+    "sha256": "076341b6db536143b80f6dc1e497f10ed5b22a2963418183cdae788ea5ac7d1e"
   },
   "Sources/FaberApp/Shell/FaberAppRoute.swift": {
     "role": "presentation",
     "reason": "Pure launch-route parser (--faber-route / FABER_ROUTE) mapping manifest routes onto workspace state and accessibility identifiers (Wave D, #3621).",
-    "sha256": "3c0717b36665b87fabb71909ef0a7cc46e7ce26acbfb49ee4ef4c433beb9a4c7"
+    "sha256": "b65edf5f77e96166bc43ba6f524bd744aa5e354765a56435fd3b87dc53d52825"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
     "role": "presentation",
-    "sha256": "f03931074f7b3945146ff8f016b44c6f2d3f49a4f750fa0c7daee5329c4f0fbc"
+    "sha256": "0a0cf835e1d147a5fdefc949300fac38fd2c2ca7e066d01e0b00cdbdf5be3423"
   },
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
@@ -57,7 +57,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewModel.swift": {
     "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; delegates review-source-paths.json persistence and bundle digest verification to faberd/core (Wave D, #3621).",
-    "sha256": "b7fa9170d441aa1caa052d12e9478c7e6153dceb94f5980a9281f7488a982ccc"
+    "sha256": "c72e3b7aef53337070305ac79b433fa14225adef9253817053bc2debc5c7af53"
   },
   "Sources/FaberApp/Workbench/UniversalReviewSheets.swift": {
     "role": "presentation",
@@ -1202,7 +1202,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Doctor UI model keeping fast checks safe during live faberd lock (#3182).",
     "role": "presentation",
-    "sha256": "d81c3df37275ed95b4b1e67dd49b84f74990d7b2babd122cf35c18137666e5d8"
+    "sha256": "662b4f34aca5cc5585311e78616cd61522e79b7b98216c6440d3f9eb25cefd88"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Adds .help() tooltips to dismiss icon buttons (#3546).",
@@ -1232,7 +1232,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberWorkbenchHostUI adapter with zero unused capability stubs and capability-protocol casts for Icon Studio integrations.",
     "role": "presentation",
-    "sha256": "29b1bc7ce3f0772d023aa5fe8c27d209c4276c0e84a37ee6d53c6a1222549dcb"
+    "sha256": "03fce55a4bbc4f241783487b767bc4ddc1048fcef8e33382822b6e294912f473"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -2350,9 +2350,9 @@
     "sha256": "44243be5f93f4da6b3f94dd32bd63227ff3c65c7bcb62b7ad69e186fbfee721b"
   },
   "conformance/blades/stage_mock/blade.py": {
-    "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
+    "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating strictly to canonical faber stage validate; returns blocking FAIL on decode errors and honest SKIPPED only when binary is unavailable (Wave D, #3621).",
     "role": "adapter",
-    "sha256": "273e3863976237794e6aad61b9b6a0ca14662f431f28cb339a922d75b87a67c3"
+    "sha256": "3a2c4bc187350a1b1b390227cb8215742ae149e3e6cb16670fc5ace09ab927bf"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",
