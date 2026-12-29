@@ -1,3 +1,4 @@
+import FaberConformance
 import FaberProtocol
 import FaberRust
 import Foundation
@@ -99,6 +100,46 @@ public struct BehavioralParityObservation: Codable, Equatable, Sendable {
     public let independentStatus: BehavioralParityObsStatus
     public let independentValue: String?
     public let retry: BehavioralParityRetrySpec?
+
+    public init(
+        identityMatch: Bool,
+        buildMatch: Bool,
+        seq: UInt64,
+        actionFence: UInt64,
+        payloadValid: Bool,
+        receiptValid: Bool,
+        clockValid: Bool,
+        expiresAt: UInt64,
+        sourceClass: BehavioralParitySourceClass,
+        observedValue: String? = nil,
+        requestedPosture: String? = nil,
+        observedLayout: String? = nil,
+        untrustedPostureEcho: String? = nil,
+        primaryStatus: BehavioralParityObsStatus,
+        independentSourceClass: BehavioralParitySourceClass,
+        independentStatus: BehavioralParityObsStatus,
+        independentValue: String? = nil,
+        retry: BehavioralParityRetrySpec? = nil
+    ) {
+        self.identityMatch = identityMatch
+        self.buildMatch = buildMatch
+        self.seq = seq
+        self.actionFence = actionFence
+        self.payloadValid = payloadValid
+        self.receiptValid = receiptValid
+        self.clockValid = clockValid
+        self.expiresAt = expiresAt
+        self.sourceClass = sourceClass
+        self.observedValue = observedValue
+        self.requestedPosture = requestedPosture
+        self.observedLayout = observedLayout
+        self.untrustedPostureEcho = untrustedPostureEcho
+        self.primaryStatus = primaryStatus
+        self.independentSourceClass = independentSourceClass
+        self.independentStatus = independentStatus
+        self.independentValue = independentValue
+        self.retry = retry
+    }
 }
 
 public struct BehavioralParityStep: Codable, Equatable, Sendable {
@@ -206,6 +247,8 @@ public struct BehavioralParityCoverageSummary: Codable, Equatable, Sendable {
 
 public struct BehavioralParityReport: Codable, Equatable, Sendable {
     public let schemaVersion: Int
+    public let mode: String
+    public let verifiedForProduction: Bool
     public let ok: Bool
     public let buildId: String
     public let crosswalkVerified: Bool
@@ -224,6 +267,50 @@ public struct BehavioralParityReport: Codable, Equatable, Sendable {
     public let coveragePartition: BehavioralParityCoverageSummary
     public let pilotResults: [BehavioralParityJourneyResult]
     public let faultResults: [BehavioralParityFaultResult]
+}
+
+public struct RealContractObservationRecord: Codable, Equatable, Sendable {
+    public let contractId: String
+    public let platform: LivePlatform
+    public let expectedValue: String
+    public let assertionKind: BehavioralParityAssertionKind
+    public let observation: BehavioralParityObservation
+
+    public init(
+        contractId: String,
+        platform: LivePlatform,
+        expectedValue: String,
+        assertionKind: BehavioralParityAssertionKind = .behavioralOutcome,
+        observation: BehavioralParityObservation
+    ) {
+        self.contractId = contractId
+        self.platform = platform
+        self.expectedValue = expectedValue
+        self.assertionKind = assertionKind
+        self.observation = observation
+    }
+}
+
+public struct RealContractEvaluationEntry: Codable, Equatable, Sendable {
+    public let contractId: String
+    public let title: String
+    public let platform: LivePlatform
+    public let oracleVerification: String
+    public let sharedInvariants: [String]
+    public let verdict: BehavioralParityVerdict
+    public let trace: BehavioralParityEvalTrace
+}
+
+public struct RealContractEvaluationReport: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let mode: String
+    public let verifiedForProduction: Bool
+    public let evaluatedCount: Int
+    public let passedCount: Int
+    public let failedCount: Int
+    public let inconclusiveCount: Int
+    public let unknownContractIds: [String]
+    public let entries: [RealContractEvaluationEntry]
 }
 
 public enum BehavioralParityHarness {
@@ -406,6 +493,8 @@ public enum BehavioralParityHarness {
 
         return BehavioralParityReport(
             schemaVersion: 1,
+            mode: "SYNTHETIC_FIXTURE_ONLY",
+            verifiedForProduction: false,
             ok: ok,
             buildId: journeysFile.buildId,
             crosswalkVerified: crosswalkVerified,
@@ -738,6 +827,88 @@ public enum BehavioralParityHarness {
                 observerDisagreement: observerDisagreement,
                 reason: reason
             )
+        )
+    }
+
+    /// Evaluates real-app journey observations (from live `inspect`/`act` or native audit transcripts)
+    /// against parsed `guidelines/crosswalk.yaml` `BehavioralContract` invariants.
+    public static func evaluateRealContractObservations(
+        contracts: [BehavioralContract],
+        observations: [RealContractObservationRecord],
+        nowTs: UInt64
+    ) -> RealContractEvaluationReport {
+        let byID = Dictionary(uniqueKeysWithValues: contracts.map { ($0.id, $0) })
+        var entries: [RealContractEvaluationEntry] = []
+        var unknownIDs: Set<String> = []
+        var passed = 0
+        var failed = 0
+        var inconclusive = 0
+
+        for record in observations {
+            guard let contract = byID[record.contractId] else {
+                unknownIDs.insert(record.contractId)
+                inconclusive += 1
+                entries.append(RealContractEvaluationEntry(
+                    contractId: record.contractId,
+                    title: record.contractId,
+                    platform: record.platform,
+                    oracleVerification: "unknown",
+                    sharedInvariants: [],
+                    verdict: .inconclusive,
+                    trace: BehavioralParityEvalTrace(
+                        primaryAcceptCode: 0,
+                        independentAcceptCode: 0,
+                        freshnessCode: 0,
+                        reconcileCode: 2,
+                        retryVerdictCode: nil,
+                        untrustedPostureEchoRejected: nil,
+                        liveFlowLayoutCheckPassed: nil,
+                        observerDisagreement: false,
+                        reason: "Contract '\(record.contractId)' is not defined in guidelines/crosswalk.yaml."
+                    )
+                ))
+                continue
+            }
+            let (verdict, trace) = evaluateObservation(
+                record.observation,
+                platform: record.platform,
+                assertionKind: record.assertionKind,
+                expectedValue: record.expectedValue,
+                nowTs: nowTs
+            )
+            switch verdict {
+            case .pass: passed += 1
+            case .fail: failed += 1
+            case .inconclusive: inconclusive += 1
+            }
+            entries.append(RealContractEvaluationEntry(
+                contractId: contract.id,
+                title: contract.title,
+                platform: record.platform,
+                oracleVerification: contract.oracleVerification,
+                sharedInvariants: contract.sharedInvariants,
+                verdict: verdict,
+                trace: trace
+            ))
+        }
+
+        let verified = !contracts.isEmpty
+            && !observations.isEmpty
+            && unknownIDs.isEmpty
+            && failed == 0
+            && inconclusive == 0
+            && passed == observations.count
+
+        return RealContractEvaluationReport(
+            schemaVersion: 1,
+            mode: "REAL_OBSERVATION",
+            verifiedForProduction: verified,
+            evaluatedCount: entries.count,
+            passedCount: passed,
+            failedCount: failed,
+            inconclusiveCount: inconclusive,
+            unknownContractIds: unknownIDs.sorted(),
+            entries: entries
         )
     }
 }

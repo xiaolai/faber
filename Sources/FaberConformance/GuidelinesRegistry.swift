@@ -94,6 +94,53 @@ public struct CrosswalkPattern: Codable, Equatable, Hashable, Sendable, Identifi
     }
 }
 
+public struct BehavioralContractPlatformEntry: Codable, Equatable, Hashable, Sendable {
+    public let platform: String
+    public let nativeConstructs: [String]
+    public let verificationProbe: String
+    public let antiPatterns: [String]
+    public let notes: String
+
+    public init(
+        platform: String,
+        nativeConstructs: [String] = [],
+        verificationProbe: String = "",
+        antiPatterns: [String] = [],
+        notes: String = ""
+    ) {
+        self.platform = platform
+        self.nativeConstructs = nativeConstructs
+        self.verificationProbe = verificationProbe
+        self.antiPatterns = antiPatterns
+        self.notes = notes
+    }
+}
+
+public struct BehavioralContract: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let intent: String
+    public let oracleVerification: String
+    public let sharedInvariants: [String]
+    public let platforms: [String: BehavioralContractPlatformEntry]
+
+    public init(
+        id: String,
+        title: String,
+        intent: String,
+        oracleVerification: String,
+        sharedInvariants: [String] = [],
+        platforms: [String: BehavioralContractPlatformEntry] = [:]
+    ) {
+        self.id = id
+        self.title = title
+        self.intent = intent
+        self.oracleVerification = oracleVerification
+        self.sharedInvariants = sharedInvariants
+        self.platforms = platforms
+    }
+}
+
 public enum GuidelinesRegistryError: Error, LocalizedError, Equatable, Sendable {
     case guidelinesDirectoryNotFound(searchedPaths: [String])
     case missingRulePack(platform: String, path: String)
@@ -386,6 +433,45 @@ public struct GuidelinesRegistry: Sendable {
 
     public func crosswalk(patternID: String) throws -> CrosswalkPattern? {
         try loadCrosswalk().first { $0.id == patternID }
+    }
+
+    public func loadBehavioralContracts() throws -> [BehavioralContract] {
+        let root = try resolveGuidelinesDirectory()
+        let fileURL = root.appendingPathComponent("crosswalk.yaml")
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return []
+        }
+        let raw = try String(contentsOf: fileURL, encoding: .utf8)
+        let parsed = try MiniYAMLParser.parse(raw, path: fileURL.path)
+        guard let doc = parsed.mapValue else { return [] }
+        return (doc["behavioral_contracts"]?.arrayValue ?? []).compactMap { item -> BehavioralContract? in
+            guard let m = item.mapValue, let id = m["id"]?.stringValue, !id.isEmpty else { return nil }
+            var platformEntries: [String: BehavioralContractPlatformEntry] = [:]
+            if let platMap = m["platforms"]?.mapValue {
+                for (platKey, platVal) in platMap {
+                    guard let pm = platVal.mapValue else { continue }
+                    platformEntries[platKey] = BehavioralContractPlatformEntry(
+                        platform: platKey,
+                        nativeConstructs: (pm["native_constructs"]?.arrayValue ?? []).compactMap(\.stringValue),
+                        verificationProbe: pm["verification_probe"]?.stringValue ?? "",
+                        antiPatterns: (pm["anti_patterns"]?.arrayValue ?? []).compactMap(\.stringValue),
+                        notes: pm["notes"]?.stringValue ?? ""
+                    )
+                }
+            }
+            return BehavioralContract(
+                id: id,
+                title: m["title"]?.stringValue ?? id,
+                intent: m["intent"]?.stringValue ?? "",
+                oracleVerification: m["oracle_verification"]?.stringValue ?? "accessibility_dom",
+                sharedInvariants: (m["shared_invariants"]?.arrayValue ?? []).compactMap(\.stringValue),
+                platforms: platformEntries
+            )
+        }
+    }
+
+    public func behavioralContract(id: String) throws -> BehavioralContract? {
+        try loadBehavioralContracts().first { $0.id == id }
     }
 }
 
