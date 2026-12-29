@@ -160,6 +160,7 @@ final class UniversalReviewModel {
 
     /// Persisted map of `outputId -> absolute source URL path` so Patch Preview & CAS commit survive restart.
     private(set) var sourcePathsByOutputId: [String: String] = [:]
+    private var sourcePathPersistGenerations: [String: UInt64] = [:]
     private let sourcePathsStoreURL: URL
     private let errorStateStore: (any FaberGUIErrorMirroring)?
     private let fallbackProvider: (any FaberReviewFallbackProviding)?
@@ -209,6 +210,8 @@ final class UniversalReviewModel {
     }
 
     private func persistSourcePath(outputId: String, path: String) {
+        let nextGen = (sourcePathPersistGenerations[outputId] ?? 0) &+ 1
+        sourcePathPersistGenerations[outputId] = nextGen
         let store = AtomicLockedJSONStore<[String: String]>(
             fileURL: sourcePathsStoreURL,
             mode: 0o600,
@@ -238,16 +241,18 @@ final class UniversalReviewModel {
             let activeTransport = transport
             Task {
                 if let remoteMap = try? await activeTransport.persistSourcePath(outputId: outputId, path: path) {
-                    self.sourcePathsByOutputId = remoteMap
+                    // Guard against out-of-order daemon responses clobbering newer local writes.
+                    guard self.sourcePathPersistGenerations[outputId] == nextGen,
+                          self.sourcePathsByOutputId[outputId] == path else {
+                        return
+                    }
+                    var merged = self.sourcePathsByOutputId
+                    for (key, value) in remoteMap where self.sourcePathPersistGenerations[key] == nil || (key == outputId && self.sourcePathPersistGenerations[key] == nextGen) {
+                        merged[key] = value
+                    }
+                    self.sourcePathsByOutputId = merged
                 }
             }
-        }
-    }
-
-    func syncSourcePathsFromDaemonIfAvailable() async {
-        guard transport.usesLiveDaemonSocket && transport.controlSocketExists else { return }
-        if let remoteMap = try? await transport.loadSourcePaths() {
-            sourcePathsByOutputId = sourcePathsByOutputId.merging(remoteMap) { _, remote in remote }
         }
     }
 

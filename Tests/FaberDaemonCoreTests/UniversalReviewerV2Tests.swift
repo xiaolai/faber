@@ -923,4 +923,133 @@ struct UniversalReviewerV2Tests {
         ))
         #expect(!symPatch.ok && symPatch.code == "denied")
     }
+
+    @Test("ReviewV2SourcePathsStore and verifyLocalSourcePath enforce bounds, symlink/FIFO rejection, and safe legacy migration")
+    func sourcePathsAndVerifySourceHardening() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-sp-hard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Negative sourceBytes must never match an empty file.
+        let emptyFile = dir.appendingPathComponent("empty.txt")
+        try Data().write(to: emptyFile)
+        let emptyDigest = ArtifactStore.sha256(Data())
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_empty",
+            sourceDigest: emptyDigest,
+            sourceBytes: 0,
+            isBundle: false,
+            candidatePath: emptyFile.path
+        ) == emptyFile.path)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_empty",
+            sourceDigest: emptyDigest,
+            sourceBytes: -1,
+            isBundle: false,
+            candidatePath: emptyFile.path
+        ) == nil)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_empty",
+            sourceDigest: emptyDigest,
+            sourceBytes: ReviewV2Engine.maxVerifyFileBytes + 1,
+            isBundle: false,
+            candidatePath: emptyFile.path
+        ) == nil)
+
+        // 2. Path traversal, relative path, NUL byte, and symlink/FIFO are rejected fail-closed.
+        let realFile = dir.appendingPathComponent("real.txt")
+        let payload = Data("hello".utf8)
+        try payload.write(to: realFile)
+        let realDigest = ArtifactStore.sha256(payload)
+        let symFile = dir.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: symFile, withDestinationURL: realFile)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_sym",
+            sourceDigest: realDigest,
+            sourceBytes: payload.count,
+            isBundle: false,
+            candidatePath: symFile.path
+        ) == nil)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_rel",
+            sourceDigest: realDigest,
+            sourceBytes: payload.count,
+            isBundle: false,
+            candidatePath: "relative/real.txt"
+        ) == nil)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_dotdot",
+            sourceDigest: realDigest,
+            sourceBytes: payload.count,
+            isBundle: false,
+            candidatePath: "\(dir.path)/../\(dir.lastPathComponent)/real.txt"
+        ) == nil)
+        let fifoPath = dir.appendingPathComponent("pipe.fifo").path
+        #expect(mkfifo(fifoPath, 0o600) == 0)
+        #expect(ReviewV2Engine.verifyLocalSourcePath(
+            outputId: "out_fifo",
+            sourceDigest: emptyDigest,
+            sourceBytes: 0,
+            isBundle: false,
+            candidatePath: fifoPath
+        ) == nil)
+
+        // 3. Direct ReviewV2SourcePathsStore.persist rejects invalid inputs and enforces entry/byte caps.
+        let storeURL = dir.appendingPathComponent("review-source-paths.json")
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "", path: "/tmp/a.txt", at: storeURL)
+        }
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: String(repeating: "a", count: 257), path: "/tmp/a.txt", at: storeURL)
+        }
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "ok", path: "relative/path.txt", at: storeURL)
+        }
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "ok", path: "/tmp/../escape.txt", at: storeURL)
+        }
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "ok", path: "/" + String(repeating: "p", count: 4096), at: storeURL)
+        }
+
+        let cappedStoreURL = dir.appendingPathComponent("capped-source-paths.json")
+        var fullDict: [String: String] = [:]
+        for i in 0..<ReviewV2SourcePathsStore.maxEntries {
+            fullDict["out_\(i)"] = "/tmp/item_\(i).png"
+        }
+        let fullData = try JSONEncoder().encode(fullDict)
+        try fullData.write(to: cappedStoreURL)
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "out_overflow", path: "/tmp/overflow.png", at: cappedStoreURL)
+        }
+        // Updating an existing entry at the cap succeeds.
+        let updated = try ReviewV2SourcePathsStore.persist(outputId: "out_0", path: "/tmp/updated.png", at: cappedStoreURL)
+        #expect(updated["out_0"] == "/tmp/updated.png")
+
+        let oversizeStoreURL = dir.appendingPathComponent("oversize-source-paths.json")
+        try Data(repeating: 0x20, count: ReviewV2SourcePathsStore.maxStoreBytes + 1).write(to: oversizeStoreURL)
+        #expect(ReviewV2SourcePathsStore.load(from: oversizeStoreURL).isEmpty)
+        #expect(throws: (any Error).self) {
+            try ReviewV2SourcePathsStore.persist(outputId: "out_big", path: "/tmp/a.png", at: oversizeStoreURL)
+        }
+
+        // 4. Isolated custom DaemonPaths does not inherit profile legacy file; explicit legacy migration seeds entries cleanly.
+        let customRoot = dir.appendingPathComponent("custom-daemon", isDirectory: true)
+        let customPaths = DaemonPaths(rootURL: customRoot)
+        #expect(ReviewV2SourcePathsStore.legacyStoreURLIfSameProfile(paths: customPaths) == nil)
+        #expect(ReviewV2SourcePathsStore.load(paths: customPaths).isEmpty)
+
+        let legacyFile = dir.appendingPathComponent("legacy-source-paths.json")
+        let migratedFile = dir.appendingPathComponent("migrated-source-paths.json")
+        try ReviewV2SourcePathsStore.persist(outputId: "legacy_1", path: "/tmp/legacy.png", at: legacyFile)
+        let migrated = try ReviewV2SourcePathsStore.persist(
+            outputId: "new_2",
+            path: "/tmp/new.png",
+            at: migratedFile,
+            legacyFallbackURL: legacyFile
+        )
+        #expect(migrated["legacy_1"] == "/tmp/legacy.png")
+        #expect(migrated["new_2"] == "/tmp/new.png")
+    }
 }

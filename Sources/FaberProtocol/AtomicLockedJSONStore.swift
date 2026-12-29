@@ -204,7 +204,7 @@ public struct AtomicLockedJSONStore<T: Codable>: Sendable {
         }
     }
 
-    public func readDataUnlocked() throws -> Data? {
+    public func readDataUnlocked(maxBytes: Int? = nil) throws -> Data? {
         let dir = fileURL.deletingLastPathComponent()
         if rejectDanglingAncestors {
             try Self.rejectDanglingAncestorSymlinks(of: dir)
@@ -253,12 +253,18 @@ public struct AtomicLockedJSONStore<T: Codable>: Sendable {
         guard fstat(fileFD, &fst) == 0, (fst.st_mode & S_IFMT) == S_IFREG else {
             throw AtomicStoreError.notRegularFile(rawPath)
         }
+        if let maxBytes, fst.st_size > off_t(maxBytes) {
+            throw AtomicStoreError.corruptState("File '\(rawPath)' exceeds \(maxBytes) byte limit")
+        }
 
         var result = Data()
         var buf = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
             let n = read(fileFD, &buf, buf.count)
             if n > 0 {
+                if let maxBytes, result.count + n > maxBytes {
+                    throw AtomicStoreError.corruptState("File '\(rawPath)' exceeds \(maxBytes) byte limit")
+                }
                 result.append(contentsOf: buf[0..<n])
             } else if n == 0 {
                 break

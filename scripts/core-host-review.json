@@ -57,7 +57,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewModel.swift": {
     "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; delegates review-source-paths.json persistence and bundle digest verification to faberd/core (Wave D, #3621).",
-    "sha256": "748cf583c07e79b7e346d468e1dba3e134e80ba844a972c374f28028d41c2bf1"
+    "sha256": "b7fa9170d441aa1caa052d12e9478c7e6153dceb94f5980a9281f7488a982ccc"
   },
   "Sources/FaberApp/Workbench/UniversalReviewSheets.swift": {
     "role": "presentation",
@@ -562,7 +562,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Schedules background review-shm CAS prune on startup and switches startPreview to single-row ledger.session(id) with bounded agent-yield backoff (Wave B, #3619).",
     "role": "adapter",
-    "sha256": "c1d83a803b8cbb4b4b019890c16c5ad0eb6c470a7898c0ac26400c0f206b99f7"
+    "sha256": "ae3236544d06be5207451dadac89ce21b0e23e36639a7cee544b95f424c5c563"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -737,7 +737,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Review v2 engine validating absolute NUL-free patch/scar paths (projectRoot/bad/good/clean), creating 0o700 scar inbox, passing --flag=value args, and sanitizing hig_flywheel Python env (Wave A R1, #3618).",
     "role": "adapter",
-    "sha256": "e96034a94ddcad9ed4fecf2c6f79a6459cacb96b0a8bbe0bebcf94177d1b3dd2"
+    "sha256": "95a7953d1e76b0dedc003ced6ccf7abb8a19730e2a124fc63ae2c2ddafb3cb82"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -1397,7 +1397,7 @@
   "Sources/FaberProtocol/AtomicLockedJSONStore.swift": {
     "reason": "Single-writer atomic locked JSON store enforcing O_NOFOLLOW flock, symlink/non-regular rejection, temp write + fchmod 0600 + file fsync + atomic renameat + dir fsync, and FaberProcessLeases writer-lease tracking.",
     "role": "adapter",
-    "sha256": "248360ebbdeed05bad91b0ca8fb8f7a80263076407d3aed7edfdac6ab023cf56"
+    "sha256": "18e84a449721cd90d3b817cb298c9f35c6a4b172d0ab8a4826b4cda692674092"
   },
   "Sources/FaberProtocol/AuditReceipt.swift": {
     "reason": "Strict Codable audit receipt model with optional backward-compatible coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed fields (#3524).",

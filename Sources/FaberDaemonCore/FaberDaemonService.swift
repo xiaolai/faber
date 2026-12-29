@@ -744,14 +744,12 @@ final class DaemonRouter: Sendable {
                       case .string(let rawPath) = fields["path"] else {
                     throw JSONRPCError.invalid("review.v2.source_paths.set requires string 'outputId' and 'path'.")
                 }
-                let trimmedId = outputId.trimmingCharacters(in: .whitespacesAndNewlines)
-                let trimmedPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmedId.isEmpty, trimmedId.utf8.count <= 256, !trimmedId.utf8.contains(0),
-                      trimmedPath.hasPrefix("/"), !trimmedPath.utf8.contains(0),
-                      !trimmedPath.split(separator: "/").contains("..") else {
-                    throw JSONRPCError.invalid("Invalid outputId or non-absolute source path.")
+                let map: [String: String]
+                do {
+                    map = try ReviewV2SourcePathsStore.persist(outputId: outputId, path: rawPath, paths: paths)
+                } catch let error as AtomicStoreError {
+                    throw JSONRPCError.invalid(error.localizedDescription)
                 }
-                let map = try ReviewV2SourcePathsStore.persist(outputId: trimmedId, path: trimmedPath, paths: paths)
                 return .object([
                     "ok": .bool(true),
                     "sourcePaths": .object(map.mapValues { .string($0) }),
@@ -763,16 +761,20 @@ final class DaemonRouter: Sendable {
                       case .bool(let isBundle) = fields["isBundle"] else {
                     throw JSONRPCError.invalid("review.v2.verify_source requires outputId, sourceDigest, sourceBytes, and isBundle.")
                 }
+                let maxBytes = Int64(isBundle ? ReviewV2Engine.maxVerifyBundleBytes : ReviewV2Engine.maxVerifyFileBytes)
+                guard sourceBytes >= 0, sourceBytes <= maxBytes else {
+                    throw JSONRPCError.invalid("sourceBytes must be between 0 and \(maxBytes).")
+                }
                 let candidatePath: String?
                 if case .string(let raw) = fields["candidatePath"] {
-                    candidatePath = raw
+                    candidatePath = try ReviewV2SourcePathsStore.validatePath(raw)
                 } else {
                     candidatePath = nil
                 }
                 let verified = ReviewV2Engine.verifyLocalSourcePath(
                     outputId: outputId,
                     sourceDigest: sourceDigest,
-                    sourceBytes: Int(clamping: sourceBytes),
+                    sourceBytes: Int(sourceBytes),
                     isBundle: isBundle,
                     candidatePath: candidatePath,
                     paths: paths

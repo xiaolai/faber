@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import FaberProtocol
 import FaberRuntime
 import FaberRust
@@ -152,10 +153,49 @@ public struct ReviewV2Engine: Sendable {
 }
 
 /// Authoritative `faberd`-owned store for `review-source-paths.json` (`outputId -> absolute source path`).
-/// Supports seamless read-fallback migration from legacy local files.
+/// Enforces validation, size/entry caps, and same-profile legacy migration seeding at the store boundary.
 public enum ReviewV2SourcePathsStore {
+    public static let maxOutputIdBytes = 256
+    public static let maxPathBytes = 4096
+    public static let maxEntries = 1024
+    public static let maxStoreBytes = 2 * 1024 * 1024
+
     public static func storeURL(for paths: DaemonPaths = .standard) -> URL {
         paths.rootURL.appendingPathComponent("review-source-paths.json", isDirectory: false).standardizedFileURL
+    }
+
+    public static func legacyStoreURLIfSameProfile(paths: DaemonPaths = .standard) -> URL? {
+        let primaryRoot = paths.rootURL.standardizedFileURL
+        let activeProfileRoot = FaberEnvironment.current.dataDir.standardizedFileURL
+        guard primaryRoot == activeProfileRoot else { return nil }
+        let legacy = FaberRuntimeProfile.current.dataDir
+            .appendingPathComponent("review-source-paths.json", isDirectory: false)
+            .standardizedFileURL
+        let primary = storeURL(for: paths)
+        return legacy != primary ? legacy : nil
+    }
+
+    public static func validatePath(_ rawPath: String) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.utf8.count <= maxPathBytes,
+              trimmed.hasPrefix("/"),
+              !trimmed.utf8.contains(0),
+              !trimmed.split(separator: "/").contains("..") else {
+            throw AtomicStoreError.unsafePath("Invalid source path (must be absolute, <= \(maxPathBytes) bytes, no NUL or '..').")
+        }
+        return trimmed
+    }
+
+    public static func validateEntry(outputId: String, path: String) throws -> (outputId: String, path: String) {
+        let trimmedId = outputId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedId.isEmpty,
+              trimmedId.utf8.count <= maxOutputIdBytes,
+              !trimmedId.utf8.contains(0) else {
+            throw AtomicStoreError.unsafePath("Invalid outputId (must be non-empty, <= \(maxOutputIdBytes) bytes, no NUL).")
+        }
+        let validatedPath = try validatePath(path)
+        return (trimmedId, validatedPath)
     }
 
     public static func load(from url: URL) -> [String: String] {
@@ -166,24 +206,32 @@ public enum ReviewV2SourcePathsStore {
             withoutEscapingSlashes: true
         )
         return (try? store.withLock(exclusive: false) {
-            guard let data = try store.readDataUnlocked() else { return [:] }
-            return try JSONDecoder().decode([String: String].self, from: data)
+            guard let data = try store.readDataUnlocked(maxBytes: maxStoreBytes) else { return [:] }
+            let decoded = try JSONDecoder().decode([String: String].self, from: data)
+            guard decoded.count <= maxEntries else { return [:] }
+            return decoded
         }) ?? [:]
     }
 
     public static func load(paths: DaemonPaths = .standard) -> [String: String] {
         let primary = storeURL(for: paths)
-        let current = load(from: primary)
-        if !current.isEmpty || FileManager.default.fileExists(atPath: primary.path) {
-            return current
+        if FileManager.default.fileExists(atPath: primary.path) {
+            return load(from: primary)
         }
-        let legacy = FaberRuntimeProfile.current.dataDir.appendingPathComponent("review-source-paths.json", isDirectory: false).standardizedFileURL
-        guard legacy != primary else { return current }
+        guard let legacy = legacyStoreURLIfSameProfile(paths: paths) else {
+            return [:]
+        }
         return load(from: legacy)
     }
 
     @discardableResult
-    public static func persist(outputId: String, path: String, at url: URL) throws -> [String: String] {
+    public static func persist(
+        outputId: String,
+        path: String,
+        at url: URL,
+        legacyFallbackURL: URL? = nil
+    ) throws -> [String: String] {
+        let (trimmedId, trimmedPath) = try validateEntry(outputId: outputId, path: path)
         let store = AtomicLockedJSONStore<[String: String]>(
             fileURL: url,
             mode: 0o600,
@@ -192,26 +240,45 @@ public enum ReviewV2SourcePathsStore {
         )
         return try store.withLock(exclusive: true) {
             var current: [String: String]
-            if let data = try store.readDataUnlocked() {
+            if let data = try store.readDataUnlocked(maxBytes: maxStoreBytes) {
                 current = try JSONDecoder().decode([String: String].self, from: data)
+            } else if let legacy = legacyFallbackURL?.standardizedFileURL,
+                      legacy != url.standardizedFileURL {
+                // Seed from legacy profile file on first write so migrating never wipes prior entries.
+                current = load(from: legacy)
             } else {
                 current = [:]
             }
-            current[outputId] = path
-            try store.writeUnlocked(current)
+            if current[trimmedId] == nil && current.count >= maxEntries {
+                throw AtomicStoreError.corruptState("Source paths store reached entry cap (\(maxEntries)).")
+            }
+            current[trimmedId] = trimmedPath
+            let encoded = try store.encode(current)
+            guard encoded.count <= maxStoreBytes else {
+                throw AtomicStoreError.corruptState("Source paths store exceeds \(maxStoreBytes) byte limit.")
+            }
+            try store.writeDataUnlocked(encoded)
             return current
         }
     }
 
     @discardableResult
     public static func persist(outputId: String, path: String, paths: DaemonPaths = .standard) throws -> [String: String] {
-        try persist(outputId: outputId, path: path, at: storeURL(for: paths))
+        try persist(
+            outputId: outputId,
+            path: path,
+            at: storeURL(for: paths),
+            legacyFallbackURL: legacyStoreURLIfSameProfile(paths: paths)
+        )
     }
 }
 
 public extension ReviewV2Engine {
+    static let maxVerifyFileBytes = 10 * 1024 * 1024
+    static let maxVerifyBundleBytes = 256 * 1024 * 1024
+
     /// Verifies a local source path or bundle directory digest against the recorded packet SHA-256.
-    /// Moves `CryptoKit` / `ReviewBundleManifestDigest` verification out of SwiftUI view models.
+    /// Enforces path validation, exact non-negative byte bounds, and symlink/non-regular-file rejection.
     static func verifyLocalSourcePath(
         outputId: String,
         sourceDigest: String,
@@ -222,30 +289,63 @@ public extension ReviewV2Engine {
         sourcePathsStoreURL: URL? = nil
     ) -> String? {
         guard sourceDigest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
-        let candidate: String?
+        let cap = isBundle ? maxVerifyBundleBytes : maxVerifyFileBytes
+        guard sourceBytes >= 0, sourceBytes <= cap else { return nil }
+
+        let rawCandidate: String?
         if let explicit = candidatePath?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            candidate = explicit
+            rawCandidate = explicit
         } else {
             let map = sourcePathsStoreURL.map { ReviewV2SourcePathsStore.load(from: $0) } ?? ReviewV2SourcePathsStore.load(paths: paths)
-            candidate = map[outputId]
+            rawCandidate = map[outputId]
         }
-        guard let candidate else { return nil }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir) else { return nil }
-        guard isDir.boolValue == isBundle else { return nil }
-        let url = URL(fileURLWithPath: candidate)
-        if isDir.boolValue {
+        guard let rawCandidate,
+              let candidate = try? ReviewV2SourcePathsStore.validatePath(rawCandidate) else { return nil }
+
+        if isBundle {
+            var st = stat()
+            guard lstat(candidate, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+            let url = URL(fileURLWithPath: candidate, isDirectory: true)
             guard let computed = ReviewBundleManifestDigest.compute(
                 directoryURL: url,
-                maxTotalBytes: UInt64(max(sourceBytes, 0))
+                maxTotalBytes: UInt64(sourceBytes)
             ) else { return nil }
             return computed.digest == sourceDigest ? candidate : nil
         }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: candidate),
-              let size = (attrs[.size] as? NSNumber)?.uint64Value,
-              size == UInt64(max(sourceBytes, 0)),
-              let data = try? Data(contentsOf: url) else { return nil }
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+
+        let fd = Darwin.open(candidate, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+
+        var fst = stat()
+        guard fstat(fd, &fst) == 0,
+              (fst.st_mode & S_IFMT) == S_IFREG,
+              fst.st_size >= 0,
+              fst.st_size == off_t(sourceBytes) else { return nil }
+
+        var hasher = SHA256()
+        var totalRead = 0
+        var buf = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let n = Darwin.read(fd, &buf, buf.count)
+            if n > 0 {
+                if totalRead + n > sourceBytes { return nil }
+                buf.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: n))
+                    }
+                }
+                totalRead += n
+            } else if n == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
+        }
+        guard totalRead == sourceBytes else { return nil }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         return digest == sourceDigest ? candidate : nil
     }
 }
