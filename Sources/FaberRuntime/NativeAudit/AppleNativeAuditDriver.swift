@@ -493,9 +493,32 @@ public enum AppleNativeAuditDriver {
             )
         }
 
-        let axAttachments = extractAXSnapshotAttachments(from: combined)
+        return finalizeXcodeAuditResult(
+            platform: normalizedPlatform,
+            projectRoot: root,
+            remoteHost: remoteHost,
+            probeSummary: probeResult.summary,
+            testExitCode: testRun.exitCode,
+            parsedFindings: parsedFindings,
+            executedTests: executedTests,
+            axAttachments: extractAXSnapshotAttachments(from: combined),
+            updateSnapshots: updateSnapshots
+        )
+    }
+
+    public static func finalizeXcodeAuditResult(
+        platform normalizedPlatform: String,
+        projectRoot root: URL,
+        remoteHost: String,
+        probeSummary: String,
+        testExitCode: Int32,
+        parsedFindings: [UnifiedAuditFinding],
+        executedTests: Int,
+        axAttachments: [SemanticTreeDocument],
+        updateSnapshots: Bool
+    ) -> NativeAuditResult {
         var allFindings = parsedFindings
-        let preSnapshotFailure = testRun.exitCode != 0 || !parsedFindings.isEmpty
+        let preSnapshotFailure = testExitCode != 0 || !parsedFindings.isEmpty
 
         let snapReconciled = reconcileSnapshots(
             axAttachments,
@@ -511,6 +534,8 @@ public enum AppleNativeAuditDriver {
                 exitCode: 3,
                 detail: writeError,
                 remediation: "Check directory permissions and existing `.tree.yaml` snapshot syntax under `.faber/snapshots/\(normalizedPlatform)/`.",
+                axeStatus: "MEASURED",
+                detectorsStatus: "UNMEASURED",
                 runnerHost: remoteHost,
                 snapshots: snapReconciled.records,
                 findings: allFindings,
@@ -521,15 +546,16 @@ public enum AppleNativeAuditDriver {
 
         let hasFailure = preSnapshotFailure || !allFindings.isEmpty
         if hasFailure {
+            let detStatus = (!axAttachments.isEmpty && !snapReconciled.missingBaseline) ? "MEASURED" : "UNMEASURED"
             return NativeAuditResult(
                 platform: normalizedPlatform,
                 status: "FAIL",
                 reason: "FINDINGS",
                 exitCode: 1,
-                detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=\(allFindings.count), snapshotsUpdated=\(snapReconciled.updated).",
+                detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeSummary)); findings=\(allFindings.count), snapshotsUpdated=\(snapReconciled.updated).",
                 remediation: "Resolve the measured native-apple accessibility audit or SEM-TREE-DIFF findings above.",
                 axeStatus: "MEASURED",
-                detectorsStatus: "MEASURED",
+                detectorsStatus: detStatus,
                 runnerHost: remoteHost,
                 snapshotUpdated: snapReconciled.updated,
                 snapshots: snapReconciled.records,
@@ -538,14 +564,14 @@ public enum AppleNativeAuditDriver {
             )
         }
 
-        if updateSnapshots && axAttachments.isEmpty {
+        if axAttachments.isEmpty {
             return NativeAuditResult(
                 platform: normalizedPlatform,
                 status: "UNMEASURED",
                 reason: "SNAPSHOT_ATTACHMENT_MISSING",
                 exitCode: 0,
-                detail: "xcodebuild executed \(executedTests) test(s) on \(remoteHost), but emitted no FABER_AX_SNAPSHOT_JSON attachments to update snapshots.",
-                remediation: "Emit `FABER_AX_SNAPSHOT_JSON:<json>` from FaberAuditUITests to record `.faber/snapshots/\(normalizedPlatform)/**/*.tree.yaml`.",
+                detail: "xcodebuild executed \(executedTests) test(s) on \(remoteHost), but emitted no FABER_AX_SNAPSHOT_JSON attachments.",
+                remediation: "Emit `FABER_AX_SNAPSHOT_JSON:<json>` from FaberAuditUITests to verify or record `.faber/snapshots/\(normalizedPlatform)/**/*.tree.yaml`.",
                 axeStatus: "MEASURED",
                 detectorsStatus: "UNMEASURED",
                 runnerHost: remoteHost,
@@ -576,7 +602,7 @@ public enum AppleNativeAuditDriver {
             status: "PASS",
             reason: "OK",
             exitCode: 0,
-            detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=0, snapshotsUpdated=\(snapReconciled.updated).",
+            detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeSummary)); findings=0, snapshotsUpdated=\(snapReconciled.updated).",
             axeStatus: "MEASURED",
             detectorsStatus: "MEASURED",
             runnerHost: remoteHost,

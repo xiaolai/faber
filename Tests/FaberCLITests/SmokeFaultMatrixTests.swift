@@ -151,6 +151,53 @@ struct SmokeFaultMatrixTests {
         #expect(MCPTransport.toolResult(output)["isError"] as? Bool == true)
     }
 
+    @Test("Partial realContractEvaluation never masks a .fail verdict from another case")
+    func partialObservationsDoNotMaskFailVerdict() throws {
+        let partialJSON = """
+        {
+          "schemaVersion": 1,
+          "mode": "REAL_OBSERVATION",
+          "coverageStatus": "PARTIAL",
+          "verifiedForProduction": false,
+          "requiredContractCount": 10,
+          "coveredContractCount": 1,
+          "evaluatedCount": 1,
+          "passedCount": 1,
+          "failedCount": 0,
+          "inconclusiveCount": 0,
+          "platformsCovered": ["web"],
+          "missingRequirements": ["PARTIAL_CONTRACT_COVERAGE"],
+          "unknownContractIds": [],
+          "entries": []
+        }
+        """
+        let partialEval = try JSONDecoder().decode(RealContractEvaluationReport.self, from: Data(partialJSON.utf8))
+        let failingCase = SmokeFaultMatrix.CaseResult(
+            index: 1,
+            id: "failing_scenario",
+            name: "Simulated failure",
+            verdict: .fail,
+            ok: false,
+            expectedFailureObserved: false,
+            errorCode: "SIMULATED_FAIL",
+            detail: "boom"
+        )
+        let report = SmokeFaultMatrix.assembleReport(
+            parity: true,
+            faultMatrix: true,
+            behavioralParity: true,
+            parityReport: nil,
+            behavioralReport: nil,
+            realContractEvaluation: partialEval,
+            empiricalGate: nil,
+            taxonomyChecks: [failingCase],
+            scenarios: [],
+            runtimeFaults: []
+        )
+        #expect(report.verdict == .fail)
+        #expect(report.ok == false)
+    }
+
     @Test("Mutating or inverting any single empirical fault verdict flips precisionRecallPass and Report.ok to false")
     func mutatedEmpiricalVerdictFailsReport() throws {
         let baseGate = SmokeFaultMatrix.runEmpiricalFaultGate()

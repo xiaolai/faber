@@ -589,6 +589,21 @@ def detect_duplicate_empty_state(
     }
 
 
+_VOLATILE_ACTION_ID_RE = re.compile(r"^(?:dom[-_]?\d+|@?(?:e|ref|ax)[-_]?\d+|__root__.*)$", re.IGNORECASE)
+
+
+def _explicit_stable_action_id(node: Dict[str, Any]) -> Optional[str]:
+    for key in ("element_id", "nativeId", "accessibilityIdentifier", "testId", "dataTestId", "identifier", "id"):
+        raw = node.get(key)
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned or "/" in cleaned or _VOLATILE_ACTION_ID_RE.fullmatch(cleaned):
+            continue
+        return cleaned
+    return None
+
+
 def _collect_dismiss_actions(
     payload: Dict[str, Any],
     viewport_width: float,
@@ -613,10 +628,10 @@ def _collect_dismiss_actions(
         if rect is None:
             continue
         norm_x = rect.mid_x / viewport_width
-        elem_id = node["_faber_id"]
-        if elem_id and not re.fullmatch(r"(?:__root__/\d+|@?(?:e|ref|ax)[-_]?\d+)", elem_id, re.IGNORECASE):
-            by_id[elem_id] = (elem_id, label, norm_x)
-        by_label.setdefault(label, []).append((elem_id, norm_x))
+        stable_id = _explicit_stable_action_id(node)
+        if stable_id is not None:
+            by_id[stable_id] = (stable_id, label, norm_x)
+        by_label.setdefault(label, []).append((stable_id or node["_faber_id"], norm_x))
     return by_id, by_label
 
 

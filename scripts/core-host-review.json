@@ -267,7 +267,7 @@
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
     "reason": "Retires synthetic pilot_journeys.json from certifying CLI PASS; reports non-certifying SYNTHETIC_ONLY (inconclusive/exit 3) when verifiedForProduction is false (#3530).",
     "role": "adapter",
-    "sha256": "035882d328e19cad35b729419daad48ca625852a4125b29603b5b1b3b42bb49e"
+    "sha256": "2eabb21f5759333811db9dd2376a4e669c799f048a48eb77ddccdc4f34276100"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
@@ -1847,7 +1847,7 @@
   "Sources/FaberRuntime/NativeAudit/AppleNativeAuditDriver.swift": {
     "reason": "Isolated remote Mac mini Apple native audit driver with secret/env/.faber tar exclusions, concrete iOS simctl UDID resolution, honest UNMEASURED on missing UI test target or zero tests, and FABER_AX_SNAPSHOT_JSON snapshot handling (#3530).",
     "role": "adapter",
-    "sha256": "cc4318cb2f370fb162d5b9fba4f0aa930198009a08c9844bbcb261733c245037"
+    "sha256": "6cde5acc44de7e5d8c7fa871f1fe5e335480fff07729f73c51a9be9d41128ef2"
   },
   "Sources/FaberRuntime/NativeAudit/WebNativeAuditDriver.swift": {
     "reason": "Thin SafeSubprocess wrapper over conformance/native_web_audit.py surfacing detectorsStatus, excluding INFRA_ERROR cells from measured count, and requiring cellsMeasured > 0 for isMeasured (#3530).",
@@ -2387,7 +2387,7 @@
   "conformance/live_visual_detectors.py": {
     "reason": "Deterministic live pixel/geometry/i18n detectors (VIS-BLANK-TILE, VIS-ICON-GEOMETRY w/ UNMEASURED, I18N-UNTRANSLATED-ZH w/ DOM tags, VIS-FLOATING-SIDEBAR, VIS-DUPLICATE-EMPTY-STATE, VIS-JUMPING-ACTION) with hidden-container exclusion (#3530).",
     "role": "adapter",
-    "sha256": "bf84698bd1f74e9ee466dde9e91165af45196a81cba83b1dc94e491992b931ee"
+    "sha256": "abf62a87e1a881c4e145e5d5f0f97b835345b752b8c6e689907eea17ebe7c9c6"
   },
   "conformance/native_web_audit.py": {
     "reason": "Loopback-contained headless Playwright + axe-core web native audit driver (platform=web resolution, HTTP >= 400 & ready-selector gating, ARIA_CAPTURE_FAILED, VIS-JUMPING-ACTION, honest detector UNMEASURED) (#3530).",

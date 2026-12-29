@@ -981,3 +981,22 @@ struct HostA: View {
     # Button(role: .destructive) with Text("Delete") label and Button with .overlay{}.help("Favorite") MUST NOT fire
     help_hits = [f for f in swift_f if f.rule_id == "SWIFT-ICON-BUTTON-HELP"]
     assert help_hits == []
+
+    # 6. Volatile DOM / fallback IDs (`dom-0`, `__root__/0/0`) MUST NOT cross-pair Cancel vs Save as VIS-JUMPING-ACTION
+    empty_volatile = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [
+            {"id": "dom-0", "role": "button", "name": "Cancel", "rect": {"x": 40, "y": 20, "width": 80, "height": 32}},
+            {"id": "__root__/0/0", "role": "button", "name": "Cancel", "rect": {"x": 40, "y": 60, "width": 80, "height": 32}},
+        ],
+    }
+    pop_volatile = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [
+            {"id": "dom-0", "role": "button", "name": "Save", "rect": {"x": 860, "y": 20, "width": 80, "height": 32}},
+            {"id": "__root__/0/0", "role": "button", "name": "Save", "rect": {"x": 860, "y": 60, "width": 80, "height": 32}},
+        ],
+    }
+    vf, vm = live_visual_detectors.detect_jumping_action(empty_volatile, pop_volatile)
+    assert vf == []
+    assert vm["status"] == "SKIPPED"

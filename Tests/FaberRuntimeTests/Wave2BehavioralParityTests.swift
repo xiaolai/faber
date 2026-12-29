@@ -293,6 +293,29 @@ struct Wave2BehavioralParityTests {
         #expect(driftRes.diffFindings.count == 1)
         #expect(driftRes.diffFindings[0].ruleId == "SEM-TREE-DIFF")
 
+        // FAIL + empty axAttachments MUST report detectorsStatus == "UNMEASURED" (never MEASURED)
+        let failFinding = UnifiedAuditFinding(
+            ruleId: "APPLE-A11Y-AUDIT", source: "native-apple", tier: "runtime",
+            severity: "error", confidence: "measured", message: "Contrast issue"
+        )
+        let failNoAX = AppleNativeAuditDriver.finalizeXcodeAuditResult(
+            platform: "macos", projectRoot: tmpProj, remoteHost: "remote-mini",
+            probeSummary: "Xcode 27.0", testExitCode: 1, parsedFindings: [failFinding],
+            executedTests: 1, axAttachments: [], updateSnapshots: false
+        )
+        #expect(failNoAX.status == "FAIL")
+        #expect(failNoAX.detectorsStatus == "UNMEASURED")
+
+        // Non-failing run with empty axAttachments and updateSnapshots: false MUST return UNMEASURED (never silent PASS)
+        let passNoAX = AppleNativeAuditDriver.finalizeXcodeAuditResult(
+            platform: "macos", projectRoot: tmpProj, remoteHost: "remote-mini",
+            probeSummary: "Xcode 27.0", testExitCode: 0, parsedFindings: [],
+            executedTests: 1, axAttachments: [], updateSnapshots: false
+        )
+        #expect(passNoAX.status == "UNMEASURED")
+        #expect(passNoAX.reason == "SNAPSHOT_ATTACHMENT_MISSING")
+        #expect(passNoAX.detectorsStatus == "UNMEASURED")
+
         // WebNativeAuditDriver.isMeasured requires both axeStatus and detectorsStatus == "MEASURED"
         let incompleteWeb = NativeAuditResult(
             platform: "web", status: "FAIL", reason: "FINDINGS", exitCode: 1,

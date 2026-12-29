@@ -274,14 +274,16 @@ struct SmokeFaultMatrix {
         let verdict: SmokeVerdict
         if !hasScope {
             verdict = .inconclusive
-        } else if let realContractEvaluation, !realContractEvaluation.verifiedForProduction {
-            verdict = realContractEvaluation.failedCount > 0 ? .fail : .inconclusive
+        } else if let realContractEvaluation, realContractEvaluation.failedCount > 0 {
+            verdict = .fail
         } else if behavioralParity && realContractEvaluation == nil && behavioralReport?.ok != true {
             verdict = .fail
         } else if let empiricalGate, !empiricalGate.precisionRecallPass {
             verdict = .fail
         } else if allCases.contains(where: { $0.verdict == .fail }) {
             verdict = .fail
+        } else if let realContractEvaluation, !realContractEvaluation.verifiedForProduction {
+            verdict = .inconclusive
         } else if behavioralParity && realContractEvaluation == nil && behavioralReport?.verifiedForProduction != true {
             verdict = .inconclusive
         } else if failed > 0 {
