@@ -215,20 +215,103 @@ mod tests {
         assert!(!cas.object_path(&p2.sha256).exists(), "second oldest unpinned blob must be evicted");
         assert!(cas.object_path(&p3.sha256).exists(), "newest blob must survive");
 
-        // Verify FABER_REVIEW_SHM_MAX_BYTES parsing and orphan `.b3t` cleanup.
-        let orphan_b3t = cas.b3t_path(&[0xEE; 32]);
-        std::fs::create_dir_all(orphan_b3t.parent().unwrap()).unwrap();
-        std::fs::write(&orphan_b3t, b"orphan").unwrap();
-        unsafe { std::env::set_var(MAX_BYTES_ENV, "0") };
+        // Verify FABER_REVIEW_SHM_MAX_BYTES parsing, fresh vs aged orphan `.b3t` cleanup,
+        // and caller-supplied protected digests.
+        let fresh_orphan = cas.b3t_path(&[0xDD; 32]);
+        std::fs::create_dir_all(fresh_orphan.parent().unwrap()).unwrap();
+        std::fs::write(&fresh_orphan, b"fresh-orphan").unwrap();
+        let aged_orphan = cas.b3t_path(&[0xEE; 32]);
+        std::fs::create_dir_all(aged_orphan.parent().unwrap()).unwrap();
+        std::fs::write(&aged_orphan, b"aged-orphan").unwrap();
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let c_path = CString::new(aged_orphan.as_os_str().as_bytes()).unwrap();
+            let old_ts = libc::timespec {
+                tv_sec: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as libc::time_t
+                    - 120,
+                tv_nsec: 0,
+            };
+            let times = [old_ts, old_ts];
+            unsafe {
+                assert_eq!(libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0), 0);
+            }
+        }
+        // Protect p3 via explicit protected list even with cap 0.
+        let stats_prot = cas.prune_with_protected(0, &[p3.sha256]).unwrap();
+        assert!(cas.object_path(&p3.sha256).exists(), "protected digest must survive");
+        assert!(fresh_orphan.exists(), "fresh orphan .b3t within grace window must survive");
+        assert!(!aged_orphan.exists(), "aged orphan .b3t past grace window must be removed");
+        assert!(stats_prot.removed_b3t >= 1);
+
+        std::env::set_var(MAX_BYTES_ENV, "0");
         assert_eq!(configured_max_bytes(), 0);
         cas.unpin(&eph.sha256);
         let stats2 = cas.prune_configured().unwrap();
-        unsafe { std::env::remove_var(MAX_BYTES_ENV) };
+        std::env::remove_var(MAX_BYTES_ENV);
         assert_eq!(configured_max_bytes(), DEFAULT_MAX_BYTES);
-        assert!(!orphan_b3t.exists());
         assert_eq!(stats2.remaining_bytes, 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cas_verifies_existing_sha_replaces_corrupt_and_refreshes_lru_on_dedup() {
+        let dir = temp_dir("sha-lru-promote");
+        let cas = CasStore::open(&dir).unwrap();
+
+        // 1. Corrupt same-length existing blob is quarantined and replaced atomically, never deduped.
+        let good = vec![0x42u8; 4096];
+        let good_sha = sha256_bytes(&good);
+        let target = cas.object_path(&good_sha);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let bad = vec![0x99u8; 4096];
+        std::fs::write(&target, &bad).unwrap();
+        let repaired = cas.publish_bytes(&good, true).unwrap();
+        assert_eq!(repaired.state, CasPublishState::PublishImmutable);
+        assert_eq!(std::fs::read(&target).unwrap(), good);
+        let quarantined: Vec<_> = std::fs::read_dir(dir.join("quarantine"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert!(cas.b3t_path(&good_sha).exists());
+
+        // 2. Ephemeral -> durable promotion verifies, fsyncs blob + parent dir, and writes `.b3t`.
+        let eph_bytes = vec![0x55u8; 4096];
+        let eph = cas.publish_bytes_ephemeral(&eph_bytes).unwrap();
+        assert_eq!(eph.state, CasPublishState::PublishImmutable);
+        assert!(!cas.b3t_path(&eph.sha256).exists());
+        let dur_no_b3t = cas.publish_bytes_with_durability(&eph_bytes, false, true).unwrap();
+        assert_eq!(dur_no_b3t.state, CasPublishState::DedupAlreadyImmutable);
+        assert!(!cas.b3t_path(&eph.sha256).exists());
+        let dur_b3t = cas.publish_bytes_with_durability(&eph_bytes, true, true).unwrap();
+        assert_eq!(dur_b3t.state, CasPublishState::DedupAlreadyImmutable);
+        assert!(cas.b3t_path(&eph.sha256).exists());
+
+        // 3. LRU reuse order: A -> B -> A(dedup) must evict B and keep A.
+        let lru_dir = temp_dir("lru-reuse");
+        let lru_cas = CasStore::open(&lru_dir).unwrap();
+        let a_bytes = vec![0xA1u8; 4096];
+        let b_bytes = vec![0xB2u8; 4096];
+        let pa = lru_cas.publish_bytes(&a_bytes, false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let pb = lru_cas.publish_bytes(&b_bytes, false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let pa_refresh = lru_cas.publish_bytes(&a_bytes, false).unwrap();
+        assert_eq!(pa_refresh.state, CasPublishState::DedupAlreadyImmutable);
+
+        let stats = lru_cas.prune(4096).unwrap();
+        assert_eq!(stats.removed_blobs, 1);
+        assert!(lru_cas.object_path(&pa.sha256).exists(), "refreshed A must survive");
+        assert!(!lru_cas.object_path(&pb.sha256).exists(), "stale B must be evicted");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&lru_dir);
     }
 
     #[test]

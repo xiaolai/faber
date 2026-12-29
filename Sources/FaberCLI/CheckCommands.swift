@@ -327,7 +327,7 @@ enum CheckCommands {
         }
 
         let targets = resolveTargets(baseDir: baseDir, explicitPlatform: command.platform)
-        let conformanceBin = resolveConformanceBin(baseDir: baseDir)
+        let conformanceBin = resolveConformanceBin()
         let auditEnv: [String: String] = conformanceBin.map { ["FABER_CONFORMANCE_BIN": $0] } ?? [:]
         let bridge = UnifiedAuditBridge()
         var staticResults: [UnifiedAuditReceipt] = []
@@ -629,16 +629,50 @@ enum CheckCommands {
         return trimmed
     }
 
-    /// Resolves `faber-conformance` once per `faber check` invocation so Python skips Cargo lookup.
-    static func resolveConformanceBin(
-        baseDir: URL? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String? {
-        let fm = FileManager.default
-        if let envBin = environment["FABER_CONFORMANCE_BIN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !envBin.isEmpty, fm.isExecutableFile(atPath: envBin) {
-            return URL(fileURLWithPath: envBin).standardizedFileURL.path
+    // Keep in sync with conformance/core_adapter.py and core/conformance/src/main.rs.
+    static let expectedConformanceProtocol = 18
+
+    private struct ConformanceProtocolReply: Decodable {
+        let protocolVersion: Int
+        enum CodingKeys: String, CodingKey {
+            case protocolVersion = "protocol"
         }
+    }
+
+    static func isCompatibleConformanceBin(_ path: String) -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: path) else { return false }
+        guard let res = try? SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: path),
+            arguments: ["protocol", "--json"],
+            timeout: 3.0
+        ), res.succeeded,
+           let reply = try? JSONDecoder().decode(ConformanceProtocolReply.self, from: res.stdout) else {
+            return false
+        }
+        return reply.protocolVersion == expectedConformanceProtocol
+    }
+
+    /// Resolves a protocol-compatible `faber-conformance` strictly from Faber's own
+    /// installation/checkout locations (never from the audited target repository).
+    static func resolveConformanceBin(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        profile: FaberRuntimeProfile = .current
+    ) -> String? {
+        if let envBin = environment["FABER_CONFORMANCE_BIN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envBin.isEmpty {
+            let expanded = URL(fileURLWithPath: envBin).standardizedFileURL.path
+            if isCompatibleConformanceBin(expanded) {
+                return expanded
+            }
+            // Fall through to compatible Faber-owned helpers if explicit env binary is stale/missing.
+        }
+
+        let helperNames = profile.isDev
+            ? ["faber-conformance-dev", "faber-conformance"]
+            : ["faber-conformance"]
+        let appBundles = profile.isDev
+            ? ["Faber Dev.app", "Faber.app"]
+            : ["Faber.app"]
 
         var candidates: [URL] = []
         var exeURLs: [URL] = []
@@ -651,29 +685,37 @@ enum CheckCommands {
         for exe in exeURLs {
             let binDir = exe.deletingLastPathComponent()
             let parentDir = binDir.deletingLastPathComponent()
-            candidates.append(binDir.appendingPathComponent("faber-conformance"))
-            candidates.append(binDir.appendingPathComponent("faber-conformance-dev"))
-            candidates.append(parentDir.appendingPathComponent("Helpers/faber-conformance"))
-            candidates.append(parentDir.appendingPathComponent("Helpers/faber-conformance-dev"))
+            for name in helperNames {
+                candidates.append(binDir.appendingPathComponent(name))
+                candidates.append(parentDir.appendingPathComponent("Helpers/\(name)"))
+            }
         }
 
         let localBin = FaberEnvironment.systemHomeDirectory.appendingPathComponent(".local/bin", isDirectory: true)
-        candidates.append(localBin.appendingPathComponent("faber-conformance"))
-        candidates.append(localBin.appendingPathComponent("faber-conformance-dev"))
-
-        if let baseDir {
-            candidates.append(baseDir.appendingPathComponent("core/target/release/faber-conformance"))
-            candidates.append(baseDir.appendingPathComponent("core/target/debug/faber-conformance"))
+        for name in helperNames {
+            candidates.append(localBin.appendingPathComponent(name))
         }
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL
-        candidates.append(cwd.appendingPathComponent("core/target/release/faber-conformance"))
-        candidates.append(cwd.appendingPathComponent("core/target/debug/faber-conformance"))
+
+        for bundle in appBundles {
+            for name in helperNames {
+                candidates.append(URL(fileURLWithPath: "/Applications/\(bundle)/Contents/Helpers/\(name)"))
+                candidates.append(FaberEnvironment.userApplicationsDirectory.appendingPathComponent("\(bundle)/Contents/Helpers/\(name)"))
+            }
+        }
+
+        // Faber's own checkout root derived from #filePath (never cwd or audited target repo).
+        let faberRepoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        candidates.append(faberRepoRoot.appendingPathComponent("core/target/release/faber-conformance"))
+        candidates.append(faberRepoRoot.appendingPathComponent("core/target/debug/faber-conformance"))
 
         var seen = Set<String>()
         for candidate in candidates {
             let path = candidate.standardizedFileURL.path
             guard seen.insert(path).inserted else { continue }
-            if fm.isExecutableFile(atPath: path) {
+            if isCompatibleConformanceBin(path) {
                 return path
             }
         }

@@ -307,6 +307,14 @@ public final class MediaHub: Sendable {
                 effectiveShmRef = nil
             default: return
             }
+            if let channel = shmChannel {
+                if let newRef = effectiveShmRef, newRef.sha256Bytes != previous?.shmRef?.sha256Bytes {
+                    channel.pin(newRef.sha256Bytes)
+                }
+                if let oldRef = previous?.shmRef, oldRef.sha256Bytes != effectiveShmRef?.sha256Bytes {
+                    channel.unpin(oldRef.sha256Bytes)
+                }
+            }
             state.streams[header.sessionHash] = Stream(
                 generation: header.generation,
                 seq: header.seq,
@@ -322,32 +330,37 @@ public final class MediaHub: Sendable {
 
     public func end(session: String) {
         let hash = MediaFrameHeader.sessionHash(session)
-        state.withLock { state in
-            state.streams[hash] = nil
+        let releasedDigest: [UInt8]? = state.withLock { state in
+            let removed = state.streams.removeValue(forKey: hash)
             for (token, subscriber) in state.subscriptions where subscriber.hash == hash {
                 state.cancelExpiry(token)
                 state.subscriptions.removeValue(forKey: token)?.close()
             }
+            return removed?.shmRef?.sha256Bytes
+        }
+        if let releasedDigest {
+            shmChannel?.unpin(releasedDigest)
         }
         scheduleShmPrune()
     }
 
-    /// Gently prunes `review-shm` on a background utility queue (coalesced so concurrent calls collapse).
+    /// Gently prunes `review-shm` on a background utility queue (coalesced so concurrent calls collapse),
+    /// protecting every digest currently retained by active `MediaHub` streams.
     public func scheduleShmPrune(maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes) {
         guard let channel = shmChannel else { return }
-        let shouldStart = state.withLock { state -> Bool in
-            guard !state.pruneInFlight else { return false }
+        let protectedDigests: [[UInt8]]? = state.withLock { state in
+            guard !state.pruneInFlight else { return nil }
             state.pruneInFlight = true
-            return true
+            return state.streams.values.compactMap { $0.shmRef?.sha256Bytes }
         }
-        guard shouldStart else { return }
+        guard let protectedDigests else { return }
         let logsDir = self.logsDirectory
         DispatchQueue.global(qos: .utility).async { [weak self] in
             defer {
                 self?.state.withLock { $0.pruneInFlight = false }
             }
             do {
-                let reclaimed = try channel.prune(maxBytes: maxBytes)
+                let reclaimed = try channel.prune(maxBytes: maxBytes, protectedDigests: protectedDigests)
                 if reclaimed > 0 {
                     FaberErrorLog.log(
                         level: .info,
@@ -434,7 +447,7 @@ public final class MediaHub: Sendable {
     }
 
     func stop() {
-        state.withLock { state in
+        let releasedDigests: [[UInt8]] = state.withLock { state in
             for timer in state.expiryTimers.values { timer.cancel() }
             state.expiryTimers.removeAll()
             for subscriber in state.subscriptions.values { subscriber.close() }
@@ -442,7 +455,14 @@ public final class MediaHub: Sendable {
             for socket in state.listeners.values { socket.close() }
             state.listeners.removeAll()
             state.overlays.removeAll()
+            let digests = state.streams.values.compactMap { $0.shmRef?.sha256Bytes }
             state.streams.removeAll()
+            return digests
+        }
+        if let channel = shmChannel {
+            for digest in releasedDigests {
+                channel.unpin(digest)
+            }
         }
     }
 }

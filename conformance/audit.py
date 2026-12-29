@@ -398,6 +398,8 @@ def run_unified_audit(
     skip_surface_coverage: bool = False,
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
+    if skip_surface_coverage and require_full:
+        raise ValueError("--skip-surface-coverage cannot be combined with --require-full")
     if static is None:
         static = not rubric
     platform = platform_key(platform)
@@ -475,6 +477,38 @@ def run_unified_audit(
 
         root = resolved if resolved.is_dir() else resolved.parent
         allowlist = _load_allowlist(root, allowlist_path)
+        resolved_source_paths: List[Path] = []
+        if source_paths:
+            for sp in source_paths:
+                sp_path = sp if sp.is_absolute() else (root / sp)
+                sp_resolved = sp_path.resolve()
+                if sp_resolved.exists():
+                    resolved_source_paths.append(sp_resolved)
+            if allowlist_path is None:
+                seen_allow = {
+                    (e.get("_scope_dir"), e.get("rule"), e.get("path", ""), e.get("justification"))
+                    for e in allowlist
+                }
+                for sp_resolved in resolved_source_paths:
+                    if not sp_resolved.is_dir() or sp_resolved == root.resolve():
+                        continue
+                    sub_cand = sp_resolved / "faber.allowlist.json"
+                    if not sub_cand.is_file():
+                        continue
+                    try:
+                        sub_data = json.loads(sub_cand.read_text(encoding="utf-8"))
+                        sub_raw = sub_data.get("allow", []) if isinstance(sub_data, dict) else []
+                        for e in sub_raw:
+                            if not isinstance(e, dict) or not e.get("rule") or not e.get("justification"):
+                                continue
+                            copied = dict(e)
+                            copied["_scope_dir"] = str(sp_resolved)
+                            key = (copied["_scope_dir"], copied.get("rule"), copied.get("path", ""), copied.get("justification"))
+                            if key not in seen_allow:
+                                seen_allow.add(key)
+                                allowlist.append(copied)
+                    except Exception:
+                        pass
         changed_paths: Optional[Set[Path]] = None
         if changed_only:
             changed_paths = _get_git_changed_files(root, git_ref=git_ref)
@@ -482,17 +516,20 @@ def run_unified_audit(
         allowed_exts = PLATFORM_EXTENSIONS.get(platform)
         raw_static: List[Finding] = []
         if platform in ("windows", "macos", "linux"):
-            raw_static.extend(_check_repo_level_guards(resolved, changed_paths=changed_paths))
+            guard_roots = resolved_source_paths if source_paths else [resolved]
+            seen_guard_keys: Set[tuple[str, str, int, str]] = set()
+            for guard_root in guard_roots:
+                for gf in _check_repo_level_guards(guard_root, changed_paths=changed_paths):
+                    gkey = (gf.rule_id, gf.path or "", int(gf.line or 0), gf.message)
+                    if gkey not in seen_guard_keys:
+                        seen_guard_keys.add(gkey)
+                        raw_static.append(gf)
 
         files: List[Path]
         if source_paths:
             seen_files: Set[Path] = set()
             collected: List[Path] = []
-            for sp in source_paths:
-                sp_path = sp if sp.is_absolute() else (root / sp)
-                sp_resolved = sp_path.resolve()
-                if not sp_resolved.exists():
-                    continue
+            for sp_resolved in resolved_source_paths:
                 for candidate in _collect_source_files(sp_resolved, changed_paths=changed_paths):
                     key = candidate.resolve()
                     if key not in seen_files:
@@ -1009,6 +1046,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--project-rules", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
+
+    if args.skip_surface_coverage and args.require_full:
+        parser.error("--skip-surface-coverage cannot be combined with --require-full")
+        return EXIT_USAGE
 
     implicit = not (args.static or args.live or args.rubric)
     run_static = args.static or (implicit and args.target is not None)

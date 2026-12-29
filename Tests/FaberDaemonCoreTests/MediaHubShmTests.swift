@@ -128,5 +128,38 @@ struct MediaHubShmTests {
         #expect(hub.pendingExpiryTimerCount == 1)
         hub.end(session: sessionID)
         #expect(hub.pendingExpiryTimerCount == 0)
+
+        // stop() also cancels any pending expiry timers and releases stream pins.
+        _ = try hub.subscribe(session: "sess-stop", generation: 1, maxFps: 10)
+        #expect(hub.pendingExpiryTimerCount == 1)
+        hub.stop()
+        #expect(hub.pendingExpiryTimerCount == 0)
+
+        // Active stream blob is pinned against prune(maxBytes: 0) until end(session:) releases it.
+        // Use generation 3 (strictly above generation 2 from settledHeader) to satisfy monotonic SPSC ring.
+        let pinnedHeader = try MediaFrameHeader(
+            codec: .png,
+            captureKind: .sampledPreview,
+            flags: [.keyframe],
+            sessionHash: MediaFrameHeader.sessionHash("sess-pinned"),
+            generation: 3,
+            seq: 3,
+            ptsNs: 300,
+            width: 800,
+            height: 600,
+            payloadLen: UInt32(previewPayload.count)
+        )
+        try hub.publish(MediaFrame(header: pinnedHeader, payload: previewPayload))
+        let pinnedRef = try #require(hub.shmFrameRef(session: "sess-pinned", generation: 3))
+        _ = try channel.prune(maxBytes: 0)
+        let stillReadable = try hub.readShmFrame(session: "sess-pinned", generation: 3)
+        #expect(stillReadable == previewPayload)
+
+        hub.end(session: "sess-pinned")
+        let reclaimed = try channel.prune(maxBytes: 0)
+        #expect(reclaimed >= UInt64(previewPayload.count))
+        #expect(throws: ReviewShmError.self) {
+            _ = try channel.readFullFrame(ref: pinnedRef, verifyDigest: false)
+        }
     }
 }

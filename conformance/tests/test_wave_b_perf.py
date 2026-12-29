@@ -153,3 +153,63 @@ def test_zero_home_drift_stat_fast_path_and_change_detection(tmp_path: Path, mon
     after_del = mod.snapshot(tmp_path, previous=after_add)
     assert ".faber/new.txt" not in after_del
     assert time.time() > 0
+
+
+def test_audit_source_paths_preserves_child_allowlist_and_scopes_guards(tmp_path: Path) -> None:
+    import json
+    import pytest
+
+    web_dir = tmp_path / "web"
+    other_dir = tmp_path / "ignored-desktop"
+    web_dir.mkdir()
+    other_dir.mkdir()
+    (web_dir / "faber.allowlist.json").write_text(
+        json.dumps({"allow": [{"rule": "TOK-001", "path": "index.css", "justification": "child waiver"}]}),
+        encoding="utf-8",
+    )
+    (web_dir / "index.css").write_text("body { padding: 13px; }\n", encoding="utf-8")
+    # Unrelated sibling desktop wrapper manifest must NOT fire when --source-paths scopes to web/.
+    (other_dir / "tauri.conf.json").write_text("{}", encoding="utf-8")
+
+    receipt = run_unified_audit(
+        target_path=tmp_path,
+        source_paths=[web_dir],
+        skip_surface_coverage=True,
+        platform="web",
+        static=True,
+    )
+    assert not any(f["ruleId"] == "SDK-004" for f in receipt["findings"])
+    assert any(s["ruleId"] == "TOK-001" and s["reason"] == "faber.allowlist.json" for s in receipt["suppressed"])
+
+    # Scoped desktop guard on ignored_desktop does fire SDK-004 when selected,
+    # and does NOT fire when only web/ is selected.
+    mac_dir = tmp_path / "mac-app"
+    mac_dir.mkdir()
+    (mac_dir / "App.swift").write_text("import SwiftUI\nstruct AppView: View { var body: some View { Text(\"ok\") } }\n", encoding="utf-8")
+    mac_receipt = run_unified_audit(
+        target_path=tmp_path,
+        source_paths=[mac_dir],
+        skip_surface_coverage=True,
+        platform="macos",
+        static=True,
+    )
+    assert not any(f["ruleId"] == "SDK-004" for f in mac_receipt["findings"])
+
+    # --skip-surface-coverage + --require-full must fail closed.
+    with pytest.raises(ValueError, match="skip-surface-coverage"):
+        run_unified_audit(
+            target_path=tmp_path,
+            skip_surface_coverage=True,
+            require_full=True,
+            platform="web",
+            static=True,
+        )
+    with pytest.raises(SystemExit) as exc:
+        audit_main([
+            "--target", str(tmp_path),
+            "--skip-surface-coverage",
+            "--require-full",
+            "--platform", "web",
+            "--static",
+        ])
+    assert exc.value.code == 2

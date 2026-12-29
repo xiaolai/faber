@@ -60,9 +60,9 @@
     "sha256": "46df025d0079c3a05cba8b4ed89135beb8ea89a489337497a85487bfd89797e6"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "Batches multiple sourcePaths per platform into a single audit.py call with --skip-surface-coverage and resolves FABER_CONFORMANCE_BIN once per check (Wave B, #3619).",
+    "reason": "Resolves protocol-checked faber-conformance strictly from Faber-owned paths (never target/cwd repo), honoring dev profile (Wave B R1 fix, #3619).",
     "role": "adapter",
-    "sha256": "334707eaa9f3e48a6ab2e24b881c87d2f53023f1e2438ca83b42b35239072ebb"
+    "sha256": "0096c078c82d6eb78e16c05af488d444752a32772b0afbd570248ab0132148fa"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
@@ -585,9 +585,9 @@
     "sha256": "7875ee17cab212640d6e5f9388230a3d3b632a648151805cc61ae8f7887eeea8"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
-    "reason": "Uses ephemeral non-fsync no-.b3t CAS writes for .sampledPreview frames, cancels DispatchWorkItem expiry timers on attach/detach/end/stop, and coalesces background shm prune (Wave B, #3619).",
+    "reason": "Pins active stream shmFrameRef digests in CasStore, unpins on replace/end/stop, and passes active protectedDigests to background prune (Wave B R1 fix, #3619).",
     "role": "adapter",
-    "sha256": "a0b6f7026d72fc8d3d76d671648980dc172b8f0a2185226bd55cdc1c4c8e79ff"
+    "sha256": "3450ffb576c1b4c91a69f2fde97100d3cf1ea443549916ad25405d14fb086bd8"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
     "reason": "Detaches verified physical mobile sessions without shutdown (#3182).",
@@ -1665,9 +1665,9 @@
     "sha256": "47e8f0bb584cbb0389313942c91d5baf45c83b04c10204d262e628911d58ad17"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "Sets explicit bootTimeoutSeconds/defaultWatchTimeout launch timeouts on startEmulator and WatchSession (Wave B, #3619).",
+    "reason": "Passes remaining bootTimeoutSeconds deadline to hdc list targets poll probes and keeps WatchSession active for owned emulator lifetime (Wave B R1 fix, #3619).",
     "role": "adapter",
-    "sha256": "7c32ec05b20239c9acdcf6b14ae90bbc37a72c71a7cfa0be7893baf9183f605d"
+    "sha256": "b715d5923365cbff18c4411b3a76ca2eed8e9ac9fbbbe1c5445fa3dbcd81cf54"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; enforces `faber_t2_authority_eval_v1` op 0 for host-window AX access (no sticky metadata fallback) and fail-closed physical device discovery. iOS adapter forwarding validated launchArgs via devicectl -- args on physical devices and failing closed on unforwarded simulator startup (#3478).",
@@ -1950,9 +1950,9 @@
     "sha256": "757779659aea52041d154a1f97664d26ccd4c279347c4e5c099ac51b82fcc008"
   },
   "Sources/FaberRuntime/ReviewShmChannel.swift": {
-    "reason": "Exposes durable flag on publishFrame (via faber_shm_cas_publish_frame_ext_v1) plus configuredMaxBytes and prune(maxBytes:) wrappers (Wave B, #3619).",
+    "reason": "Adds pin/unpin and protectedDigests pruning wrappers over additive faber_shm_cas_* C-ABI entrypoints (Wave B R1 fix, #3619).",
     "role": "adapter",
-    "sha256": "02e9e23a66fc84647e9c07523650368d583afa84a5d3f7a42142694e9ca15a29"
+    "sha256": "db6305f27f761c5abe53888abd887a73e54eb6edd2c26d0e88f6ebe5e5c6491c"
   },
   "Sources/FaberRuntime/RouteManifest.swift": {
     "reason": "Decodes routes and templates and binds URL, deep link, identifier and graph edge checks to Rust. Deduplicate and replace existing fixture/theme query items in resolveDeepLink while preserving order and fragment (#3232).",
@@ -2090,9 +2090,9 @@
     "sha256": "a856cafc1a12224944fdd44d8c8319fe554803bf4b7d6c1f6fa682d890a997f1"
   },
   "Sources/FaberShm/include/FaberShm.h": {
-    "reason": "Declares additive faber_shm_cas_publish_frame_ext_v1, faber_shm_cas_default_max_bytes_v1, and faber_shm_cas_prune_v1 C-ABI entrypoints (Wave B, #3619).",
+    "reason": "Declares faber_shm_cas_pin_v1, faber_shm_cas_unpin_v1, and faber_shm_cas_prune_protected_v1 (Wave B R1 fix, #3619).",
     "role": "contract",
-    "sha256": "98a754827b8529a3832749e060e6a9dda1768be478418f71203676d9dc46fcc7"
+    "sha256": "84bbbf260adef8c4118aff1e536cbde5f924ae588082bcb3bcf774d0a724a216"
   },
   "Sources/FaberSpecEngine/FaberSpecRegistry.swift": {
     "reason": "Native resource reader and typed record lookup. Rust checks registry membership, masks and archive selection.",
@@ -2265,9 +2265,9 @@
     "sha256": "c6fa30bf81baa585b27f85c478a10414958118204053801a216ca6ee0df97177"
   },
   "conformance/audit.py": {
-    "reason": "Adds repeatable --source-paths and --skip-surface-coverage flags and reuses in-memory file source inside _scan_inline_allows (Wave B, #3619).",
+    "reason": "Merges per-source-path faber.allowlist.json, scopes repo-level desktop guards to source_paths, and rejects --skip-surface-coverage with --require-full (Wave B R1 fix, #3619).",
     "role": "adapter",
-    "sha256": "eec3717b5fbf0ce5dfb31307d6da1695ebafc954d719583bbb930b45067fda0f"
+    "sha256": "24a73f17c8c9bf7a8cf01e16ff25266e9cb8e46c18529947b27f9d2b7363599b"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

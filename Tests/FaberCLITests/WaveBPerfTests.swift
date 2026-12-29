@@ -1,35 +1,60 @@
 @testable import FaberCLI
 import FaberConformance
 import FaberDaemonCore
+import FaberProtocol
 import Foundation
 import Testing
 
 @Suite("Wave B: faber check batching & FABER_CONFORMANCE_BIN propagation")
 struct WaveBCheckPerfTests {
-    @Test("resolveConformanceBin honors FABER_CONFORMANCE_BIN and falls back to prebuilt core/target binaries")
-    func resolveConformanceBinPrecedence() throws {
+    private static func makeFakeConformanceBin(at url: URL, protocolVersion: Int) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "protocol" ] && [ "$2" = "--json" ]; then
+          printf '{"protocol":%d}\\n' \(protocolVersion)
+          exit 0
+        fi
+        exit 0
+        """
+        try Data(script.utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    @Test("resolveConformanceBin checks protocol compatibility, honors dev profile, and never trusts target repos")
+    func resolveConformanceBinPrecedenceAndSecurity() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-wb-bin-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-        let fakeEnvBin = root.appendingPathComponent("custom-conformance")
-        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: fakeEnvBin)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeEnvBin.path)
-
-        let resolvedEnv = CheckCommands.resolveConformanceBin(
-            baseDir: root,
-            environment: ["FABER_CONFORMANCE_BIN": fakeEnvBin.path]
+        // 1. Compatible explicit FABER_CONFORMANCE_BIN resolves to the exact fixture path.
+        let goodEnvBin = root.appendingPathComponent("good-conformance")
+        try Self.makeFakeConformanceBin(at: goodEnvBin, protocolVersion: CheckCommands.expectedConformanceProtocol)
+        let resolvedGood = CheckCommands.resolveConformanceBin(
+            environment: ["FABER_CONFORMANCE_BIN": goodEnvBin.path],
+            profile: .stable
         )
-        #expect(resolvedEnv == fakeEnvBin.standardizedFileURL.path)
+        #expect(resolvedGood == goodEnvBin.standardizedFileURL.path)
 
-        let releaseBin = root.appendingPathComponent("core/target/release/faber-conformance")
-        try FileManager.default.createDirectory(at: releaseBin.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: releaseBin)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: releaseBin.path)
+        // 2. Stale explicit FABER_CONFORMANCE_BIN is rejected (never returned).
+        let staleEnvBin = root.appendingPathComponent("stale-conformance")
+        try Self.makeFakeConformanceBin(at: staleEnvBin, protocolVersion: 1)
+        let resolvedStale = CheckCommands.resolveConformanceBin(
+            environment: ["FABER_CONFORMANCE_BIN": staleEnvBin.path],
+            profile: .stable
+        )
+        #expect(resolvedStale != staleEnvBin.standardizedFileURL.path)
 
-        let resolvedRelease = CheckCommands.resolveConformanceBin(baseDir: root, environment: [:])
-        #expect(resolvedRelease != nil)
+        // 3. Untrusted target repo `core/target/release/faber-conformance` is never selected.
+        let untrustedRepo = root.appendingPathComponent("untrusted-target-repo", isDirectory: true)
+        let untrustedBin = untrustedRepo.appendingPathComponent("core/target/release/faber-conformance")
+        try Self.makeFakeConformanceBin(at: untrustedBin, protocolVersion: CheckCommands.expectedConformanceProtocol)
+        let prevCwd = FileManager.default.currentDirectoryPath
+        FileManager.default.changeCurrentDirectoryPath(untrustedRepo.path)
+        defer { FileManager.default.changeCurrentDirectoryPath(prevCwd) }
+        let resolvedFromCwd = CheckCommands.resolveConformanceBin(environment: [:], profile: .stable)
+        #expect(resolvedFromCwd != untrustedBin.standardizedFileURL.path)
     }
 
     @Test("CheckCommands batches multiple sourcePaths for the same platform into one static receipt")
@@ -74,9 +99,10 @@ struct WaveBCheckPerfTests {
                 json: true
             ))
             let receipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(out.stdout.utf8))
-            #expect(receipt.staticResults.count == 1)
-            #expect(receipt.staticResults[0].platform == "macos")
-            #expect(receipt.staticResults[0].summary.filesScanned == 2)
+            try #require(receipt.staticResults.count == 1)
+            let first = try #require(receipt.staticResults.first)
+            #expect(first.platform == "macos")
+            #expect(first.summary.filesScanned == 2)
         }
     }
 }

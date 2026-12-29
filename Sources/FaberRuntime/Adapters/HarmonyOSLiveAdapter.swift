@@ -234,7 +234,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             ? startup.launchedProcessIdentifier.map { pid in
                 HarmonyOSWindowHider.WatchSession(
                     pid: pid,
-                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
+                    timeout: nil,
                     keepWatching: true,
                     onOutcome: { outcome in
                         guard outcome.isFailure else { return }
@@ -636,13 +636,17 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     }
 
     public func buildHDCCommand(target: String?, args: [String], host: String?) throws -> RuntimeCommandSpec {
+        try buildHDCCommand(target: target, args: args, host: host, timeout: nil)
+    }
+
+    func buildHDCCommand(target: String?, args: [String], host: String?, timeout: TimeInterval?) throws -> RuntimeCommandSpec {
         var fullArgs: [String] = []
         if let target, !target.isEmpty {
             let safeTarget = try RuntimeInputSanitizer.validateDeviceIdentifier(target)
             fullArgs += ["-t", safeTarget]
         }
         fullArgs.append(contentsOf: args)
-        let local = RuntimeCommandSpec(executable: tool("hdc", host: host), arguments: fullArgs)
+        let local = RuntimeCommandSpec(executable: tool("hdc", host: host), arguments: fullArgs, timeout: timeout)
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
@@ -1309,24 +1313,30 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     }
 
     private func pollForHDCTarget(host: String?, expected: String) -> String? {
+        let deadline = Date().addingTimeInterval(bootTimeoutSeconds)
         func candidate() -> String? {
-            discoverHDCTargets(host: host).contains(expected) ? expected : nil
+            let remaining = max(0.05, deadline.timeIntervalSinceNow)
+            return discoverHDCTargets(host: host, timeout: remaining).contains(expected) ? expected : nil
         }
         if let target = candidate() { return target }
         guard emulatorBootWaitMilliseconds > 0 else {
             return nil
         }
-        let deadline = Date().addingTimeInterval(bootTimeoutSeconds)
         while Date() < deadline {
             Thread.sleep(forTimeInterval: Double(bootPollIntervalMilliseconds) / 1000.0)
+            if Date() >= deadline { break }
             if let target = candidate() { return target }
         }
         return nil
     }
 
     public func discoverHDCTargets(host: String?) -> [String] {
+        discoverHDCTargets(host: host, timeout: nil)
+    }
+
+    func discoverHDCTargets(host: String?, timeout: TimeInterval?) -> [String] {
         do {
-            let spec = try buildHDCCommand(target: nil, args: ["list", "targets"], host: host)
+            let spec = try buildHDCCommand(target: nil, args: ["list", "targets"], host: host, timeout: timeout)
             let out = try executor.execute(spec)
             guard out.exitCode == 0 else { return [] }
             return Self.parseHDCTargets(out.stdoutString)

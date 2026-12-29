@@ -414,12 +414,45 @@ public final class ReviewShmChannel: @unchecked Sendable {
         )
     }
 
-    /// Prunes oldest unpinned `sha256/*` blobs and matching `.b3t` sidecars down to `maxBytes`.
+    /// Pins `sha256Bytes` (32 bytes) so CAS GC never evicts its blob or `.b3t` sidecar.
+    public func pin(_ sha256Bytes: [UInt8]) {
+        guard sha256Bytes.count == 32 else { return }
+        _ = sha256Bytes.withUnsafeBufferPointer { ptr in
+            faber_shm_cas_pin_v1(cas, ptr.baseAddress)
+        }
+    }
+
+    /// Releases one pin reference on `sha256Bytes` (32 bytes).
+    public func unpin(_ sha256Bytes: [UInt8]) {
+        guard sha256Bytes.count == 32 else { return }
+        _ = sha256Bytes.withUnsafeBufferPointer { ptr in
+            faber_shm_cas_unpin_v1(cas, ptr.baseAddress)
+        }
+    }
+
+    /// Prunes oldest unpinned `sha256/*` blobs and matching `.b3t` sidecars down to `maxBytes`,
+    /// preserving both internal `pin()` entries and `protectedDigests`.
     /// Returns the number of reclaimed bytes.
     @discardableResult
-    public func prune(maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes) throws -> UInt64 {
+    public func prune(
+        maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes,
+        protectedDigests: [[UInt8]] = []
+    ) throws -> UInt64 {
+        let validDigests = protectedDigests.filter { $0.count == 32 }
+        var packed = [UInt8]()
+        packed.reserveCapacity(validDigests.count * 32)
+        for digest in validDigests {
+            packed.append(contentsOf: digest)
+        }
         var reclaimed: UInt64 = 0
-        let rc = faber_shm_cas_prune_v1(cas, maxBytes, &reclaimed)
+        let rc: Int32
+        if packed.isEmpty {
+            rc = faber_shm_cas_prune_v1(cas, maxBytes, &reclaimed)
+        } else {
+            rc = packed.withUnsafeBufferPointer { ptr in
+                faber_shm_cas_prune_protected_v1(cas, maxBytes, ptr.baseAddress, validDigests.count, &reclaimed)
+            }
+        }
         guard rc == 0 else {
             throw ReviewShmError.readFailed(rc)
         }

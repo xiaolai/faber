@@ -104,9 +104,18 @@ int32_t faber_shm_cas_publish_frame_ext_v1(
     uint8_t *out_dedup
 );
 uint64_t faber_shm_cas_default_max_bytes_v1(void);
+int32_t faber_shm_cas_pin_v1(const FaberShmCas *cas, const uint8_t *sha256);
+int32_t faber_shm_cas_unpin_v1(const FaberShmCas *cas, const uint8_t *sha256);
 int32_t faber_shm_cas_prune_v1(
     const FaberShmCas *cas,
     uint64_t max_bytes,
+    uint64_t *out_reclaimed_bytes
+);
+int32_t faber_shm_cas_prune_protected_v1(
+    const FaberShmCas *cas,
+    uint64_t max_bytes,
+    const uint8_t *protected_shas,
+    size_t protected_count,
     uint64_t *out_reclaimed_bytes
 );
 int32_t faber_shm_cas_read_range_v1(

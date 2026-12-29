@@ -20,6 +20,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Build faber-conformance helper
+        run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
+
       - name: Check the installed macOS SDK and SwiftUI interface
         id: harvest
         run: |

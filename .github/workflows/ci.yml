@@ -69,5 +69,8 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install pytest
 
+      - name: Build faber-conformance helper
+        run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
+
       - name: Run conformance test suite
         run: pytest conformance/tests -q

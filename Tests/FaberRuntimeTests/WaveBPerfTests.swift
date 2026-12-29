@@ -21,13 +21,17 @@ struct WaveBRuntimePerfTests {
         let isImplemented: Bool = true
         private let delaySeconds: TimeInterval
         private let recorded = Mutex<[String]>([])
+        private let globalTracker: ConcurrencyTracker
+        private let platformInFlight = Mutex<(current: Int, max: Int)>((0, 0))
 
-        init(platform: LivePlatform, delaySeconds: TimeInterval) {
+        init(platform: LivePlatform, delaySeconds: TimeInterval, globalTracker: ConcurrencyTracker) {
             self.platform = platform
             self.delaySeconds = delaySeconds
+            self.globalTracker = globalTracker
         }
 
         var recordedPaths: [String] { recorded.withLock { $0 } }
+        var maxPerPlatformConcurrency: Int { platformInFlight.withLock { $0.max } }
 
         func probe(host: String?) -> LiveCapabilityStatus {
             LiveCapabilityStatus(
@@ -71,6 +75,15 @@ struct WaveBRuntimePerfTests {
         }
 
         func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+            globalTracker.enter()
+            platformInFlight.withLock {
+                $0.current += 1
+                if $0.current > $0.max { $0.max = $0.current }
+            }
+            defer {
+                platformInFlight.withLock { $0.current -= 1 }
+                globalTracker.leave()
+            }
             if delaySeconds > 0 {
                 Thread.sleep(forTimeInterval: delaySeconds)
             }
@@ -85,6 +98,20 @@ struct WaveBRuntimePerfTests {
         }
     }
 
+    private final class ConcurrencyTracker: Sendable {
+        private let state = Mutex<(current: Int, max: Int)>((0, 0))
+        var maxConcurrent: Int { state.withLock { $0.max } }
+        func enter() {
+            state.withLock {
+                $0.current += 1
+                if $0.current > $0.max { $0.max = $0.current }
+            }
+        }
+        func leave() {
+            state.withLock { $0.current -= 1 }
+        }
+    }
+
     @Test("CaptureMatrixRunner parallelizes across platforms while preserving deterministic output order")
     func parallelPlatformsPreserveDeterministicOrder() throws {
         let tmp = FileManager.default.temporaryDirectory
@@ -92,8 +119,9 @@ struct WaveBRuntimePerfTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 
-        let webAdapter = StubAdapter(platform: .web, delaySeconds: 0.08)
-        let androidAdapter = StubAdapter(platform: .android, delaySeconds: 0.01)
+        let tracker = ConcurrencyTracker()
+        let webAdapter = StubAdapter(platform: .web, delaySeconds: 0.08, globalTracker: tracker)
+        let androidAdapter = StubAdapter(platform: .android, delaySeconds: 0.08, globalTracker: tracker)
         let runnerRegistry = RunnerProfileRegistry(configURL: tmp.appendingPathComponent("runners.json"))
         let store = LiveSessionStore(sessionsFileURL: tmp.appendingPathComponent("sessions.json"), runnerRegistry: runnerRegistry)
         let wall = LiveWallStateStore(fileURL: tmp.appendingPathComponent("wall.json"))
@@ -140,9 +168,12 @@ struct WaveBRuntimePerfTests {
             "android/settings/light",
             "android/settings/dark",
         ])
-        // Each platform executed its own 4 cells serially without dropping any frame.
+        // Each platform executed its own 4 cells serially while platforms overlapped concurrently.
         #expect(webAdapter.recordedPaths.count == 4)
         #expect(androidAdapter.recordedPaths.count == 4)
+        #expect(tracker.maxConcurrent >= 2)
+        #expect(webAdapter.maxPerPlatformConcurrency == 1)
+        #expect(androidAdapter.maxPerPlatformConcurrency == 1)
     }
 
     @Test("AppleNativeAuditDriver excludes heavy build artifacts and streams tar to stdout")

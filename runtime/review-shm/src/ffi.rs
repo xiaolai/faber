@@ -321,6 +321,46 @@ pub extern "C" fn faber_shm_cas_default_max_bytes_v1() -> u64 {
     configured_max_bytes()
 }
 
+/// Pins `sha256` (32 bytes) so CAS GC will not evict its blob or `.b3t` sidecar.
+///
+/// # Safety
+/// `cas` and `sha256` must be valid non-null pointers.
+#[no_mangle]
+pub unsafe extern "C" fn faber_shm_cas_pin_v1(
+    cas: *const FaberShmCas,
+    sha256: *const u8,
+) -> i32 {
+    if cas.is_null() || sha256.is_null() {
+        return FABER_SHM_ERR_NULL;
+    }
+    catch_ffi(|| {
+        let mut digest = [0u8; 32];
+        digest.copy_from_slice(slice::from_raw_parts(sha256, 32));
+        (&*cas).store.pin(&digest);
+        0
+    })
+}
+
+/// Releases one pin reference on `sha256` (32 bytes).
+///
+/// # Safety
+/// `cas` and `sha256` must be valid non-null pointers.
+#[no_mangle]
+pub unsafe extern "C" fn faber_shm_cas_unpin_v1(
+    cas: *const FaberShmCas,
+    sha256: *const u8,
+) -> i32 {
+    if cas.is_null() || sha256.is_null() {
+        return FABER_SHM_ERR_NULL;
+    }
+    catch_ffi(|| {
+        let mut digest = [0u8; 32];
+        digest.copy_from_slice(slice::from_raw_parts(sha256, 32));
+        (&*cas).store.unpin(&digest);
+        0
+    })
+}
+
 /// Prunes oldest unpinned `sha256/*` blobs and matching `.b3t` sidecars down to `max_bytes`.
 /// Writes reclaimed bytes to `out_reclaimed_bytes` when non-null. Returns `0` on success.
 ///
@@ -332,11 +372,43 @@ pub unsafe extern "C" fn faber_shm_cas_prune_v1(
     max_bytes: u64,
     out_reclaimed_bytes: *mut u64,
 ) -> i32 {
-    if cas.is_null() {
+    faber_shm_cas_prune_protected_v1(cas, max_bytes, std::ptr::null(), 0, out_reclaimed_bytes)
+}
+
+/// Prunes oldest unpinned blobs while protecting both internal pins and `protected_count`
+/// packed 32-byte SHA-256 digests (`protected_shas[0 .. protected_count * 32]`).
+///
+/// # Safety
+/// `cas` must be non-null; if `protected_count > 0`, `protected_shas` must be valid for
+/// `protected_count * 32` bytes; `out_reclaimed_bytes` may be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn faber_shm_cas_prune_protected_v1(
+    cas: *const FaberShmCas,
+    max_bytes: u64,
+    protected_shas: *const u8,
+    protected_count: usize,
+    out_reclaimed_bytes: *mut u64,
+) -> i32 {
+    if cas.is_null() || (protected_count > 0 && protected_shas.is_null()) {
         return FABER_SHM_ERR_NULL;
     }
+    let Some(byte_len) = protected_count.checked_mul(32) else {
+        return FABER_SHM_ERR_BOUNDS;
+    };
+    if byte_len > isize::MAX as usize {
+        return FABER_SHM_ERR_BOUNDS;
+    }
     catch_ffi(|| {
-        let stats = match (&*cas).store.prune(max_bytes) {
+        let mut protected = Vec::with_capacity(protected_count);
+        if protected_count > 0 {
+            let raw = slice::from_raw_parts(protected_shas, byte_len);
+            for chunk in raw.chunks_exact(32) {
+                let mut d = [0u8; 32];
+                d.copy_from_slice(chunk);
+                protected.push(d);
+            }
+        }
+        let stats = match (&*cas).store.prune_with_protected(max_bytes, &protected) {
             Ok(s) => s,
             Err(_) => return FABER_SHM_ERR_IO,
         };
