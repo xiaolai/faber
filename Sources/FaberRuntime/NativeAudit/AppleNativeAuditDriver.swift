@@ -25,7 +25,90 @@ public enum AppleNativeAuditDriver {
         public let schemeHint: String?
     }
 
+    public static let remoteSyncExcludes: [String] = [
+        ".git",
+        ".build",
+        "node_modules",
+        ".faber",
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.mobileprovision",
+        "*secret*",
+    ]
+
     private static let safeHostRegex = #"^[A-Za-z0-9][A-Za-z0-9._@-]*$"#
+
+    public static func tarSyncArguments(localRoot: URL, archivePath: String) -> [String] {
+        remoteSyncExcludes.map { "--exclude=\($0)" } + ["-czf", archivePath, "-C", localRoot.path, "."]
+    }
+
+    public static func selectIOSSimulatorUDID(fromSimctlJSON data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
+        else {
+            return nil
+        }
+        var bootedUDID: String?
+        var fallbackUDID: String?
+        for runtime in devicesByRuntime.keys.sorted().reversed() {
+            guard runtime.localizedCaseInsensitiveContains("iOS") else { continue }
+            for device in devicesByRuntime[runtime] ?? [] {
+                let available = (device["isAvailable"] as? Bool) ?? false
+                guard available, let udid = device["udid"] as? String, !udid.isEmpty else { continue }
+                let state = (device["state"] as? String) ?? ""
+                let name = (device["name"] as? String) ?? ""
+                if state == "Booted" {
+                    bootedUDID = udid
+                    break
+                }
+                if fallbackUDID == nil && name.localizedCaseInsensitiveContains("iPhone") {
+                    fallbackUDID = udid
+                } else if fallbackUDID == nil {
+                    fallbackUDID = udid
+                }
+            }
+            if bootedUDID != nil { break }
+        }
+        return bootedUDID ?? fallbackUDID
+    }
+
+    public static func countExecutedTests(in xcodebuildOutput: String) -> Int {
+        if xcodebuildOutput.range(of: #"Test Case '.*testAccessibilityAudit(?:\(\))?\]?' (?:passed|failed)"#, options: .regularExpression) != nil {
+            return max(1, xcodebuildOutput.components(separatedBy: "testAccessibilityAudit").count - 1)
+        }
+        var maxExecuted = 0
+        let ns = xcodebuildOutput as NSString
+        guard let re = try? NSRegularExpression(pattern: #"Executed (\d+) tests?"#) else {
+            return 0
+        }
+        let matches = re.matches(in: xcodebuildOutput, range: NSRange(location: 0, length: ns.length))
+        for m in matches {
+            if let num = Int(ns.substring(with: m.range(at: 1))) {
+                maxExecuted = max(maxExecuted, num)
+            }
+        }
+        return maxExecuted
+    }
+
+    public static func extractAXSnapshotAttachments(from output: String) -> [SemanticTreeDocument] {
+        var docs: [SemanticTreeDocument] = []
+        let decoder = JSONDecoder()
+        for rawLine in output.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("FABER_AX_SNAPSHOT_JSON:") else { continue }
+            let jsonText = String(line.dropFirst("FABER_AX_SNAPSHOT_JSON:".count)).trimmingCharacters(in: .whitespaces)
+            guard let data = jsonText.data(using: .utf8),
+                  let doc = try? decoder.decode(SemanticTreeDocument.self, from: data)
+            else {
+                continue
+            }
+            docs.append(doc)
+        }
+        return docs
+    }
 
     public static func isValidSSHHost(_ host: String) -> Bool {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,6 +294,18 @@ public enum AppleNativeAuditDriver {
         }
 
         if !hasXcodeUITestContainer {
+            // Do NOT run `swift build` on an `.xcodeproj`/`.xcworkspace` lacking UI test targets; report honest UNMEASURED.
+            if discovered.xcodeWorkspace != nil || discovered.xcodeProject != nil {
+                return NativeAuditResult(
+                    platform: normalizedPlatform,
+                    status: "UNMEASURED",
+                    reason: "XCODE_UITEST_TARGET_REQUIRED",
+                    exitCode: 0,
+                    detail: "Remote host \(remoteHost) ready (\(probeResult.summary)). Xcode container found (\(discovered.xcodeWorkspace ?? discovered.xcodeProject ?? "")), but no FaberAuditUITests target file was discovered.",
+                    remediation: "Add a UI Testing target containing FaberAuditUITests.swift to run XCUIApplication.performAccessibilityAudit(for: .all) on \(remoteHost).",
+                    runnerHost: remoteHost
+                )
+            }
             // Honest SwiftPM shell compile verification on the remote Mac mini
             let buildCheck = runRemoteCommand(
                 host: remoteHost,
@@ -267,7 +362,26 @@ public enum AppleNativeAuditDriver {
             containerName = discovered.xcodeProject ?? ""
         }
         let scheme = discovered.schemeHint ?? "App"
-        let destination = normalizedPlatform == "macos" ? "platform=macOS" : "generic/platform=iOS Simulator"
+        let destination: String
+        if normalizedPlatform == "macos" {
+            destination = "platform=macOS"
+        } else {
+            let simctl = runRemoteCommand(host: remoteHost, command: "xcrun simctl list devices available -j", timeout: 20)
+            guard simctl.exitCode == 0, !simctl.timedOut,
+                  let udid = selectIOSSimulatorUDID(fromSimctlJSON: simctl.stdout)
+            else {
+                return NativeAuditResult(
+                    platform: normalizedPlatform,
+                    status: "UNMEASURED",
+                    reason: "NO_IOS_SIMULATOR",
+                    exitCode: 0,
+                    detail: "No available/booted iOS simulator UDID discovered on \(remoteHost).",
+                    remediation: "Create/install an iOS simulator runtime on \(remoteHost) and retry `faber check --native --host \(remoteHost)`.",
+                    runnerHost: remoteHost
+                )
+            }
+            destination = "id=\(udid)"
+        }
         let cmd = [
             "cd \(shellQuote(remoteDir))",
             "xcodebuild test \(containerFlag) \(shellQuote(containerName)) -scheme \(shellQuote(scheme)) -destination \(shellQuote(destination)) -only-testing:FaberAuditUITests -resultBundlePath \(shellQuote(remoteDir + "/audit.xcresult"))",
@@ -276,6 +390,7 @@ public enum AppleNativeAuditDriver {
         let testRun = runRemoteCommand(host: remoteHost, command: cmd, timeout: 300)
         let combined = [testRun.stdoutString, testRun.stderrString].joined(separator: "\n")
         let parsedFindings = parseXcodeAuditOutput(combined)
+        let executedTests = countExecutedTests(in: combined)
 
         if testRun.timedOut {
             return NativeAuditResult(
@@ -302,18 +417,81 @@ public enum AppleNativeAuditDriver {
             )
         }
 
+        if executedTests == 0 && parsedFindings.isEmpty {
+            return NativeAuditResult(
+                platform: normalizedPlatform,
+                status: "UNMEASURED",
+                reason: "ZERO_TESTS_EXECUTED",
+                exitCode: 0,
+                detail: "xcodebuild exited 0 on \(remoteHost), but no testAccessibilityAudit test case actually executed.",
+                remediation: "Ensure scheme '\(scheme)' enables test target 'FaberAuditUITests' with testAccessibilityAudit().",
+                runnerHost: remoteHost
+            )
+        }
+
+        let axAttachments = extractAXSnapshotAttachments(from: combined)
+        var snapshotRecords: [NativeAuditSnapshotRecord] = []
+        var anySnapshotUpdated = false
+        if updateSnapshots && axAttachments.isEmpty {
+            return NativeAuditResult(
+                platform: normalizedPlatform,
+                status: "UNMEASURED",
+                reason: "SNAPSHOT_ATTACHMENT_MISSING",
+                exitCode: 0,
+                detail: "xcodebuild executed \(executedTests) test(s) on \(remoteHost), but emitted no FABER_AX_SNAPSHOT_JSON attachments to update snapshots.",
+                remediation: "Emit `FABER_AX_SNAPSHOT_JSON:<json>` from FaberAuditUITests to record `.faber/snapshots/\(normalizedPlatform)/**/*.tree.yaml`.",
+                runnerHost: remoteHost,
+                findings: parsedFindings,
+                cellsMeasured: executedTests
+            )
+        }
+        for doc in axAttachments {
+            let route = doc.route ?? "home"
+            let state = doc.state ?? "default"
+            let snapURL = SemanticTreeSnapshot.snapshotURL(
+                projectRoot: root,
+                platform: normalizedPlatform,
+                route: route,
+                state: state
+            )
+            let yaml = SemanticTreeSnapshot.emitYAML(doc)
+            if updateSnapshots {
+                try? FileManager.default.createDirectory(at: snapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? yaml.write(to: snapURL, atomically: true, encoding: .utf8)
+                anySnapshotUpdated = true
+                snapshotRecords.append(NativeAuditSnapshotRecord(
+                    cellId: "\(route)-\(state)",
+                    route: route,
+                    state: state,
+                    status: "UPDATED",
+                    updated: true,
+                    path: snapURL.path
+                ))
+            } else {
+                snapshotRecords.append(NativeAuditSnapshotRecord(
+                    cellId: "\(route)-\(state)",
+                    route: route,
+                    state: state,
+                    status: FileManager.default.fileExists(atPath: snapURL.path) ? "PASS" : "MISSING_BASELINE",
+                    updated: false,
+                    path: snapURL.path
+                ))
+            }
+        }
+
         let hasFailure = testRun.exitCode != 0 || !parsedFindings.isEmpty
-        let snapshotNote = updateSnapshots ? " (--update-snapshots requested; AX snapshot export requires test attachment JSON)" : ""
         return NativeAuditResult(
             platform: normalizedPlatform,
             status: hasFailure ? "FAIL" : "PASS",
             reason: hasFailure ? "FINDINGS" : "OK",
             exitCode: hasFailure ? 1 : 0,
-            detail: "Executed remote xcodebuild accessibility audit on \(remoteHost) (\(probeResult.summary)); findings=\(parsedFindings.count)\(snapshotNote).",
+            detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=\(parsedFindings.count), snapshotsUpdated=\(anySnapshotUpdated).",
             remediation: hasFailure ? "Resolve the measured native-apple accessibility audit findings above." : "",
             runnerHost: remoteHost,
+            snapshotUpdated: anySnapshotUpdated,
+            snapshots: snapshotRecords,
             findings: parsedFindings,
-            cellsMeasured: hasFailure ? max(1, parsedFindings.count) : 1
+            cellsMeasured: executedTests
         )
     }
 
@@ -404,7 +582,7 @@ public enum AppleNativeAuditDriver {
 
         guard let tarResult = try? SafeSubprocess.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["--exclude=.git", "--exclude=.build", "--exclude=node_modules", "-czf", tempArchive.path, "-C", localRoot.path, "."],
+            arguments: tarSyncArguments(localRoot: localRoot, archivePath: tempArchive.path),
             timeout: 60
         ), tarResult.exitCode == 0, !tarResult.timedOut else {
             return false

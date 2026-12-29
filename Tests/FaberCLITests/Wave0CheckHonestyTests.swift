@@ -1,6 +1,7 @@
 import FaberConformance
 import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -189,6 +190,49 @@ struct Wave0CheckHonestyTests {
         #expect(receipt.nativeResults.count == 1)
         #expect(receipt.nativeResults[0].status == "UNMEASURED")
         #expect(["APPLE_PROJECT_MISSING", "NO_ISOLATED_RUNNER", "REMOTE_UNREACHABLE", "REMOTE_XCODE_MISSING"].contains(receipt.nativeResults[0].reason))
+    }
+
+    @Test("CheckCommands.foldNativeResults enforces --strict, rejects zero-cell FAIL as FULL, and reports NATIVE_ONLY_PARTIAL")
+    func foldNativeResultsHonestyContracts() throws {
+        let warningFinding = UnifiedAuditFinding(
+            ruleId: "AXE-color-contrast",
+            source: "native-web",
+            tier: "runtime",
+            severity: "warning",
+            confidence: "measured",
+            message: "Moderate contrast warning"
+        )
+        let warnResult = NativeAuditResult(
+            platform: "web",
+            status: "PASS",
+            reason: "OK",
+            exitCode: 0,
+            detail: "1 cell",
+            findings: [warningFinding],
+            cellsMeasured: 1
+        )
+        let nonStrict = CheckCommands.foldNativeResults([warnResult], strict: false, staticExecuted: false, assetsMeasured: false)
+        #expect(nonStrict.hadFail == false)
+        #expect(nonStrict.nativeAllMeasured == true)
+        #expect(nonStrict.coverageStatus == "NATIVE_ONLY_PARTIAL")
+
+        let strictFold = CheckCommands.foldNativeResults([warnResult], strict: true, staticExecuted: true, assetsMeasured: true)
+        #expect(strictFold.hadFail == true)
+        #expect(strictFold.nativeResults[0].status == "FAIL")
+        #expect(strictFold.nativeResults[0].reason == "STRICT_WARNINGS")
+
+        let zeroCellFail = NativeAuditResult(
+            platform: "web",
+            status: "FAIL",
+            reason: "FINDINGS",
+            exitCode: 1,
+            detail: "0 measured cells",
+            cellsMeasured: 0
+        )
+        let zeroFold = CheckCommands.foldNativeResults([zeroCellFail], strict: false, staticExecuted: true, assetsMeasured: true)
+        #expect(zeroFold.hadFail == true)
+        #expect(zeroFold.nativeAllMeasured == false)
+        #expect(zeroFold.coverageStatus != "FULL")
     }
 
     @Test("CLIParser parses faber audit --max-suppressions and --require-full")

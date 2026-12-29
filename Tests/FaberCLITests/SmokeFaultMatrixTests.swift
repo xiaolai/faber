@@ -27,16 +27,19 @@ struct SmokeFaultMatrixTests {
         #expect(MCPServer.toolDefinitions().count == 20)
     }
 
-    @Test("faber smoke --behavioral-parity --json reports 10/10 pilots, 5/5 FAIL, 5/5 INCONCLUSIVE while keeping 19 enabled MCP tools")
+    @Test("faber smoke --behavioral-parity --json labels synthetic fixtures SYNTHETIC_ONLY (non-certifying)")
     func behavioralParityCLIGate() throws {
         let output = CLIRunner.run(arguments: ["smoke", "--behavioral-parity", "--json"])
-        #expect(output.exitCode == 0, "Expected exit 0, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
+        #expect(output.exitCode == 3, "Expected non-certifying exit 3, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
 
         let report = try JSONDecoder().decode(SmokeFaultMatrix.Report.self, from: Data(output.stdout.utf8))
-        #expect(report.ok == true)
-        #expect(report.verdict == .pass)
+        #expect(report.ok == false)
+        #expect(report.verdict == .inconclusive)
         #expect(report.behavioralParityRequested == true)
+        #expect(report.behavioralParityStatus == "SYNTHETIC_ONLY")
         let bp = try #require(report.behavioralParity)
+        #expect(bp.mode == "SYNTHETIC_FIXTURE_ONLY")
+        #expect(bp.verifiedForProduction == false)
         #expect(bp.ok == true)
         #expect(bp.pilotPassedCount == 10)
         #expect(bp.pilotTotalRuns == 10)
@@ -47,7 +50,7 @@ struct SmokeFaultMatrixTests {
         #expect(bp.exactClassificationCount == 10)
         #expect(bp.falseGreenCount == 0)
         #expect(bp.misclassifiedInfraCount == 0)
-        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
+        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == true)
     }
 
     @Test("faber smoke --parity --fault-matrix --json executes full parity chain, 6 taxonomy gates, 18 fault paths, and 14 runtime faults")
@@ -101,14 +104,15 @@ struct SmokeFaultMatrixTests {
         #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
     }
 
-    @Test("faber smoke --fault-matrix --behavioral-parity --json enforces real 10-fault empirical gate (5/5 FAIL, 5/5 INCONCLUSIVE)")
+    @Test("faber smoke --fault-matrix --behavioral-parity --json enforces real 10-fault empirical gate and marks synthetic parity SYNTHETIC_ONLY")
     func empirical10FaultInjectionGate() throws {
         let output = CLIRunner.run(arguments: ["smoke", "--fault-matrix", "--behavioral-parity", "--json"])
-        #expect(output.exitCode == 0, "Expected exit 0, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
+        #expect(output.exitCode == 3, "Expected non-certifying exit 3, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
 
         let report = try JSONDecoder().decode(SmokeFaultMatrix.Report.self, from: Data(output.stdout.utf8))
-        #expect(report.ok == true)
-        #expect(report.verdict == .pass)
+        #expect(report.ok == false)
+        #expect(report.verdict == .inconclusive)
+        #expect(report.behavioralParityStatus == "SYNTHETIC_ONLY")
         #expect(report.statusTaxonomyChecks.count == 6)
         #expect(report.faultScenarios.count == 18)
         #expect(report.runtimeFaultChecks.count == 14)
@@ -136,13 +140,15 @@ struct SmokeFaultMatrixTests {
             #expect(c.ok == true)
         }
 
-        // Verify behavioralParity remains intact alongside empiricalFaultGate
+        // Verify behavioralParity remains intact alongside empiricalFaultGate (explicitly non-certifying)
         let bp = try #require(report.behavioralParity)
+        #expect(bp.mode == "SYNTHETIC_FIXTURE_ONLY")
+        #expect(bp.verifiedForProduction == false)
         #expect(bp.ok == true)
         #expect(bp.pilotPassedCount == 10)
         #expect(bp.appFaultFailCount == 5)
         #expect(bp.infraFaultInconclusiveCount == 5)
-        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
+        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == true)
     }
 
     @Test("Mutating or inverting any single empirical fault verdict flips precisionRecallPass and Report.ok to false")

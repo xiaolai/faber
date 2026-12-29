@@ -29,6 +29,7 @@ public struct NativeAuditResult: Codable, Equatable, Sendable {
     public let detail: String
     public let remediation: String
     public let axeStatus: String?
+    public let detectorsStatus: String?
     public let runnerHost: String?
     public let snapshotUpdated: Bool
     public let snapshots: [NativeAuditSnapshotRecord]
@@ -36,7 +37,7 @@ public struct NativeAuditResult: Codable, Equatable, Sendable {
     public let cellsMeasured: Int
 
     public var isMeasured: Bool {
-        status == "PASS" || status == "FAIL"
+        (status == "PASS" || status == "FAIL") && cellsMeasured > 0
     }
 
     public init(
@@ -47,6 +48,7 @@ public struct NativeAuditResult: Codable, Equatable, Sendable {
         detail: String,
         remediation: String = "",
         axeStatus: String? = nil,
+        detectorsStatus: String? = nil,
         runnerHost: String? = nil,
         snapshotUpdated: Bool = false,
         snapshots: [NativeAuditSnapshotRecord] = [],
@@ -60,6 +62,7 @@ public struct NativeAuditResult: Codable, Equatable, Sendable {
         self.detail = detail
         self.remediation = remediation
         self.axeStatus = axeStatus
+        self.detectorsStatus = detectorsStatus
         self.runnerHost = runnerHost
         self.snapshotUpdated = snapshotUpdated
         self.snapshots = snapshots
@@ -77,6 +80,7 @@ public enum WebNativeAuditDriver {
         let reason: String
         let exitCode: Int
         let axeStatus: String?
+        let detectorsStatus: String?
         let snapshotUpdated: Bool?
         let snapshots: [NativeAuditSnapshotRecord]?
         let findings: [UnifiedAuditFinding]?
@@ -86,6 +90,8 @@ public enum WebNativeAuditDriver {
 
         struct CellStub: Decodable {
             let cellId: String?
+            let axeStatus: String?
+            let snapshotStatus: String?
         }
     }
 
@@ -154,6 +160,9 @@ public enum WebNativeAuditDriver {
             )
         }
 
+        let measuredCells = (decoded.cells ?? []).filter {
+            $0.snapshotStatus != "INFRA_ERROR"
+        }.count
         return NativeAuditResult(
             platform: decoded.platform,
             status: decoded.status,
@@ -162,11 +171,12 @@ public enum WebNativeAuditDriver {
             detail: decoded.detail,
             remediation: decoded.remediation ?? "",
             axeStatus: decoded.axeStatus,
+            detectorsStatus: decoded.detectorsStatus,
             runnerHost: "local-loopback",
             snapshotUpdated: decoded.snapshotUpdated ?? false,
             snapshots: decoded.snapshots ?? [],
             findings: decoded.findings ?? [],
-            cellsMeasured: decoded.cells?.count ?? 0
+            cellsMeasured: measuredCells
         )
     }
 }

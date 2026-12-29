@@ -60,9 +60,9 @@
     "sha256": "b46f5baa26f4f3c89ca95ceb8c831c6ad7008a7a5d313315496490b321a7080c"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "Dispatches faber check --native to WebNativeAuditDriver and AppleNativeAuditDriver, threads --host and --update-snapshots, and computes honest FULL/PARTIAL coverage (#3530).",
+    "reason": "Dispatches faber check --native with foldNativeResults enforcing --strict on measured warnings, rejecting zero-cell FAIL as FULL, and reporting NATIVE_ONLY_PARTIAL / ASSETS_AND_NATIVE_PARTIAL (#3530).",
     "role": "adapter",
-    "sha256": "cd67a681394c1ff9291853a0116d81191888c697cce702e43f3c82eb9a5ca3de"
+    "sha256": "3393a1b5167bd78e337396fd468d4364f36c15ac672e7c1fd6ffa1bd0ecf9721"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
@@ -265,9 +265,9 @@
     "sha256": "69eb7275a93c5ec39de4172e368ce4f2e0dfe8ea59616ffba07ad4ed53cf5a69"
   },
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
-    "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, runtime fault checks backed by Rust C-ABI reducers, and the empirical 10-fault gate rollup (#3329).",
+    "reason": "Retires synthetic pilot_journeys.json from certifying CLI PASS; reports non-certifying SYNTHETIC_ONLY (inconclusive/exit 3) when verifiedForProduction is false (#3530).",
     "role": "adapter",
-    "sha256": "8f6c03ef82300b5cbfab9ed857815860f86307983ac2cc19ee3d0462359578a5"
+    "sha256": "d468ecca62827e28ec99c1d2715e6159a3dcc5b58cbd59abd2ea68cb0fc64d67"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
@@ -1700,9 +1700,9 @@
     "sha256": "827d1fa16ed483336cfcfe7e531c7600d3820bfe0af17c1fc74b30f143b95de6"
   },
   "Sources/FaberRuntime/BehavioralParityHarness.swift": {
-    "reason": "Tags synthetic pilot_journeys runs SYNTHETIC_FIXTURE_ONLY (verifiedForProduction=false) and evaluates real-app journey transcripts against parsed BehavioralContract invariants via T2-1 Rust kernel (#3530).",
+    "reason": "Tags synthetic pilot_journeys runs SYNTHETIC_FIXTURE_ONLY (verifiedForProduction=false) and enforces oracle class, state transition, and >=2 platform coverage for real contract observations (#3530).",
     "role": "adapter",
-    "sha256": "7eb58475ad765bb07f7e1b7ba78df73a84476619f4e8f0d1b003a9ad833cdb99"
+    "sha256": "a51febf5d2b45048030558d141920fef4e8b89a14a4a313c8931cd3440ec416c"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes. Threads explicit per-request allowHostWindow into MacOSLiveAdapter.capture (#3409).",
@@ -1845,14 +1845,14 @@
     "sha256": "6964ca5a5412b3693d7333590da0784b3f177b9a50bc6ff7e6de7ba25bd7c29e"
   },
   "Sources/FaberRuntime/NativeAudit/AppleNativeAuditDriver.swift": {
-    "reason": "Isolated remote Mac mini Apple native audit driver (SSH-validated, refuses active workstation hijack, syncs via temp tar + SafeSubprocess stdin, parses xcodebuild JSON audit issues) (#3530).",
+    "reason": "Isolated remote Mac mini Apple native audit driver with secret/env/.faber tar exclusions, concrete iOS simctl UDID resolution, honest UNMEASURED on missing UI test target or zero tests, and FABER_AX_SNAPSHOT_JSON snapshot handling (#3530).",
     "role": "adapter",
-    "sha256": "e1cadafac38ce9f63e69aad053ea69ecca56827e2680082786e56f78789d79d8"
+    "sha256": "dea4bd0534af4564d7774cf01a8d776630875ed7f32e6ece54db1cc030b397c6"
   },
   "Sources/FaberRuntime/NativeAudit/WebNativeAuditDriver.swift": {
-    "reason": "Thin SafeSubprocess wrapper over conformance/native_web_audit.py returning typed NativeAuditResult receipts with zero fake PASS (#3530).",
+    "reason": "Thin SafeSubprocess wrapper over conformance/native_web_audit.py surfacing detectorsStatus, excluding INFRA_ERROR cells from measured count, and requiring cellsMeasured > 0 for isMeasured (#3530).",
     "role": "adapter",
-    "sha256": "ba46fcc0c4957fbe7daf9f163941fb4da967672b4cba149580ec4363730da75b"
+    "sha256": "1e566417bf559eb3e083cae75f3f679511b5efdec58d5749144aa607a6bc1b27"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",
@@ -2230,9 +2230,9 @@
     "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Extracts Swift syntax, literals, call sites, sidebar-List chains, and project-declared token_prefixes for core source checks (#3524).",
+    "reason": "SwiftUI AST analyzer including cross-struct 1-hop SWIFT-SHEET-FRAME, SWIFT-NESTED-SCROLL-FORM, SWIFT-SEGMENTED-CONDITIONAL, and SWIFT-ICON-BUTTON-HELP rules (#3530).",
     "role": "adapter",
-    "sha256": "f4eb1c9e4bf2a1ad114dc1bedeee9d199510bc06211a1cb5aeecf0f9a977c2aa"
+    "sha256": "d0c9cdcf6a4796c42f45352a47b28c8bc750d0b260dccb00aa1dfc1e08d27096"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2255,9 +2255,9 @@
     "sha256": "11cd844def37b8ce04ca0b1e1aad7484c1477627cf2553cac45e8e17526d7d84"
   },
   "conformance/audit.py": {
-    "reason": "Collects findings, post-execution coverageStatus/unmeasuredTiers/coverage, faber.yaml suppressionBudget (incl. live-only), and formats Rust occurrence pairing, baseline, provenance, and severity decisions (#3524).",
+    "reason": "Unified HIG audit runner pre-scanning module Swift View structs for 1-hop cross-struct SwiftUI AST rules (#3530).",
     "role": "adapter",
-    "sha256": "1ee1994576a2ad82f6756f24e4acf4c62a95b5ba97ac7314f1aeec8fab5e6fe1"
+    "sha256": "00820c396405e7d3b430fe33b15742c2c9aa45371c80183346ecfdbb665d8ea5"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",
@@ -2350,9 +2350,9 @@
     "sha256": "f7dec141e14541c4d6d8cfe2320e50b43dbdb50aa943fca6f56a68e23cc4a48f"
   },
   "conformance/gate.py": {
-    "reason": "Collects source, faber.yaml token_prefixes, and git metadata and emits Rust scope, required proof, blocking, and tier outcomes (#3524).",
+    "reason": "Conformance gate pre-scanning module Swift View structs for 1-hop cross-struct SwiftUI AST rules (#3530).",
     "role": "adapter",
-    "sha256": "f42fdcf41d3cf0014e45147c98eef7f600a103d161755a3dd3eec4595927b753"
+    "sha256": "6c7b7c91b13ed287ab3089f0acf562fecbacb6601b27d70f494fc99e8ff363b6"
   },
   "conformance/geometry.py": {
     "reason": "Decodes measured geometry, walks the native tree and presents Rust eligibility and threshold flags.",
@@ -2360,9 +2360,9 @@
     "sha256": "5ae878a1948dd0ee62c677c497faa29a649bf52484e1224bc206870f77e53e0e"
   },
   "conformance/grader.py": {
-    "reason": "Image and tree measurements for Rust obstacle, contrast, combination, grading, and deterministic live visual/i18n detectors (#3530).",
+    "reason": "Image and tree measurements for Rust obstacle, contrast, combination, grading, and visibility-filtered live visual/i18n detectors (#3530).",
     "role": "adapter",
-    "sha256": "f329483f2642aa9026ddfa7aa8c8592288f0e9f1113bc0013fb8ec857116274e"
+    "sha256": "d4c2cf8117f68bebbc77bbd7490abfdd1194fd400deaade1a8cb0c768c127c17"
   },
   "conformance/guidelines.py": {
     "reason": "YAML extraction, pack catalog lookup and diagnostic rendering around the shared Rust identity and coverage decisions.",
@@ -2385,14 +2385,14 @@
     "sha256": "1e77bcdaae207417aee79cabe73cb19013ee23ab299d4ab8be5ec4e11ba25f39"
   },
   "conformance/live_visual_detectors.py": {
-    "reason": "Deterministic live pixel/geometry/i18n detectors (VIS-BLANK-TILE, VIS-ICON-GEOMETRY, I18N-UNTRANSLATED-ZH) returning measured GraderFinding records (#3530).",
+    "reason": "Deterministic live pixel/geometry/i18n detectors (VIS-BLANK-TILE, VIS-ICON-GEOMETRY w/ UNMEASURED, I18N-UNTRANSLATED-ZH w/ DOM tags, VIS-FLOATING-SIDEBAR, VIS-DUPLICATE-EMPTY-STATE, VIS-JUMPING-ACTION) with hidden-container exclusion (#3530).",
     "role": "adapter",
-    "sha256": "23a73ef93efa1f79bd3a4410f81b5d53c886d0df285fb98b3dab801f310c6eb3"
+    "sha256": "175d7bba5db7391ae214d2524adbe7ae8a5e95ae6e6ea58a8259642586a3b8d3"
   },
   "conformance/native_web_audit.py": {
-    "reason": "Loopback-contained headless Playwright + axe-core web native audit driver with semantic tree snapshots and honest UNMEASURED reporting (#3530).",
+    "reason": "Loopback-contained headless Playwright + axe-core web native audit driver (platform=web resolution, HTTP >= 400 & ready-selector gating, ARIA_CAPTURE_FAILED, VIS-JUMPING-ACTION, honest detector UNMEASURED) (#3530).",
     "role": "adapter",
-    "sha256": "6af3dcb1b762a1e5a41e27fb340ede2036b9183d95610acf8c3068168c434eff"
+    "sha256": "61231ae442614dc153c1d3fc742f89245d88084144a04a8188d81ccb0370d2db"
   },
   "conformance/provenance.py": {
     "reason": "Walks files, hashes and translates YAML and lock records into Rust schema decisions and reports.",
@@ -2410,9 +2410,9 @@
     "sha256": "824adfddc0243e71186483421d0267c28993779a6f4368ac1514c44a87c6cd1d"
   },
   "conformance/rules.py": {
-    "reason": "Python rule data model and registry adapter for the Rust rule selections.",
+    "reason": "Rule catalog including Mochie cross-struct SwiftUI rules (SWIFT-SHEET-FRAME, SWIFT-NESTED-SCROLL-FORM, SWIFT-SEGMENTED-CONDITIONAL, SWIFT-ICON-BUTTON-HELP) (#3530).",
     "role": "adapter",
-    "sha256": "312aeca6c47b13ca3139f37249e5eb8cdde8122cf73ec7d392aea5cac7ce4883"
+    "sha256": "0fa0e9588c07f80af3c36728ddb4c29e1559f826e7173884682c1306802dd44f"
   },
   "conformance/runner.py": {
     "reason": "Dispatches the Rust phase sequence to native fixture, capture, evidence and reset operations, reporting Rust verdicts.",
@@ -2420,9 +2420,9 @@
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
   },
   "conformance/semantic_tree.py": {
-    "reason": "Stdlib-only cross-OS semantic tree normalizer (macOS AX + Playwright ariaSnapshot), canonical YAML emitter, and SEM-TREE-DIFF comparator (#3530).",
+    "reason": "Stdlib-only cross-OS semantic tree normalizer (toggleState, nativeId > volatile @e refs, parentRef hierarchy reconstruction), canonical YAML emitter, and SEM-TREE-DIFF comparator (#3530).",
     "role": "adapter",
-    "sha256": "6f6021e5836bdf808f1c20250b7c58e7ed3515d8421a2f9b91df2d2e01deaca9"
+    "sha256": "b9a95899cb1f335ba7f49e609661d66179556801668ec16b5be7b545de7e43a9"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

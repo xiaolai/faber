@@ -40,7 +40,7 @@ struct Wave2BehavioralParityTests {
             retry: nil
         )
 
-        let passReport = BehavioralParityHarness.evaluateRealContractObservations(
+        let singleWebReport = BehavioralParityHarness.evaluateRealContractObservations(
             contracts: contracts,
             observations: [
                 RealContractObservationRecord(
@@ -52,11 +52,83 @@ struct Wave2BehavioralParityTests {
             ],
             nowTs: 1000
         )
-        #expect(passReport.mode == "REAL_OBSERVATION")
-        #expect(passReport.verifiedForProduction == true)
-        #expect(passReport.passedCount == 1)
-        #expect(passReport.unknownContractIds.isEmpty)
-        #expect(!passReport.entries[0].sharedInvariants.isEmpty)
+        // Single fabricated web observation without state transition MUST NOT certify production
+        #expect(singleWebReport.mode == "REAL_OBSERVATION")
+        #expect(singleWebReport.verifiedForProduction == false)
+        #expect(singleWebReport.missingRequirements.contains("SINGLE_PLATFORM_ONLY"))
+        #expect(singleWebReport.missingRequirements.contains("MISSING_STATE_TRANSITION"))
+
+        // Oracle-class mismatch fails closed
+        let wrongOracleObs = BehavioralParityObservation(
+            identityMatch: true,
+            buildMatch: true,
+            seq: 12,
+            actionFence: 10,
+            payloadValid: true,
+            receiptValid: true,
+            clockValid: true,
+            expiresAt: 2000,
+            sourceClass: .appStateProbe,
+            observedValue: "selected:item-1",
+            primaryStatus: .pass,
+            independentSourceClass: .appStateProbe,
+            independentStatus: .pass,
+            independentValue: "selected:item-1"
+        )
+        let mismatchReport = BehavioralParityHarness.evaluateRealContractObservations(
+            contracts: contracts,
+            observations: [
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .web,
+                    expectedValue: "selected:item-1",
+                    observation: wrongOracleObs,
+                    beforeValue: "selected:none",
+                    afterValue: "selected:item-1"
+                ),
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .macos,
+                    expectedValue: "selected:item-1",
+                    observation: wrongOracleObs,
+                    beforeValue: "selected:none",
+                    afterValue: "selected:item-1"
+                ),
+            ],
+            nowTs: 1000
+        )
+        #expect(mismatchReport.verifiedForProduction == false)
+        #expect(mismatchReport.missingRequirements.contains("ORACLE_CLASS_MISMATCH"))
+
+        // Multi-platform transition observations matching contract oracle certify production
+        let verifiedReport = BehavioralParityHarness.evaluateRealContractObservations(
+            contracts: contracts,
+            observations: [
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .web,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:none",
+                    afterValue: "selected:item-1"
+                ),
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .macos,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:none",
+                    afterValue: "selected:item-1"
+                ),
+            ],
+            nowTs: 1000
+        )
+        #expect(verifiedReport.mode == "REAL_OBSERVATION")
+        #expect(verifiedReport.verifiedForProduction == true)
+        #expect(verifiedReport.passedCount == 2)
+        #expect(verifiedReport.missingRequirements.isEmpty)
+        #expect(verifiedReport.platformsCovered == ["macos", "web"])
+        #expect(!verifiedReport.entries[0].sharedInvariants.isEmpty)
 
         // Unknown contract ID must fail closed
         let unknownReport = BehavioralParityHarness.evaluateRealContractObservations(
@@ -66,7 +138,9 @@ struct Wave2BehavioralParityTests {
                     contractId: "does-not-exist",
                     platform: .macos,
                     expectedValue: "ok",
-                    observation: passingObs
+                    observation: passingObs,
+                    beforeValue: "a",
+                    afterValue: "b"
                 ),
             ],
             nowTs: 1000
@@ -74,6 +148,42 @@ struct Wave2BehavioralParityTests {
         #expect(unknownReport.verifiedForProduction == false)
         #expect(unknownReport.unknownContractIds == ["does-not-exist"])
         #expect(unknownReport.inconclusiveCount == 1)
+    }
+
+    @Test("AppleNativeAuditDriver excludes secrets in tar sync, resolves iOS simulator UDID, counts tests, and extracts AX attachments")
+    func appleTarExcludesSimctlTestsAndAXAttachments() throws {
+        let tarArgs = AppleNativeAuditDriver.tarSyncArguments(
+            localRoot: URL(fileURLWithPath: "/tmp/proj"),
+            archivePath: "/tmp/out.tar.gz"
+        )
+        for forbidden in [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.mobileprovision", "*secret*", ".faber"] {
+            #expect(tarArgs.contains("--exclude=\(forbidden)"))
+        }
+
+        let simctlJSON = """
+        {
+          "devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+              { "udid": "AAA-BOOTED", "name": "iPhone 17", "state": "Booted", "isAvailable": true },
+              { "udid": "BBB-SHUT", "name": "iPhone 17 Pro", "state": "Shutdown", "isAvailable": true }
+            ]
+          }
+        }
+        """
+        #expect(AppleNativeAuditDriver.selectIOSSimulatorUDID(fromSimctlJSON: Data(simctlJSON.utf8)) == "AAA-BOOTED")
+        let emptySimctl = #"{"devices":{}}"#
+        #expect(AppleNativeAuditDriver.selectIOSSimulatorUDID(fromSimctlJSON: Data(emptySimctl.utf8)) == nil)
+
+        #expect(AppleNativeAuditDriver.countExecutedTests(in: "Executed 0 tests, with 0 failures") == 0)
+        #expect(AppleNativeAuditDriver.countExecutedTests(in: "Test Case '-[FaberAuditUITests testAccessibilityAudit]' passed (1.23 seconds).") >= 1)
+
+        let axOutput = """
+        FABER_AX_SNAPSHOT_JSON:{"schemaVersion":"1.0","platform":"macos","route":"home","state":"populated-light-en","children":[{"role":"window","name":"Demo"}]}
+        """
+        let docs = AppleNativeAuditDriver.extractAXSnapshotAttachments(from: axOutput)
+        #expect(docs.count == 1)
+        #expect(docs[0].route == "home")
+        #expect(docs[0].children[0].role == "window")
     }
 
     @Test("AppleNativeAuditDriver refuses host hijack and validates SSH host values")

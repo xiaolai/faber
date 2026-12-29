@@ -101,6 +101,7 @@ struct SmokeFaultMatrix {
         let parityTransport: String?
         let parityHappyPath: WorkbenchSmoke.Report?
         let behavioralParity: BehavioralParityReport?
+        let behavioralParityStatus: String?
         let empiricalFaultGate: EmpiricalFaultGate?
         let statusTaxonomyChecks: [CaseResult]
         let faultScenarios: [CaseResult]
@@ -178,17 +179,35 @@ struct SmokeFaultMatrix {
                     + (wrongCodes.isEmpty ? "" : " mismatches=\(wrongCodes.joined(separator: ","))")
             ))
         }
+        let behavioralParityStatus: String?
         if let behavioralReport {
-            allCases.append(CaseResult(
-                index: allCases.count + 1,
-                id: "behavioral_parity_pilot_and_fault_injection",
-                name: "5 macOS+Android pilot journeys (10/10 PASS) and 10 fault-injection fixtures (5/5 FAIL, 5/5 INCONCLUSIVE)",
-                verdict: behavioralReport.ok ? .pass : .fail,
-                ok: behavioralReport.ok,
-                expectedFailureObserved: behavioralReport.appFaultFailCount == 5 && behavioralReport.infraFaultInconclusiveCount == 5,
-                errorCode: behavioralReport.ok ? nil : "BEHAVIORAL_PARITY_GATE_FAILED",
-                detail: "pilot=\(behavioralReport.pilotPassedCount)/\(behavioralReport.pilotTotalRuns) appFail=\(behavioralReport.appFaultFailCount)/\(behavioralReport.appFaultTotal) infraInc=\(behavioralReport.infraFaultInconclusiveCount)/\(behavioralReport.infraFaultTotal) exact=\(behavioralReport.exactClassificationCount)/\(behavioralReport.faultTotalCount) falseGreen=\(behavioralReport.falseGreenCount) misclassifiedInfra=\(behavioralReport.misclassifiedInfraCount)"
-            ))
+            if behavioralReport.verifiedForProduction {
+                behavioralParityStatus = "VERIFIED"
+                allCases.append(CaseResult(
+                    index: allCases.count + 1,
+                    id: "behavioral_parity_pilot_and_fault_injection",
+                    name: "5 macOS+Android pilot journeys (10/10 PASS) and 10 fault-injection fixtures (5/5 FAIL, 5/5 INCONCLUSIVE)",
+                    verdict: behavioralReport.ok ? .pass : .fail,
+                    ok: behavioralReport.ok,
+                    expectedFailureObserved: behavioralReport.appFaultFailCount == 5 && behavioralReport.infraFaultInconclusiveCount == 5,
+                    errorCode: behavioralReport.ok ? nil : "BEHAVIORAL_PARITY_GATE_FAILED",
+                    detail: "mode=\(behavioralReport.mode) pilot=\(behavioralReport.pilotPassedCount)/\(behavioralReport.pilotTotalRuns) appFail=\(behavioralReport.appFaultFailCount)/\(behavioralReport.appFaultTotal) infraInc=\(behavioralReport.infraFaultInconclusiveCount)/\(behavioralReport.infraFaultTotal) exact=\(behavioralReport.exactClassificationCount)/\(behavioralReport.faultTotalCount) falseGreen=\(behavioralReport.falseGreenCount) misclassifiedInfra=\(behavioralReport.misclassifiedInfraCount)"
+                ))
+            } else {
+                behavioralParityStatus = "SYNTHETIC_ONLY"
+                allCases.append(CaseResult(
+                    index: allCases.count + 1,
+                    id: "behavioral_parity_pilot_and_fault_injection",
+                    name: "Synthetic behavioral parity fixture check (non-certifying SYNTHETIC_ONLY)",
+                    verdict: behavioralReport.ok ? .inconclusive : .fail,
+                    ok: false,
+                    expectedFailureObserved: behavioralReport.appFaultFailCount == 5 && behavioralReport.infraFaultInconclusiveCount == 5,
+                    errorCode: behavioralReport.ok ? "SYNTHETIC_ONLY" : "BEHAVIORAL_PARITY_GATE_FAILED",
+                    detail: "SYNTHETIC_FIXTURE_ONLY (non-certifying; verifiedForProduction=false) pilot=\(behavioralReport.pilotPassedCount)/\(behavioralReport.pilotTotalRuns) appFail=\(behavioralReport.appFaultFailCount)/\(behavioralReport.appFaultTotal) infraInc=\(behavioralReport.infraFaultInconclusiveCount)/\(behavioralReport.infraFaultTotal) exact=\(behavioralReport.exactClassificationCount)/\(behavioralReport.faultTotalCount) falseGreen=\(behavioralReport.falseGreenCount) misclassifiedInfra=\(behavioralReport.misclassifiedInfraCount)"
+                ))
+            }
+        } else {
+            behavioralParityStatus = nil
         }
         let parityTransport = parity ? "daemon-unix-socket-in-memory-web" : nil
         if let parityReport {
@@ -213,14 +232,18 @@ struct SmokeFaultMatrix {
         let verdict: SmokeVerdict
         if !hasScope {
             verdict = .inconclusive
-        } else if failed > 0 {
-            verdict = .fail
-        } else if parity && parityReport?.verdict != .pass {
-            verdict = parityReport?.verdict ?? .inconclusive
         } else if behavioralParity && behavioralReport?.ok != true {
             verdict = .fail
         } else if let empiricalGate, !empiricalGate.precisionRecallPass {
             verdict = .fail
+        } else if allCases.contains(where: { $0.verdict == .fail }) {
+            verdict = .fail
+        } else if behavioralParity && behavioralReport?.verifiedForProduction != true {
+            verdict = .inconclusive
+        } else if failed > 0 {
+            verdict = .fail
+        } else if parity && parityReport?.verdict != .pass {
+            verdict = parityReport?.verdict ?? .inconclusive
         } else {
             verdict = .pass
         }
@@ -241,6 +264,7 @@ struct SmokeFaultMatrix {
             parityTransport: parityTransport,
             parityHappyPath: parityReport,
             behavioralParity: behavioralReport,
+            behavioralParityStatus: behavioralParityStatus,
             empiricalFaultGate: empiricalGate,
             statusTaxonomyChecks: taxonomyChecks,
             faultScenarios: scenarios,

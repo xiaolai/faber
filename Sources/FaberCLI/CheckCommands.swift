@@ -52,6 +52,7 @@ struct CheckNativeResult: Codable, Equatable, Sendable {
     let detail: String
     let remediation: String?
     let axeStatus: String?
+    let detectorsStatus: String?
     let runnerHost: String?
     let snapshotUpdated: Bool
     let snapshots: [NativeAuditSnapshotRecord]
@@ -65,6 +66,7 @@ struct CheckNativeResult: Codable, Equatable, Sendable {
         detail: String,
         remediation: String? = nil,
         axeStatus: String? = nil,
+        detectorsStatus: String? = nil,
         runnerHost: String? = nil,
         snapshotUpdated: Bool = false,
         snapshots: [NativeAuditSnapshotRecord] = [],
@@ -77,6 +79,7 @@ struct CheckNativeResult: Codable, Equatable, Sendable {
         self.detail = detail
         self.remediation = remediation
         self.axeStatus = axeStatus
+        self.detectorsStatus = detectorsStatus
         self.runnerHost = runnerHost
         self.snapshotUpdated = snapshotUpdated
         self.snapshots = snapshots
@@ -165,6 +168,92 @@ enum CheckCommands {
             strict: strict,
             json: json
         ))
+    }
+
+    static func foldNativeResults(
+        _ results: [NativeAuditResult],
+        strict: Bool,
+        staticExecuted: Bool,
+        assetsMeasured: Bool
+    ) -> (nativeResults: [CheckNativeResult], hadFail: Bool, hadInfra: Bool, nativeAllMeasured: Bool, coverageStatus: String, unmeasured: [String], remediation: [String]) {
+        var checkResults: [CheckNativeResult] = []
+        var hadFail = false
+        var hadInfra = false
+        var allMeasured = !results.isEmpty
+        var remediation: [String] = []
+
+        for result in results {
+            let strictWarningFail = strict && result.findings.contains {
+                $0.confidence == "measured" && $0.severity == "warning"
+            }
+            let effectiveStatus: String
+            let effectiveReason: String
+            if result.status == "FAIL" || result.exitCode == 1 || strictWarningFail {
+                effectiveStatus = "FAIL"
+                effectiveReason = strictWarningFail && result.status != "FAIL" ? "STRICT_WARNINGS" : result.reason
+                hadFail = true
+            } else if result.status == "INFRA_ERROR" || result.exitCode == 3 {
+                effectiveStatus = "INFRA_ERROR"
+                effectiveReason = result.reason
+                hadInfra = true
+            } else {
+                effectiveStatus = result.status
+                effectiveReason = result.reason
+            }
+            if !result.isMeasured {
+                allMeasured = false
+            }
+            if !result.remediation.isEmpty {
+                remediation.append("[\(result.platform):native] \(result.remediation)")
+            }
+            checkResults.append(CheckNativeResult(
+                platform: result.platform,
+                status: effectiveStatus,
+                reason: effectiveReason,
+                detail: result.detail,
+                remediation: result.remediation.isEmpty ? nil : result.remediation,
+                axeStatus: result.axeStatus,
+                detectorsStatus: result.detectorsStatus,
+                runnerHost: result.runnerHost,
+                snapshotUpdated: result.snapshotUpdated,
+                snapshots: result.snapshots,
+                findings: result.findings,
+                cellsMeasured: result.cellsMeasured
+            ))
+        }
+
+        var unmeasured = Set<String>()
+        if !staticExecuted {
+            unmeasured.insert("static")
+        }
+        if !assetsMeasured {
+            unmeasured.insert("assets")
+        }
+        if !allMeasured {
+            unmeasured.insert("runtime")
+            unmeasured.insert("native")
+        }
+
+        let coverageStatus: String
+        if staticExecuted && assetsMeasured && allMeasured {
+            coverageStatus = "FULL"
+        } else if staticExecuted && allMeasured {
+            coverageStatus = "STATIC_AND_NATIVE_PARTIAL"
+        } else if assetsMeasured && allMeasured {
+            coverageStatus = "ASSETS_AND_NATIVE_PARTIAL"
+        } else if allMeasured {
+            coverageStatus = "NATIVE_ONLY_PARTIAL"
+        } else if staticExecuted && assetsMeasured {
+            coverageStatus = "STATIC_AND_ASSETS_PARTIAL"
+        } else if staticExecuted {
+            coverageStatus = "STATIC_ONLY_PARTIAL"
+        } else if assetsMeasured {
+            coverageStatus = "ASSETS_ONLY_PARTIAL"
+        } else {
+            coverageStatus = "UNMEASURED"
+        }
+
+        return (checkResults, hadFail, hadInfra, allMeasured, coverageStatus, unmeasured.sorted(), remediation)
     }
 
     static func run(_ command: CheckCommand) -> CLIOutput {
@@ -345,9 +434,10 @@ enum CheckCommands {
 
         // Stage 3: Native OS Audits (Web headless Playwright/axe + Apple remote Mac mini XCUI)
         var nativeResults: [CheckNativeResult] = []
-        var nativeAllMeasured = false
+        let coverageStatus: String
+        let unmeasuredTiers: [String]
         if command.native {
-            var allMeasured = !targets.isEmpty
+            var rawNative: [NativeAuditResult] = []
             for (platform, _) in targets {
                 let result: NativeAuditResult
                 switch platform {
@@ -373,66 +463,37 @@ enum CheckCommands {
                         remediation: "Run 'faber matrix --json' or use Web/Apple native drivers."
                     )
                 }
-
-                if result.status == "FAIL" || result.exitCode == 1 {
-                    hadFail = true
-                } else if result.status == "INFRA_ERROR" || result.exitCode == 3 {
-                    hadInfra = true
-                }
-                if !result.isMeasured {
-                    allMeasured = false
-                }
-                if !result.remediation.isEmpty {
-                    remediation.append("[\(platform.rawValue):native] \(result.remediation)")
-                }
-                nativeResults.append(CheckNativeResult(
-                    platform: result.platform,
-                    status: result.status,
-                    reason: result.reason,
-                    detail: result.detail,
-                    remediation: result.remediation.isEmpty ? nil : result.remediation,
-                    axeStatus: result.axeStatus,
-                    runnerHost: result.runnerHost,
-                    snapshotUpdated: result.snapshotUpdated,
-                    snapshots: result.snapshots,
-                    findings: result.findings,
-                    cellsMeasured: result.cellsMeasured
-                ))
+                rawNative.append(result)
             }
-            nativeAllMeasured = allMeasured
-        }
-
-        if command.updateSnapshots && !command.native {
-            remediation.append("--update-snapshots updates .faber/snapshots/**/*.tree.yaml when combined with --native.")
-        }
-
-        var unmeasured = Set<String>()
-        if !staticExecuted {
-            unmeasured.insert("static")
-        }
-        if !assetsMeasured {
-            unmeasured.insert("assets")
-        }
-        if !command.native {
-            unmeasured.insert("runtime")
-        } else if !nativeAllMeasured {
-            unmeasured.insert("runtime")
-            unmeasured.insert("native")
-        }
-
-        let coverageStatus: String
-        if staticExecuted && assetsMeasured && nativeAllMeasured {
-            coverageStatus = "FULL"
-        } else if staticExecuted && nativeAllMeasured {
-            coverageStatus = "STATIC_AND_NATIVE_PARTIAL"
-        } else if staticExecuted && assetsMeasured {
-            coverageStatus = "STATIC_AND_ASSETS_PARTIAL"
-        } else if staticExecuted {
-            coverageStatus = "STATIC_ONLY_PARTIAL"
-        } else if assetsMeasured {
-            coverageStatus = "ASSETS_ONLY_PARTIAL"
+            let folded = foldNativeResults(
+                rawNative,
+                strict: command.strict,
+                staticExecuted: staticExecuted,
+                assetsMeasured: assetsMeasured
+            )
+            nativeResults = folded.nativeResults
+            if folded.hadFail { hadFail = true }
+            if folded.hadInfra { hadInfra = true }
+            remediation.append(contentsOf: folded.remediation)
+            coverageStatus = folded.coverageStatus
+            unmeasuredTiers = folded.unmeasured
         } else {
-            coverageStatus = "UNMEASURED"
+            if command.updateSnapshots {
+                remediation.append("--update-snapshots updates .faber/snapshots/**/*.tree.yaml when combined with --native.")
+            }
+            var unmeasured = Set<String>(["runtime"])
+            if !staticExecuted { unmeasured.insert("static") }
+            if !assetsMeasured { unmeasured.insert("assets") }
+            unmeasuredTiers = unmeasured.sorted()
+            if staticExecuted && assetsMeasured {
+                coverageStatus = "STATIC_AND_ASSETS_PARTIAL"
+            } else if staticExecuted {
+                coverageStatus = "STATIC_ONLY_PARTIAL"
+            } else if assetsMeasured {
+                coverageStatus = "ASSETS_ONLY_PARTIAL"
+            } else {
+                coverageStatus = "UNMEASURED"
+            }
         }
 
         let overallVerdict: String
@@ -454,7 +515,7 @@ enum CheckCommands {
             overallVerdict: overallVerdict,
             exitCode: exitCode,
             coverageStatus: coverageStatus,
-            unmeasuredTiers: unmeasured.sorted(),
+            unmeasuredTiers: unmeasuredTiers,
             updateSnapshotsRequested: command.updateSnapshots,
             suppressionSummary: suppressionSummary,
             staticResults: staticResults,
