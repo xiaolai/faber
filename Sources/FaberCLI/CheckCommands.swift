@@ -631,7 +631,7 @@ enum CheckCommands {
     }
 
     // Keep in sync with conformance/core_adapter.py and core/conformance/src/main.rs.
-    static let expectedConformanceProtocol = 18
+    static let expectedConformanceProtocol = 19
 
     private struct ConformanceProtocolReply: Decodable {
         let protocolVersion: Int

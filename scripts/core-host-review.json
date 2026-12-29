@@ -60,9 +60,9 @@
     "sha256": "46df025d0079c3a05cba8b4ed89135beb8ea89a489337497a85487bfd89797e6"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "Uses _NSGetExecutablePath/Bundle.main/absolute argv[0] only (rejecting bare relative argv[0]), protocol-18 validation, and dev-profile precedence (Wave B R2 fix, #3619).",
+    "reason": "Uses _NSGetExecutablePath/Bundle.main/absolute argv[0] only (rejecting bare relative argv[0]), protocol-18 validation, and dev-profile precedence (Wave B R2 fix, #3619); bumped expectedConformanceProtocol to 19 (#3620).",
     "role": "adapter",
-    "sha256": "c439976c34117f3eac89e26553b1b79fcf21bdde4ed58f57340c5c7f8f53e500"
+    "sha256": "b7a7925b5df64d9a819d33185081babf47b48c835158bf387045393fe23bf4e8"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",

@@ -42,6 +42,10 @@ def test_protocol_lockstep_between_python_and_rust() -> None:
     m = re.search(r'"protocol"\s*:\s*(\d+)', main_rs)
     assert m is not None
     assert int(m.group(1)) == core_adapter._PROTOCOL
+    check_swift = (REPO_ROOT / "Sources/FaberCLI/CheckCommands.swift").read_text(encoding="utf-8")
+    ms = re.search(r"static let expectedConformanceProtocol\s*=\s*(\d+)", check_swift)
+    assert ms is not None
+    assert int(ms.group(1)) == core_adapter._PROTOCOL
 
 
 def test_ts_backend_ast_callee_and_language_aware_quotes() -> None:
