@@ -18,7 +18,7 @@ extension RuntimeSessions {
                 throw JSONRPCError.offline("The real-machine RFB session changed before input.")
             }
             let endpoint = try RealMachineRFBClient.endpoint(from: live)
-            let client = RealMachineRFBClient()
+            let client = RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry)
             if request.action.op == .scroll {
                 _ = try client.exchange(
                     endpoint: endpoint,

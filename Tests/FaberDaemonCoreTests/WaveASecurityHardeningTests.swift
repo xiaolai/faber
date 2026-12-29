@@ -250,12 +250,13 @@ struct WaveASecurityHardeningTests {
         let record = try #require(try tunnelRouter.ledger.sessions(includeSuspended: true).first { $0.session == sid })
         let live = try (tunnelRouter.runtime as! RuntimeSessions).nativeGuest(record)
         let boundEndpoint = try RealMachineRFBClient.endpoint(from: live)
-        #expect(RealMachineRFBTunnelRegistry.shared.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
+        #expect(tunnelRouter.rfbTunnelRegistry.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
 
         _ = try tunnelRouter.handle("session.stop", .object(["session": .string(sid)]))
-        #expect(!RealMachineRFBTunnelRegistry.shared.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
+        #expect(!tunnelRouter.rfbTunnelRegistry.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
 
-        // Registry shutdown guard refuses late in-flight registrations and closes the lease immediately.
+        // Registry shutdown guard is instance-scoped: shutting down one router/registry
+        // refuses late registrations on that instance without poisoning a sibling router.
         let lateLease = try SSHPortTunnelLease.open(
             host: "lab-mini",
             remotePort: 5900,
@@ -268,6 +269,18 @@ struct WaveASecurityHardeningTests {
         #expect(!registry.registerTunnel(lateLease, forSession: "late-rfb", endpoint: lateEP))
         #expect(!lateLease.isActive)
         #expect(!registry.isLoopbackAuthorized(sessionId: "late-rfb", endpoint: lateEP))
+
+        let siblingLease = try SSHPortTunnelLease.open(
+            host: "lab-mini",
+            remotePort: 5900,
+            startupTimeout: 5.0,
+            executablePath: mockSSH.path
+        )
+        defer { siblingLease.close() }
+        let siblingRegistry = RealMachineRFBTunnelRegistry()
+        let siblingEP = try RealMachineRFBEndpoint(host: siblingLease.localHost, port: siblingLease.localPort)
+        #expect(siblingRegistry.registerTunnel(siblingLease, forSession: "sibling-rfb", endpoint: siblingEP))
+        #expect(siblingRegistry.isLoopbackAuthorized(sessionId: "sibling-rfb", endpoint: siblingEP))
     }
 
     @Test("ReviewServeServer allowlists /api/action, rejects duplicate CL/TE smuggling, and parses suffix byte ranges")

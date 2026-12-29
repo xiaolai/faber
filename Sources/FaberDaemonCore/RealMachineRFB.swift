@@ -285,9 +285,14 @@ public struct RealMachineRFBClient: Sendable {
     ]
 
     public let keychain: VNCKeychainStore
+    public let tunnelRegistry: RealMachineRFBTunnelRegistry
 
-    public init(keychain: VNCKeychainStore = VNCKeychainStore()) {
+    public init(
+        keychain: VNCKeychainStore = VNCKeychainStore(),
+        tunnelRegistry: RealMachineRFBTunnelRegistry = RealMachineRFBTunnelRegistry()
+    ) {
         self.keychain = keychain
+        self.tunnelRegistry = tunnelRegistry
     }
 
     /// Canonical Workbench target ID for an external real-machine RFB endpoint.
@@ -416,7 +421,7 @@ public struct RealMachineRFBClient: Sendable {
         }
         defer { VNCKeychainStore.zeroize(&secretBytes) }
 
-        let permittedLoopback = allowLoopback || RealMachineRFBTunnelRegistry.shared.isLoopbackAuthorized(
+        let permittedLoopback = allowLoopback || tunnelRegistry.isLoopbackAuthorized(
             sessionId: sessionId,
             endpoint: endpoint
         )

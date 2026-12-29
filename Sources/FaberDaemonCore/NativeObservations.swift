@@ -11,6 +11,7 @@ final class NativeObservations: Sendable {
     private let mobile, desktop: any NativeObservationDriver
     private let windows: LocalVMManager?
     private let store: ArtifactStore
+    private let rfbTunnelRegistry: RealMachineRFBTunnelRegistry
     private struct Tail {
         var ring = LogRingBuffer()
         var previous: [String] = []
@@ -162,9 +163,11 @@ final class NativeObservations: Sendable {
     }
 
     init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver,
-         windows: LocalVMManager? = nil) {
+         windows: LocalVMManager? = nil,
+         rfbTunnelRegistry: RealMachineRFBTunnelRegistry = RealMachineRFBTunnelRegistry()) {
         self.windows = windows
         self.store = store
+        self.rfbTunnelRegistry = rfbTunnelRegistry
         self.mobile = mobile
         self.desktop = desktop
     }
@@ -793,7 +796,7 @@ final class NativeObservations: Sendable {
                           command: (Double) throws -> LiveInputAction) throws {
         if live.metadata["transport"] == RealMachineRFBClient.transportTag {
             let endpoint = try RealMachineRFBClient.endpoint(from: live)
-            _ = try RealMachineRFBClient().exchange(
+            _ = try RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry).exchange(
                 endpoint: endpoint,
                 sessionId: live.sessionId,
                 width: width,
@@ -819,7 +822,7 @@ final class NativeObservations: Sendable {
     func preview(_ live: LiveSession) throws -> NativeFrame {
         if live.metadata["transport"] == RealMachineRFBClient.transportTag {
             let endpoint = try RealMachineRFBClient.endpoint(from: live)
-            return try RealMachineRFBClient().exchange(endpoint: endpoint, sessionId: live.sessionId).frame
+            return try RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry).exchange(endpoint: endpoint, sessionId: live.sessionId).frame
         }
         if live.metadata["transport"] == "qemu-rfb" {
             guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }

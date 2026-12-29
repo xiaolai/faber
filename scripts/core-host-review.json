@@ -540,9 +540,9 @@
     "sha256": "9e3c180889ab0b035add0b08a9a710e48df29b96e4251d8b8fca44438f5d095d"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Daemon RPC router owning SSHPortTunnelLease, bracketing server.stop() with RealMachineRFBTunnelRegistry beginShutdown/closeAll and resetting on start (Wave A Codex R1, #3618).",
+    "reason": "Daemon RPC router owning instance-scoped RealMachineRFBTunnelRegistry and SSHPortTunnelLease, bracketing server.stop() with beginShutdown/closeAll and resetting on start (Wave A, #3618).",
     "role": "adapter",
-    "sha256": "08488e22e4f30d14c3c02cbcdd191a5f14d2bc8b87a4400f04db37583a01627a"
+    "sha256": "c8c94078f128d2677fd5b8a678baeda9b5b52ab1e340cf9aa9fa31f8cd275a59"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -605,14 +605,14 @@
     "sha256": "d7682010cd0accd30ff995e80cb684c3fbdccff085b3780cf3fbe141d2571fb1"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Integrates SettleStabilityEvaluator settleIgnoreRegions and bounded localized ticking fallback without forging bracketed evidence (#3537).",
+    "reason": "Passes instance-scoped rfbTunnelRegistry into RealMachineRFBClient for preview capture and input calls (Wave A, #3618).",
     "role": "adapter",
-    "sha256": "b451462b4a6d051c44fc6ed291030653fb0925cf9656f14039c17511adce8c4f"
+    "sha256": "37eecbabe518ebfc28a515472ec5686584591b0664ef3475bcc533e67d1404f4"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
-    "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
+    "reason": "Passes instance-scoped rfbTunnelRegistry into RealMachineRFBClient for direct tcp-rfb preview input (Wave A, #3618).",
     "role": "adapter",
-    "sha256": "3ed6f264160233d7eab0266e2a5d466477111f4426760449408e82324c768701"
+    "sha256": "6923f79c8decb35e2e44121b03431be9bab000e428186e83f6a904444b042520"
   },
   "Sources/FaberDaemonCore/OnboardingService.swift": {
     "reason": "Atomic 0600 OnboardingStateStore and OnboardingService delegating probing directly to RuntimeDoctor.diagnose (zero duplicate probes).",
@@ -655,9 +655,9 @@
     "sha256": "27824f1a4b6826d5dcebf84c56d7d7098d49d8c9f848bd1a132e9bd339efe258"
   },
   "Sources/FaberDaemonCore/RealMachineRFB.swift": {
-    "reason": "Validates RFB endpoints with trailing-dot loopback detection, guards RealMachineRFBTunnelRegistry with shuttingDown flag rejecting late registrations, and bridges faber_rfb_tcp_exchange_v2 (Wave A Codex R1, #3618).",
+    "reason": "Validates RFB endpoints with trailing-dot loopback detection, instance-scoped RealMachineRFBTunnelRegistry with shuttingDown guard, and bridges faber_rfb_tcp_exchange_v2 (Wave A, #3618).",
     "role": "transport",
-    "sha256": "e5cd8390c8451332736b48861671db3e96b27b1ab1e4744b38a9434676376e20"
+    "sha256": "6a355bcf4b24cb18bef76befc541c2e7a56ada54179541755a52e3452bef1d11"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Plumbs explicit per-request allowHostWindow consent through stop and checkpoint runtime invocations (Wave A, #3618).",
@@ -705,9 +705,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Enforces T2-3 non-sticky allowHostWindow consent before native.close(live) and returns .physicalDetached for consented host-bound stops to settle the ledger cleanly (Wave A Codex R1, #3618).",
+    "reason": "Owns instance-scoped rfbTunnelRegistry, enforces T2-3 non-sticky allowHostWindow consent before native.close(live), and returns .physicalDetached for consented host-bound stops (Wave A, #3618).",
     "role": "adapter",
-    "sha256": "1542437c3f7c2cf951369186f9c5fbd8215bb81c3238bcde50e60da5ea254d92"
+    "sha256": "726deafad67b90be0635325e44d4613da902141c9c6640ded1d8b87938e954f9"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

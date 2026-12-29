@@ -72,6 +72,7 @@ struct RuntimeSessions: SessionRuntime {
     private let webPool: WebDriverPool
     var dedicatedBrowser: Bool { webPool.siteIdentity != LocalVMManager.defaultVMName(for: .macos) }
     let native: NativeObservations
+    let rfbTunnelRegistry: RealMachineRFBTunnelRegistry
     // Windows sessions on separate RPC lanes can share a single guest. A
     // lifecycle operation takes this lock before any short registry access.
     // Never hold a registry file lock while asking the VM owner to stop.
@@ -87,13 +88,17 @@ struct RuntimeSessions: SessionRuntime {
         webTransportFactory: (@Sendable () throws -> any WebContextTransport)? = nil,
         w3cClient: W3CWebDriverClient? = nil,
         w3cEndpoints: [WebBrowserProduct: URL]? = nil,
-        w3cGuestBundles: [WebBrowserProduct: WebGuestBundleInfo]? = nil
+        w3cGuestBundles: [WebBrowserProduct: WebGuestBundleInfo]? = nil,
+        rfbTunnelRegistry: RealMachineRFBTunnelRegistry = RealMachineRFBTunnelRegistry()
     ) {
         self.paths = paths
         self.windows = windows
+        self.rfbTunnelRegistry = rfbTunnelRegistry
         native = NativeObservations(store: ArtifactStore(root: paths.artifactsURL),
             mobile: nativeDriver ?? MobileObservationDriver(executor: windows.executor),
-            desktop: nativeDriver ?? DesktopObservationDriver(executor: windows.executor), windows: windows)
+            desktop: nativeDriver ?? DesktopObservationDriver(executor: windows.executor),
+            windows: windows,
+            rfbTunnelRegistry: rfbTunnelRegistry)
         self.webPool = WebDriverPool(
             artifactsURL: paths.directory.appendingPathComponent("web-driver"),
             factory: webTransportFactory,
@@ -1019,7 +1024,7 @@ struct RuntimeSessions: SessionRuntime {
             }
             if live.metadata["transport"] == RealMachineRFBClient.transportTag {
                 RealMachineRFBEphemeralSecrets.shared.clear(for: session.session)
-                RealMachineRFBTunnelRegistry.shared.closeAndRemove(forSession: session.session)
+                rfbTunnelRegistry.closeAndRemove(forSession: session.session)
                 try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
                 return .remoteDetached
             }

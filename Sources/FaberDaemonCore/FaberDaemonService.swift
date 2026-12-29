@@ -136,7 +136,7 @@ public final class FaberDaemonService: Sendable {
 
     public func start() throws {
         do {
-            RealMachineRFBTunnelRegistry.shared.resetForStart()
+            router.rfbTunnelRegistry.resetForStart()
             try server.start {
                 try router.acquireWriterLease()
                 try router.ledger.beginBoot()
@@ -175,9 +175,9 @@ public final class FaberDaemonService: Sendable {
         linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
-        RealMachineRFBTunnelRegistry.shared.beginShutdown()
+        router.rfbTunnelRegistry.beginShutdown()
         server.stop()
-        RealMachineRFBTunnelRegistry.shared.closeAll()
+        router.rfbTunnelRegistry.closeAll()
         // Wait for any in-flight open, then release the owned browser sessions
         // under their normal per-board locks, including real guest WebDrivers.
         router.serialized("parity-boards") {
@@ -432,6 +432,7 @@ final class DaemonRouter: Sendable {
 
     let runtime: any SessionRuntime
     let rfbClient: RealMachineRFBClient
+    let rfbTunnelRegistry: RealMachineRFBTunnelRegistry
     private let rfbTunnelOpener: RFBTunnelOpener
     let governor: ResourceGovernor
     let designCoordinator: DesignJobCoordinator
@@ -518,6 +519,7 @@ final class DaemonRouter: Sendable {
         designProfile: DesignBuildProfile = .macDesignEnabled,
         designJobExecutor: DesignJobCoordinator.JobExecutor? = nil,
         rfbClient: RealMachineRFBClient = RealMachineRFBClient(),
+        rfbTunnelRegistry: RealMachineRFBTunnelRegistry? = nil,
         rfbTunnelOpener: @escaping RFBTunnelOpener = { host, remotePort, sshPort, proxyJump in
             try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, proxyJump: proxyJump)
         }
@@ -546,7 +548,11 @@ final class DaemonRouter: Sendable {
             shmChannel: resolvedShmChannel
         )
         self.runtime = runtime
-        self.rfbClient = rfbClient
+        let resolvedTunnelRegistry = rfbTunnelRegistry
+            ?? (runtime as? RuntimeSessions)?.rfbTunnelRegistry
+            ?? RealMachineRFBTunnelRegistry()
+        self.rfbTunnelRegistry = resolvedTunnelRegistry
+        self.rfbClient = RealMachineRFBClient(keychain: rfbClient.keychain, tunnelRegistry: resolvedTunnelRegistry)
         self.rfbTunnelOpener = rfbTunnelOpener
         self.designProfile = designProfile
         self.designJobExecutor = designJobExecutor
@@ -1901,7 +1907,7 @@ final class DaemonRouter: Sendable {
         defer {
             if !registeredLoopbackAuth {
                 RealMachineRFBEphemeralSecrets.shared.clear(for: live.sessionId)
-                RealMachineRFBTunnelRegistry.shared.closeAndRemove(forSession: live.sessionId)
+                rfbTunnelRegistry.closeAndRemove(forSession: live.sessionId)
             }
         }
         if let sessions = runtime as? RuntimeSessions {
@@ -1928,14 +1934,14 @@ final class DaemonRouter: Sendable {
             height: rfbResult.height
         )
         if let lease = ownedTunnel {
-            guard RealMachineRFBTunnelRegistry.shared.registerTunnel(lease, forSession: live.sessionId, endpoint: endpoint) else {
+            guard rfbTunnelRegistry.registerTunnel(lease, forSession: live.sessionId, endpoint: endpoint) else {
                 ownedTunnel = nil
                 throw JSONRPCError.offline("Daemon is shutting down; refusing new SSH RFB tunnel.")
             }
             ownedTunnel = nil
             registeredLoopbackAuth = true
         } else if endpoint.isLoopback && explicitAllowHost {
-            guard RealMachineRFBTunnelRegistry.shared.authorizeLoopback(forSession: live.sessionId, endpoint: endpoint) else {
+            guard rfbTunnelRegistry.authorizeLoopback(forSession: live.sessionId, endpoint: endpoint) else {
                 throw JSONRPCError.offline("Daemon is shutting down; refusing loopback RFB session.")
             }
             registeredLoopbackAuth = true
