@@ -126,12 +126,30 @@ _NON_COLOR_HEX = _UNICODE_BOUNDARY_HEX | _HASH_AND_ROUND_HEX
 _NON_COLOR_CONTEXT_RE = re.compile(
     r"\b(?:FourCharCode|OSType|ResType|AEKeyword|EventHotKeyID|EventHotKey\w*|signature|defaultSignature|"
     r"kEvent\w*|kAE\w*|fourcc|unicode|codepoint|code_point|codePoint|scalar|fromCodePoint|charCode|"
-    r"utf8|utf16|utf32|surrogate|bitmask|UInt32|Int32|Uint32Array|hotKey|hotkey|rotl|rotr|"
+    r"utf8|utf16|utf32|surrogate|bitmask|hotKey|hotkey|rotl|rotr|"
     r"sha1|sha256|hmac|totp|crc32|magic)\b",
     re.IGNORECASE,
 )
 
-_MULTILINE_FOURCC_RE = re.compile(r"\b(?:FourCharCode|OSType|EventHotKeyID)\b")
+_FOURCC_CALL_BEFORE_PAREN_RE = re.compile(r"\b(?:FourCharCode|OSType|EventHotKeyID)\s*$")
+
+
+def _is_inside_fourcc_call(code: str, pos: int) -> bool:
+    """Return True when `pos` sits directly inside a `FourCharCode(...)` / `OSType(...)` / `EventHotKeyID(...)` argument list."""
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        ch = code[i]
+        if ch in "{};":
+            return False
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                return bool(_FOURCC_CALL_BEFORE_PAREN_RE.search(code[max(0, i - 64) : i]))
+            depth -= 1
+        i -= 1
+    return False
 
 _COLOR_CTOR_BEFORE_RE = re.compile(
     r"\b(?:Color|NSColor|UIColor|Color\.FromArgb|rgb|rgba|argb|"
@@ -180,23 +198,9 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
     after = code[end:line_end]
     line_text = code[line_start:line_end]
 
-    # Inspect enclosing +/-2 lines for multiline FourCharCode/OSType/EventHotKeyID declarations.
-    ctx_start = line_start
-    for _ in range(2):
-        if ctx_start <= 0:
-            break
-        ctx_start = code.rfind("\n", 0, ctx_start - 1) + 1
-    ctx_end = line_end
-    for _ in range(2):
-        if ctx_end >= len(code):
-            break
-        nxt = code.find("\n", ctx_end + 1)
-        ctx_end = len(code) if nxt == -1 else nxt
-    has_non_color_ctx = bool(_NON_COLOR_CONTEXT_RE.search(line_text)) or bool(
-        _MULTILINE_FOURCC_RE.search(code[ctx_start:ctx_end])
-    )
+    has_non_color_ctx = bool(_NON_COLOR_CONTEXT_RE.search(line_text)) or _is_inside_fourcc_call(code, start)
     has_color_prop = bool(_COLOR_PROP_CONTEXT_RE.search(line_text))
-    # Never let generic UInt32/Int32 typing mask a real color property like `let tintColor: UInt32 = 0xFF007AFF`.
+    # Never let non-color context keywords mask a real color property like `let tintColor: FourCharCode = 0xFF007AFF`.
     if has_color_prop and low not in _NON_COLOR_HEX:
         has_non_color_ctx = False
 

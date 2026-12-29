@@ -25,15 +25,17 @@ struct HotKeyDesc {
     static let eventSig = FourCharCode(
         0x41424344
     )
+    let primary = 0xFF007AFF
     let badDirect = Color(0xFF007AFF)
     let badProp: UInt32 = 0xFF007AFF
+    let bg: UInt32 = 0xFF007AFF
     let tintColor: UInt32 = 0xFF007AFF
 }
 """
     swift_tok2 = [f for f in analyze_swift(tmp_path / "HotKey.swift", swift_src, platform="macos") if f.rule_id == "TOK-002"]
-    # Color(0xFF007AFF) and tintColor must stay flagged; defaultSignature and multiline FourCharCode must pass.
-    assert [f.snippet for f in swift_tok2] == ["0xFF007AFF", "0xFF007AFF"]
-    assert [f.line for f in swift_tok2] == [10, 12]
+    # defaultSignature and FourCharCode(...) arg pass; next-line primary, Color(...), badProp: UInt32, bg: UInt32, and tintColor fail.
+    assert [f.snippet for f in swift_tok2] == ["0xFF007AFF"] * 5
+    assert [f.line for f in swift_tok2] == [10, 11, 12, 13, 14]
 
     arkts_src = """
 @Component
@@ -179,6 +181,90 @@ final class MainHost {
     bad_sdk = [f for f in analyze_swift(tmp_path / "BadWin.swift", bad_window, platform="macos") if f.rule_id == "SDK-001"]
     assert len(bad_sdk) >= 2
 
+    # Unrelated styleMask.insert(.nonactivatingPanel) in another type and .titled insert on subclass var must NOT exempt BadPanel.
+    bad_titled_insert = """
+import AppKit
+import SwiftUI
+
+private final class BadPanel: NSPanel {}
+
+final class UnrelatedOverlay {
+    private var panel: BadPanel?
+    func arm() { panel?.styleMask.insert(.nonactivatingPanel) }
+}
+
+final class TitledHost {
+    private var panel: BadPanel?
+    func show() {
+        let created = BadPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        created.styleMask.insert(.titled)
+        let hosting = NSHostingView(rootView: Text("Titled"))
+        created.contentView = hosting
+        panel = created
+    }
+}
+"""
+    assert any(
+        f.rule_id == "SDK-001" and "NSHostingView(" in f.message
+        for f in analyze_swift(tmp_path / "BadTitledInsert.swift", bad_titled_insert, platform="macos")
+    )
+
+    # Cross-method `let created` from another method must NOT make an ordinary titled panel exempt.
+    bad_cross_method = """
+import AppKit
+import SwiftUI
+
+final class CrossMethodController {
+    private var panel: NSPanel?
+
+    private func unusedHUD() {
+        let created = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        created.orderOut(nil)
+    }
+
+    private func makeOrdinary() -> NSPanel {
+        let created = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        panel = created
+        return created
+    }
+
+    private func attachView() {
+        let hosting = NSHostingView(rootView: Text("Ordinary"))
+        panel?.contentView = hosting
+    }
+}
+"""
+    assert any(
+        f.rule_id == "SDK-001" and "NSHostingView(" in f.message
+        for f in analyze_swift(tmp_path / "BadCrossMethod.swift", bad_cross_method, platform="macos")
+    )
+
+    # Non-private helper `func attach(to target: NSPanel)` can receive arbitrary titled panels and must FAIL.
+    bad_public_helper = """
+import AppKit
+import SwiftUI
+
+final class PublicHelperController {
+    private var panel: NSPanel?
+
+    private func ensurePanel() -> NSPanel {
+        let created = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = created
+        return created
+    }
+
+    func attach(to target: NSPanel) -> NSHostingView<Text> {
+        let hosting = NSHostingView(rootView: Text("Exposed"))
+        target.contentView = hosting
+        return hosting
+    }
+}
+"""
+    assert any(
+        f.rule_id == "SDK-001" and "NSHostingView(" in f.message
+        for f in analyze_swift(tmp_path / "BadPublicHelper.swift", bad_public_helper, platform="macos")
+    )
+
 
 def test_css_theme_root_custom_props_allowed_while_visual_props_and_descendants_flagged(tmp_path: Path) -> None:
     css = """
@@ -272,6 +358,14 @@ def test_asset_gate_harmony_sibling_fallback_vs_missing_layered(tmp_path: Path) 
     ok_res = audit_assets(proj, platform="harmonyos")
     assert ok_res["status"] == "PASS"
     assert len(ok_res["checks"]) == 1
+
+    # Separate feature module without layered_image.json MUST still fail HARMONY-LAYERED.
+    feature_pay = proj / "feature_pay" / "src" / "main" / "resources" / "base" / "media"
+    feature_pay.mkdir(parents=True)
+    Image.new("RGBA", (64, 64), (20, 30, 40, 255)).save(feature_pay / "app_icon.png")
+    pay_res = audit_assets(proj, platform="harmonyos")
+    assert pay_res["status"] == "FAIL"
+    assert any(c["status"] == "FAIL" and c["id"] == "HARMONY-LAYERED" and "feature_pay" in c["path"] for c in pay_res["checks"])
 
     # Missing layered_image.json everywhere still fails HARMONY-LAYERED
     bad_proj = tmp_path / "bad_proj"

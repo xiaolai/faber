@@ -1008,7 +1008,8 @@ def _audit_harmony(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
     for has_valid_layered_json, ok, anchor, detail in results:
         # When another HarmonyOS media directory ships a valid layered_image.json, do not fail
         # sibling fallback AppScope icon directories that have no layered_image.json.
-        if any_valid_layered and not ok and anchor.name.lower() != "layered_image.json":
+        is_appscope_fallback = any(part.lower() == "appscope" for part in anchor.parts)
+        if any_valid_layered and not ok and is_appscope_fallback and anchor.name.lower() != "layered_image.json":
             continue
         _check(checks, check_id="HARMONY-LAYERED", platform="harmonyos", path=anchor, ok=ok, detail=detail)
 

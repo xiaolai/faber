@@ -306,6 +306,13 @@ _SWIFT_NON_MENU_CONTAINER_RE = re.compile(
 _STYLE_MASK_INSERT_NONACTIVATING_RE = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*)\s*[?!]?\.\s*styleMask\.(?:insert|formUnion)\s*\([^)]*\.nonactivatingPanel\b"
 )
+_STYLE_MASK_INSERT_TITLED_RE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*[?!]?\.\s*styleMask\.(?:insert|formUnion)\s*\([^)]*\.titled\b"
+)
+_TYPE_DECL_BLOCK_RE = re.compile(
+    r"\b(?:class|struct|enum|actor|extension)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^{]*\{"
+)
+_METHOD_BLOCK_RE = re.compile(r"\b(?:func\s+[A-Za-z_][A-Za-z0-9_]*|init[?!]?)\s*(?:<[^>]*>)?\s*\([^)]*\)[^{]*\{")
 
 
 def _is_in_swiftui_menu_scope(code: str, pos: int) -> bool:
@@ -322,31 +329,42 @@ def _is_in_swiftui_menu_scope(code: str, pos: int) -> bool:
 
 
 def _non_activating_nspanel_names(code: str) -> set[str]:
-    """Return class names of non-activating NSPanel overlay subclasses defined in `code`."""
+    """Return class names of NSPanel subclasses whose own body marks them non-activating."""
     names: set[str] = set()
-    inserted_vars = {m.group(1) for m in _STYLE_MASK_INSERT_NONACTIVATING_RE.finditer(code)}
     for m in NSPANEL_SUBCLASS_RE.finditer(code):
         sub_name = m.group(1)
         body, _ = extract_brace_block(code, m.end() - 1)
         if NSPANEL_NON_ACTIVATING_RE.search(body):
             names.add(sub_name)
-            continue
-        # Also exempt floating NSPanel subclasses configured via `panel.styleMask.insert(.nonactivatingPanel)`
-        # when constructed without `.titled`.
-        if inserted_vars:
-            has_typed_var = any(
-                re.search(rf"\b(?:let|var)\s+{re.escape(v)}\s*:\s*{re.escape(sub_name)}[?!]?\b", code)
-                for v in inserted_vars
+    return names
+
+
+def _type_scoped_nonactivating_subclasses(code: str, type_body: str) -> set[str]:
+    """Return NSPanel subclass names configured as non-activating strictly inside `type_body` without `.titled`."""
+    names: set[str] = set()
+    nonact_vars = {im.group(1) for im in _STYLE_MASK_INSERT_NONACTIVATING_RE.finditer(type_body)}
+    if not nonact_vars:
+        return names
+    titled_vars = {im.group(1) for im in _STYLE_MASK_INSERT_TITLED_RE.finditer(type_body)}
+    for m in NSPANEL_SUBCLASS_RE.finditer(code):
+        sub_name = m.group(1)
+        typed_vars = {
+            vm.group(1)
+            for vm in re.finditer(
+                rf"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*{re.escape(sub_name)}[?!]?\b|(?::[^=\n]+)?=\s*{re.escape(sub_name)}(?:\.init)?\s*\()",
+                type_body,
             )
-            if has_typed_var:
-                has_titled_ctor = False
-                for cm in re.finditer(rf"\b{re.escape(sub_name)}(?:\.init)?\s*\(", code):
-                    args, _ = _extract_paren_block(code, cm.end() - 1)
-                    if ".titled" in args:
-                        has_titled_ctor = True
-                        break
-                if not has_titled_ctor:
-                    names.add(sub_name)
+        }
+        if not (typed_vars & nonact_vars) or (typed_vars & titled_vars):
+            continue
+        has_titled_ctor = False
+        for cm in re.finditer(rf"\b{re.escape(sub_name)}(?:\.init)?\s*\(", type_body):
+            args, _ = _extract_paren_block(type_body, cm.end() - 1)
+            if ".titled" in args:
+                has_titled_ctor = True
+                break
+        if not has_titled_ctor:
+            names.add(sub_name)
     return names
 
 
@@ -441,20 +459,17 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             ):
                 stored_win_props.add(pm.group(1))
         combined_type = "\n".join(type_bodies)
-        local_nonactivating_panels: set[str] = set()
-        for lm in re.finditer(
-            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:AppKit\.)?NSPanel\s*=\s*\.init|(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?)\s*\(",
-            combined_type,
-        ):
-            if _nspanel_call_at_is_nonactivating(combined_type, lm.end() - 1):
-                local_nonactivating_panels.add(lm.group(1))
+        method_bodies: List[str] = []
+        for mm in _METHOD_BLOCK_RE.finditer(combined_type):
+            mbody, _ = extract_brace_block(combined_type, mm.end() - 1)
+            method_bodies.append(mbody)
         for pm in re.finditer(
             r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?NSPanel\b",
             combined_type,
         ):
             pname = pm.group(1)
             # Only exempt `pname` if `pname` ITSELF is assigned a nonactivating NSPanel constructor
-            # (directly or via a 1-hop local variable constructed with `.nonactivatingPanel`).
+            # (directly or via a 1-hop local variable constructed with `.nonactivatingPanel` in the SAME method).
             for am in re.finditer(
                 rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*(?:AppKit\.)?NSPanel(?:\.init)?\s*\(",
                 combined_type,
@@ -462,12 +477,24 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 if _nspanel_call_at_is_nonactivating(combined_type, am.end() - 1):
                     stored_nonactivating_panels.add(pname)
                     break
-            if pname not in stored_nonactivating_panels and local_nonactivating_panels:
-                if any(
-                    re.search(rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*{re.escape(lv)}\b", combined_type)
-                    for lv in local_nonactivating_panels
-                ):
-                    stored_nonactivating_panels.add(pname)
+            if pname not in stored_nonactivating_panels:
+                for mbody in method_bodies:
+                    local_nonact: set[str] = set()
+                    local_ordinary: set[str] = set()
+                    for lm in re.finditer(
+                        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:AppKit\.)?NSPanel\s*=\s*\.init|(?::[^=\n]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?)\s*\(",
+                        mbody,
+                    ):
+                        if _nspanel_call_at_is_nonactivating(mbody, lm.end() - 1):
+                            local_nonact.add(lm.group(1))
+                        else:
+                            local_ordinary.add(lm.group(1))
+                    if local_nonact and any(
+                        re.search(rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*{re.escape(lv)}\b", mbody)
+                        for lv in (local_nonact - local_ordinary)
+                    ):
+                        stored_nonactivating_panels.add(pname)
+                        break
     local_decls_in_func = {
         m.group(1)
         for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
@@ -565,8 +592,8 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             ):
                 return evaluate("swift-panel", True, False, False, False)
 
-    # Also track helper methods taking an `NSPanel` parameter inside a controller that exclusively
-    # owns non-activating `NSPanel` property/properties (zero window properties, zero ordinary NSPanel ctors).
+    # Also track private/fileprivate helper methods taking an `NSPanel` parameter inside a controller
+    # that exclusively owns non-activating `NSPanel` property/properties (zero window properties, zero ordinary NSPanel ctors).
     if (
         bound_var
         and stored_nonactivating_panels
@@ -580,7 +607,10 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         )
         if not has_ordinary_panel_ctor:
             func_hdr = outermost_func.split("{", 1)[0]
-            if not MAIN_WINDOW_TARGET_RE.search(outermost_func):
+            if (
+                re.search(r"\b(?:private|fileprivate)\s+(?:static\s+)?func\b", func_hdr)
+                and not MAIN_WINDOW_TARGET_RE.search(outermost_func)
+            ):
                 for pm in re.finditer(
                     r"(?:[A-Za-z_][A-Za-z0-9_]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?NSPanel\b",
                     func_hdr,
@@ -592,7 +622,8 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                     ):
                         return True
 
-    names = panel_names | stored_nonactivating_panels
+    type_scoped_panels = _type_scoped_nonactivating_subclasses(code, combined_type) if enclosing_type_name else set()
+    names = panel_names | stored_nonactivating_panels | type_scoped_panels
     panel_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b") if names else None
     direct = any(_has_direct_non_activating_nspanel_call(scope) for scope in func_scopes)
     named = bool(panel_re and any(panel_re.search(scope) for scope in func_scopes))

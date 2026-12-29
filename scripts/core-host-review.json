@@ -2220,9 +2220,9 @@
     "sha256": "0090af3f31ba512524bf0c50820c00c600fb0ee2a004d1b6be40227bdde7bb23"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Respects explicitly targeted subdirs inside excluded ancestor paths; adds hash/FourCharCode hex exemptions while guarding color properties (#3546, #3548).",
+    "reason": "Respects targeted subdirs in excluded ancestors; scopes FourCharCode/OSType/EventHotKeyID checks to enclosing call parens and drops generic UInt32/Int32/Uint32Array exemptions (#3546, #3548).",
     "role": "adapter",
-    "sha256": "5849eec68b0beff4689f8d4317d4bb0bfd2652ad14cf5fc2cacef2cd1bbf4c67"
+    "sha256": "12eea03d249e7680393bb8b9b3d39e7673c21549210750f2b7b33fb3c2e9db5a"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Translates C# syntax facts and callee-scoped project token_prefixes to shared analyzer policy and diagnostics (#3524).",
@@ -2240,9 +2240,9 @@
     "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Masks Swift string literals before hiddenTitleBar, handles bare computed-property sheet roots, exempts menu Divider(), and traces non-activating NSPanel overlays (#3546, #3548).",
+    "reason": "Masks strings before hiddenTitleBar, handles bare sheet roots, exempts menu Divider(), and scopes NSPanel styleMask/local-var/private-helper exemptions tightly (#3546, #3548).",
     "role": "adapter",
-    "sha256": "7660cdb0545288394a9a232ee66c0c7591039697b4a24d543a9a0a22a5a9bf88"
+    "sha256": "71b48d335cd6e8a55aae3c52845ffd77bbe7d7f760970e725d8079c80d595f37"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2260,9 +2260,9 @@
     "sha256": "c003a1eeb422ea99afa77ac62f1a38fc1c0dbcaf4545f93764eae3ad2ed68bc0"
   },
   "conformance/asset_gate.py": {
-    "reason": "Rasterizes .icon SVG foreground layers via alpha-preserving rsvg-convert/AppKit NSImage and skips sibling HarmonyOS fallback icon dirs when a valid layered_image.json passes (#3548).",
+    "reason": "Rasterizes .icon SVG layers with alpha preservation and restricts HarmonyOS fallback skip strictly to AppScope dirs when layered_image.json passes (#3548).",
     "role": "adapter",
-    "sha256": "527107961e00bbe9079c0b3e4ad69d5b976421bf87d20ec9cebd648c9e678a0a"
+    "sha256": "c6fa30bf81baa585b27f85c478a10414958118204053801a216ca6ee0df97177"
   },
   "conformance/audit.py": {
     "reason": "Wires Wave 3 surface_coverage, evidence_freshness, and opt-in critique into unified audit JSON receipt and CLI warnings (#3537).",
