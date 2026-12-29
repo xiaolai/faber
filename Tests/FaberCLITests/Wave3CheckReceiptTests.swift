@@ -192,12 +192,44 @@ struct Wave3CheckReceiptTests {
         #expect(mcpAudit.authorFamily == "anthropic")
         #expect(mcpAudit.evidenceReceipt == "/tmp/proof.json")
 
-        // MatrixReceipt round-trips headSha & visualEvidenceSha.
+        // MatrixReceipt round-trips headSha & visualEvidenceSha, and clears visualEvidenceSha on failed critique.
         let sample = MatrixReceipt(ok: true, cells: [], count: 0, headSha: "abcdef1234567", visualEvidenceSha: "abcdef1234567")
         let encoded = try JSONEncoder().encode(sample)
         let decoded = try JSONDecoder().decode(MatrixReceipt.self, from: encoded)
         #expect(decoded.headSha == "abcdef1234567")
         #expect(decoded.visualEvidenceSha == "abcdef1234567")
+        let failedCritique = MatrixReceipt(ok: false, cells: [], count: 0, headSha: "abcdef1234567", visualEvidenceSha: nil)
+        #expect(failedCritique.visualEvidenceSha == nil)
+
+        // FaberProtocol.AuditReceipt preserves Wave 3 optional fields and omits them when nil.
+        let legacyAudit = try FaberProtocol.AuditReceipt(platform: .web, findings: [])
+        let legacyJSON = String(decoding: try JSONEncoder().encode(legacyAudit), as: UTF8.self)
+        #expect(!legacyJSON.contains("surfaceCoverage"))
+        #expect(!legacyJSON.contains("evidenceFreshness"))
+        #expect(!legacyJSON.contains("visualEvidenceSha"))
+        let critiqueFinding = try AuditFinding(
+            ruleId: "AUD-CRITIQUE-REQUIRED",
+            tier: .runtime,
+            severity: .error,
+            confidence: .measured,
+            message: "Required critique failed"
+        )
+        let wave3Audit = try FaberProtocol.AuditReceipt(
+            platform: .web,
+            findings: [critiqueFinding],
+            surfaceCoverage: .object(["status": .string("PARTIAL")]),
+            evidenceFreshness: .object(["status": .string("STALE")]),
+            headSha: "abcdef1234567",
+            visualEvidenceSha: "1234567abcdef",
+            critique: .object(["status": .string("UNMEASURED")])
+        )
+        let roundTripped = try JSONDecoder().decode(FaberProtocol.AuditReceipt.self, from: JSONEncoder().encode(wave3Audit))
+        #expect(roundTripped.exitCode == 1)
+        #expect(roundTripped.headSha == "abcdef1234567")
+        #expect(roundTripped.visualEvidenceSha == "1234567abcdef")
+        #expect(roundTripped.surfaceCoverage != nil)
+        #expect(roundTripped.evidenceFreshness != nil)
+        #expect(roundTripped.critique != nil)
     }
 
     @Test("GoldenShellScaffolder DESIGN.md denylist includes all Mochie macOS invariants")

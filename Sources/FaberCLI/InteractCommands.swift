@@ -476,6 +476,7 @@ extension OrthogonalCommands {
                             mergedExit = 1
                             copy["ok"] = false
                             copy["exitCode"] = 1
+                            copy.removeValue(forKey: "visualEvidenceSha")
                         }
                     }
                     if command.json,
@@ -499,7 +500,6 @@ extension OrthogonalCommands {
         let cells = try SyncBridge.wait { try await plane.runMatrix(manifest: loaded, onlyScenarios: command.scenarios, onlyTargets: command.targets) }
         let allOK = cells.allSatisfy(\.ok)
         let headSha = RubricCritiqueCommands.gitHeadSHA(at: repoURL)
-        let visualEvidenceSha = allOK ? headSha : nil
         var critiqueJSON: JSONValue?
         var critiqueExit: Int32 = 0
         if command.critique {
@@ -522,6 +522,7 @@ extension OrthogonalCommands {
             critiqueExit = res.exitCode
         }
         let finalOK = allOK && (!command.requireCritique || critiqueExit == 0)
+        let visualEvidenceSha = finalOK ? headSha : nil
         let receipt = MatrixReceipt(
             ok: finalOK,
             cells: cells,

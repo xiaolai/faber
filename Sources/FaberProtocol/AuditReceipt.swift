@@ -154,6 +154,11 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
     public let suppressionBudget: SuppressionBudget?
     public let summary: Summary?
     public let suppressed: [SuppressedItem]?
+    public let surfaceCoverage: JSONValue?
+    public let evidenceFreshness: JSONValue?
+    public let headSha: String?
+    public let visualEvidenceSha: String?
+    public let critique: JSONValue?
 
     public init(platform: FaberPlatform, findings: [AuditFinding], skipReason: String? = nil,
                 rubric: JSONValue? = nil,
@@ -161,7 +166,12 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
                 unmeasuredTiers: [String]? = nil,
                 suppressionBudget: SuppressionBudget? = nil,
                 summary: Summary? = nil,
-                suppressed: [SuppressedItem]? = nil) throws {
+                suppressed: [SuppressedItem]? = nil,
+                surfaceCoverage: JSONValue? = nil,
+                evidenceFreshness: JSONValue? = nil,
+                headSha: String? = nil,
+                visualEvidenceSha: String? = nil,
+                critique: JSONValue? = nil) throws {
         guard skipReason?.allSatisfy(\.isWhitespace) != true else {
             throw AgentContractError.invalid("a skipped audit requires a reason")
         }
@@ -174,6 +184,11 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         self.suppressionBudget = suppressionBudget
         self.summary = summary
         self.suppressed = suppressed
+        self.surfaceCoverage = surfaceCoverage
+        self.evidenceFreshness = evidenceFreshness
+        self.headSha = headSha
+        self.visualEvidenceSha = visualEvidenceSha
+        self.critique = critique
         let code = faber_audit_result_v1(skipReason == nil ? 0 : 1, findings.contains(where: \.isBlocking) ? 1 : 0)
         switch code {
         case 0: status = .pass
@@ -194,7 +209,12 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
                       unmeasuredTiers: c.decodeIfPresent([String].self, forKey: .unmeasuredTiers),
                       suppressionBudget: c.decodeIfPresent(SuppressionBudget.self, forKey: .suppressionBudget),
                       summary: c.decodeIfPresent(Summary.self, forKey: .summary),
-                      suppressed: c.decodeIfPresent([SuppressedItem].self, forKey: .suppressed))
+                      suppressed: c.decodeIfPresent([SuppressedItem].self, forKey: .suppressed),
+                      surfaceCoverage: c.decodeIfPresent(JSONValue.self, forKey: .surfaceCoverage),
+                      evidenceFreshness: c.decodeIfPresent(JSONValue.self, forKey: .evidenceFreshness),
+                      headSha: c.decodeIfPresent(String.self, forKey: .headSha),
+                      visualEvidenceSha: c.decodeIfPresent(String.self, forKey: .visualEvidenceSha),
+                      critique: c.decodeIfPresent(JSONValue.self, forKey: .critique))
         guard try c.decode(Status.self, forKey: .status) == status,
               try c.decode(Int.self, forKey: .exitCode) == exitCode else {
             throw AgentContractError.invalid("audit status does not match the findings")

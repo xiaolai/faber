@@ -873,7 +873,7 @@ def run_unified_audit(
                     "ruleId": "AUD-CRITIQUE-REQUIRED",
                     "legacyAlias": None,
                     "source": "critique",
-                    "tier": "rubric",
+                    "tier": "runtime",
                     "severity": "error",
                     "confidence": "measured",
                     "message": (

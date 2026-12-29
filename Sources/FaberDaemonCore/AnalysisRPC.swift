@@ -289,7 +289,12 @@ extension DaemonRouter {
             ),
             suppressed: report.suppressed.map {
                 .init(ruleId: $0.ruleId, reason: $0.reason, source: $0.source, path: $0.path, line: $0.line)
-            }
+            },
+            surfaceCoverage: try report.surfaceCoverage.map { try JSONValue(encoding: $0) },
+            evidenceFreshness: try report.evidenceFreshness.map { try JSONValue(encoding: $0) },
+            headSha: report.headSha,
+            visualEvidenceSha: report.visualEvidenceSha,
+            critique: report.critique
         )
         guard receipt.exitCode == report.exitCode else {
             throw JSONRPCError.offline("Inconsistent audit verdict.")

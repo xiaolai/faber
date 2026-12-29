@@ -107,7 +107,7 @@
   "Sources/FaberCLI/HIGCommands.swift": {
     "reason": "Parses and forwards Wave 3 --evidence-receipt, --critique, --require-critique, and --author-family flags and prints surface/freshness warnings (#3537).",
     "role": "adapter",
-    "sha256": "2642d993c6bdb1b975dd5144006393e412f79928ab0b6665c8a2be91e7d94786"
+    "sha256": "a15b1d56ea18e36841c07fd6359d79d38cb42a4741c9c077dd061016764ca802"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -127,7 +127,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Stamps headSha/visualEvidenceSha on MatrixReceipt and runs opt-in decoupled critique via RubricCritiqueCommands (#3537).",
     "role": "adapter",
-    "sha256": "b39d72200599011c1c42782157ae3a63f17067c0ffb077c3d226cd3e179c7ed1"
+    "sha256": "099e6bd357358e10f5a9dd5192c1562af3a4aa137ca0b6a6cd596f479739add7"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -467,7 +467,7 @@
   "Sources/FaberDaemonCore/AnalysisRPC.swift": {
     "reason": "Daemon RPC adapter forwarding maxSuppressions/requireFull and preserving coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed in AuditReceipt (#3524).",
     "role": "adapter",
-    "sha256": "3e7d24f7f954d241bc7b4e061c3ca9ccf18976059acea544174a0513b24760ea"
+    "sha256": "e1f1028b0f0b8205045641109d20ebad7eb0adc5489e822056662053557b5049"
   },
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
@@ -1362,7 +1362,7 @@
   "Sources/FaberProtocol/AuditReceipt.swift": {
     "reason": "Strict Codable audit receipt model with optional backward-compatible coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed fields (#3524).",
     "role": "contract",
-    "sha256": "1b7dd25b3fdd73c43d0f7e51eb425e17d2b2bec203489e3315d6b616b3a5b906"
+    "sha256": "8795cf792c43dcd5601851935d375f4891d24ff1adf4111d5b1e71eb1b854465"
   },
   "Sources/FaberProtocol/BrowserRuntime.swift": {
     "reason": "Translates native browser observations and driver errors to Rust browser lifecycle, viewport, recovery and epoch decisions.",
@@ -2267,7 +2267,7 @@
   "conformance/audit.py": {
     "reason": "Wires Wave 3 surface_coverage, evidence_freshness, and opt-in critique into unified audit JSON receipt and CLI warnings (#3537).",
     "role": "adapter",
-    "sha256": "ebd29b74b708e4f11478ef7022cb4aace786b45a2129f97d00a42adbeeb2b05a"
+    "sha256": "e0ea86a83cee3896964b9981f62a8b50f26a1db1342e622a9d77afa2cf49a2ea"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

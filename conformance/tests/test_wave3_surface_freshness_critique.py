@@ -578,7 +578,8 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
     assert req_only["critique"]["analyzePacket"]["totalPanels"] == 1
     # Without explicit somImagePath/annotatedImagePath, somAnnotated must be False honestly (R2 #6).
     assert req_only["critique"]["analyzePacket"]["somAnnotated"] is False
-    assert any(f["ruleId"] == "AUD-CRITIQUE-REQUIRED" for f in req_only["findings"])
+    crit_findings = [f for f in req_only["findings"] if f["ruleId"] == "AUD-CRITIQUE-REQUIRED"]
+    assert crit_findings and crit_findings[0]["tier"] == "runtime"
     assert req_only["exitCode"] == 1
 
     # Missing modelFamily rejected (R2 #5), missing rubric criterion ID rejected (R2 #4).

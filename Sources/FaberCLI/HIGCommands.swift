@@ -122,7 +122,7 @@ extension OrthogonalCommands {
                         desktopFindings.append(UnifiedAuditFinding(
                             ruleId: "AUD-CRITIQUE-REQUIRED",
                             source: "critique",
-                            tier: "rubric",
+                            tier: "runtime",
                             severity: "error",
                             confidence: "measured",
                             message: "Required cross-family critique failed or remained UNMEASURED.",
