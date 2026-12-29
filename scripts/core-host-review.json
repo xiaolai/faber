@@ -2220,9 +2220,9 @@
     "sha256": "0090af3f31ba512524bf0c50820c00c600fb0ee2a004d1b6be40227bdde7bb23"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Respects explicitly targeted subdirs inside excluded ancestor paths in walk_files (#3546).",
+    "reason": "Respects explicitly targeted subdirs inside excluded ancestor paths; adds hash/FourCharCode hex exemptions while guarding color properties (#3546, #3548).",
     "role": "adapter",
-    "sha256": "55f7d813ef7534b9dd8e2e68c6d083acba478533370472b93ef665c7a190b624"
+    "sha256": "5849eec68b0beff4689f8d4317d4bb0bfd2652ad14cf5fc2cacef2cd1bbf4c67"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Translates C# syntax facts and callee-scoped project token_prefixes to shared analyzer policy and diagnostics (#3524).",
@@ -2240,9 +2240,9 @@
     "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Masks Swift string literals before hiddenTitleBar check and handles bare computed-property sheet roots (#3546).",
+    "reason": "Masks Swift string literals before hiddenTitleBar, handles bare computed-property sheet roots, exempts menu Divider(), and traces non-activating NSPanel overlays (#3546, #3548).",
     "role": "adapter",
-    "sha256": "e52f691a378986fb01e4bbaba98e6010bf295f1bb5a1fe32ebd46790f2ad4256"
+    "sha256": "7660cdb0545288394a9a232ee66c0c7591039697b4a24d543a9a0a22a5a9bf88"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2250,9 +2250,9 @@
     "sha256": "4c51c2da93915505e0e09c9830ec6c986719ec761d11ef989e3d921d8b2e2354"
   },
   "conformance/analyzers/web_ast.py": {
-    "reason": "Reports markup, theme, accessibility, paste facts, and project-declared token_prefixes to core web checks (#3524).",
+    "reason": "Recognizes strict theme-root selectors for CSS custom-property definitions without exempting descendants or visual properties (#3548).",
     "role": "adapter",
-    "sha256": "4f0bcf5ddb179ae8d9ad476cb4584f76875f3ff39f9f4b2264081940b8268c48"
+    "sha256": "62f2c3711aa1029cb8106b486f7162f1bcbe5932582d5745cb239ef3e3c7d959"
   },
   "conformance/analyzers/xaml_ast.py": {
     "reason": "Parses XAML syntax with project-declared token_prefixes and emits diagnostics for shared control and suppression verdicts (#3524).",
@@ -2260,9 +2260,9 @@
     "sha256": "c003a1eeb422ea99afa77ac62f1a38fc1c0dbcaf4545f93764eae3ad2ed68bc0"
   },
   "conformance/asset_gate.py": {
-    "reason": "Pillow, SVG, bundle, and pure-Python Mach-O SDK decoding (incl. SwiftPM .build product dirs, gated by explicit targetOS >= 26.0 and faber.yaml excludes) for Rust layer, ink, scale, SDK-compat, and platform gate outcomes.",
+    "reason": "Rasterizes .icon SVG foreground layers via alpha-preserving rsvg-convert/AppKit NSImage and skips sibling HarmonyOS fallback icon dirs when a valid layered_image.json passes (#3548).",
     "role": "adapter",
-    "sha256": "11cd844def37b8ce04ca0b1e1aad7484c1477627cf2553cac45e8e17526d7d84"
+    "sha256": "527107961e00bbe9079c0b3e4ad69d5b976421bf87d20ec9cebd648c9e678a0a"
   },
   "conformance/audit.py": {
     "reason": "Wires Wave 3 surface_coverage, evidence_freshness, and opt-in critique into unified audit JSON receipt and CLI warnings (#3537).",

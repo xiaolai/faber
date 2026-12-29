@@ -297,13 +297,56 @@ def _has_direct_non_activating_nspanel_call(text: str) -> bool:
     return False
 
 
+_SWIFT_MENU_SCOPE_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9_])(?:CommandGroup|CommandMenu|MenuBarExtra|Menu)(?=$|[^A-Za-z0-9_])|\.contextMenu(?=$|[^A-Za-z0-9_])"
+)
+_SWIFT_NON_MENU_CONTAINER_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9_])(?:VStack|HStack|ZStack|LazyVStack|LazyHStack|List|Form|ScrollView|Grid)(?=$|[^A-Za-z0-9_])"
+)
+_STYLE_MASK_INSERT_NONACTIVATING_RE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*[?!]?\.\s*styleMask\.(?:insert|formUnion)\s*\([^)]*\.nonactivatingPanel\b"
+)
+
+
+def _is_in_swiftui_menu_scope(code: str, pos: int) -> bool:
+    """Return True if `Divider()` at `pos` is enclosed in a SwiftUI menu container (where it maps to NSMenuItem.separator())."""
+    for scope in _enclosing_brace_scopes(code, pos):
+        header = scope.split("{", 1)[0]
+        if _TYPE_DECL_HEADER_RE.search(header):
+            break
+        if _SWIFT_NON_MENU_CONTAINER_RE.search(header):
+            return False
+        if _SWIFT_MENU_SCOPE_RE.search(header):
+            return True
+    return False
+
+
 def _non_activating_nspanel_names(code: str) -> set[str]:
     """Return class names of non-activating NSPanel overlay subclasses defined in `code`."""
     names: set[str] = set()
+    inserted_vars = {m.group(1) for m in _STYLE_MASK_INSERT_NONACTIVATING_RE.finditer(code)}
     for m in NSPANEL_SUBCLASS_RE.finditer(code):
+        sub_name = m.group(1)
         body, _ = extract_brace_block(code, m.end() - 1)
         if NSPANEL_NON_ACTIVATING_RE.search(body):
-            names.add(m.group(1))
+            names.add(sub_name)
+            continue
+        # Also exempt floating NSPanel subclasses configured via `panel.styleMask.insert(.nonactivatingPanel)`
+        # when constructed without `.titled`.
+        if inserted_vars:
+            has_typed_var = any(
+                re.search(rf"\b(?:let|var)\s+{re.escape(v)}\s*:\s*{re.escape(sub_name)}[?!]?\b", code)
+                for v in inserted_vars
+            )
+            if has_typed_var:
+                has_titled_ctor = False
+                for cm in re.finditer(rf"\b{re.escape(sub_name)}(?:\.init)?\s*\(", code):
+                    args, _ = _extract_paren_block(code, cm.end() - 1)
+                    if ".titled" in args:
+                        has_titled_ctor = True
+                        break
+                if not has_titled_ctor:
+                    names.add(sub_name)
     return names
 
 
@@ -398,12 +441,20 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             ):
                 stored_win_props.add(pm.group(1))
         combined_type = "\n".join(type_bodies)
+        local_nonactivating_panels: set[str] = set()
+        for lm in re.finditer(
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:AppKit\.)?NSPanel\s*=\s*\.init|(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?)\s*\(",
+            combined_type,
+        ):
+            if _nspanel_call_at_is_nonactivating(combined_type, lm.end() - 1):
+                local_nonactivating_panels.add(lm.group(1))
         for pm in re.finditer(
             r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?NSPanel\b",
             combined_type,
         ):
             pname = pm.group(1)
-            # Only exempt `pname` if `pname` ITSELF is assigned a nonactivating NSPanel constructor!
+            # Only exempt `pname` if `pname` ITSELF is assigned a nonactivating NSPanel constructor
+            # (directly or via a 1-hop local variable constructed with `.nonactivatingPanel`).
             for am in re.finditer(
                 rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*(?:AppKit\.)?NSPanel(?:\.init)?\s*\(",
                 combined_type,
@@ -411,6 +462,12 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 if _nspanel_call_at_is_nonactivating(combined_type, am.end() - 1):
                     stored_nonactivating_panels.add(pname)
                     break
+            if pname not in stored_nonactivating_panels and local_nonactivating_panels:
+                if any(
+                    re.search(rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*{re.escape(lv)}\b", combined_type)
+                    for lv in local_nonactivating_panels
+                ):
+                    stored_nonactivating_panels.add(pname)
     local_decls_in_func = {
         m.group(1)
         for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
@@ -507,6 +564,33 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 innermost,
             ):
                 return evaluate("swift-panel", True, False, False, False)
+
+    # Also track helper methods taking an `NSPanel` parameter inside a controller that exclusively
+    # owns non-activating `NSPanel` property/properties (zero window properties, zero ordinary NSPanel ctors).
+    if (
+        bound_var
+        and stored_nonactivating_panels
+        and not stored_win_props
+        and not win_vars
+        and enclosing_type_name
+    ):
+        has_ordinary_panel_ctor = any(
+            not _nspanel_call_at_is_nonactivating(combined_type, pm.end() - 1)
+            for pm in re.finditer(r"\b(?:AppKit\.)?NSPanel(?:\.init)?\s*\(", combined_type)
+        )
+        if not has_ordinary_panel_ctor:
+            func_hdr = outermost_func.split("{", 1)[0]
+            if not MAIN_WINDOW_TARGET_RE.search(outermost_func):
+                for pm in re.finditer(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?NSPanel\b",
+                    func_hdr,
+                ):
+                    param_name = pm.group(1)
+                    if re.search(
+                        rf"\b{re.escape(param_name)}\s*[?!]?\.\s*contentView(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
+                        innermost,
+                    ):
+                        return True
 
     names = panel_names | stored_nonactivating_panels
     panel_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b") if names else None
@@ -2181,8 +2265,10 @@ def analyze_swift_with_meta(
             )
         )
 
-    # TOK-003: Stray hairline dividers
+    # TOK-003: Stray hairline dividers (exempt native menu separators inside SwiftUI menu containers)
     for m in re.finditer(r"\bDivider\s*\(\s*\)|\bNSBox\s*\([^)]*\.separator", code):
+        if m.group(0).startswith("Divider") and _is_in_swiftui_menu_scope(code, m.start()):
+            continue
         line_no = line_at_offset(code, m.start())
         if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
             findings.append(

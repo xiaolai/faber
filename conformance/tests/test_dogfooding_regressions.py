@@ -235,7 +235,7 @@ def test_codex_hardening_edge_cases(tmp_path: Path):
     receipt = run_unified_audit(target_path=tmp_path, platform="web", static=True)
     assert receipt["exitCode"] == 0
 
-    # SVG foreground layer inside .icon bundle must return structured FAIL (not crash Pillow)
+    # SVG foreground layer inside .icon bundle must be rasterized and ink-measured (or return structured FAIL without rasterizer)
     bundle = tmp_path / "Vector.icon"
     assets = bundle / "Assets"
     assets.mkdir(parents=True)
@@ -246,7 +246,8 @@ def test_codex_hardening_edge_cases(tmp_path: Path):
     )
     svg_report = audit_assets(tmp_path, platform="macos")
     assert svg_report["status"] == "FAIL"
-    assert "raster" in svg_report["checks"][0]["detail"].lower()
+    detail = svg_report["checks"][0]["detail"].lower()
+    assert "optical ink" in detail or "raster" in detail
 
     # Scale > 1.0 (within 0.0...1.5) respected for Apple .icon bundles
     bundle2 = tmp_path / "Scaled.icon"

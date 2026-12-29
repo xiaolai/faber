@@ -99,12 +99,39 @@ _UNICODE_BOUNDARY_HEX = frozenset({
     "0xfffd",
 })
 
+_HASH_AND_ROUND_HEX = frozenset({
+    # SHA-1 / MD5 initial vectors & SHA-1 round constants
+    "0x67452301",
+    "0xefcdab89",
+    "0x98badcfe",
+    "0x10325476",
+    "0xc3d2e1f0",
+    "0x5a827999",
+    "0x6ed9eba1",
+    "0x8f1bbcdc",
+    "0xca62c1d6",
+    # SHA-256 initial vectors
+    "0x6a09e667",
+    "0xbb67ae85",
+    "0x3c6ef372",
+    "0xa54ff53a",
+    "0x510e527f",
+    "0x9b05688c",
+    "0x1f83d9ab",
+    "0x5be0cd19",
+})
+
+_NON_COLOR_HEX = _UNICODE_BOUNDARY_HEX | _HASH_AND_ROUND_HEX
+
 _NON_COLOR_CONTEXT_RE = re.compile(
-    r"\b(?:FourCharCode|OSType|ResType|AEKeyword|EventHotKeyID|signature|kEvent\w*|kAE\w*|"
-    r"fourcc|unicode|codepoint|code_point|codePoint|scalar|fromCodePoint|charCode|"
-    r"utf8|utf16|utf32|surrogate|bitmask)\b",
+    r"\b(?:FourCharCode|OSType|ResType|AEKeyword|EventHotKeyID|EventHotKey\w*|signature|defaultSignature|"
+    r"kEvent\w*|kAE\w*|fourcc|unicode|codepoint|code_point|codePoint|scalar|fromCodePoint|charCode|"
+    r"utf8|utf16|utf32|surrogate|bitmask|UInt32|Int32|Uint32Array|hotKey|hotkey|rotl|rotr|"
+    r"sha1|sha256|hmac|totp|crc32|magic)\b",
     re.IGNORECASE,
 )
+
+_MULTILINE_FOURCC_RE = re.compile(r"\b(?:FourCharCode|OSType|EventHotKeyID)\b")
 
 _COLOR_CTOR_BEFORE_RE = re.compile(
     r"\b(?:Color|NSColor|UIColor|Color\.FromArgb|rgb|rgba|argb|"
@@ -114,8 +141,9 @@ _COLOR_CTOR_BEFORE_RE = re.compile(
 )
 
 _COLOR_PROP_CONTEXT_RE = re.compile(
-    r"\b(?:color|fill|stroke|background|foreground|tint|accent|border|shadow|highlight|brush)\b",
-    re.IGNORECASE,
+    r"(?i:\b(?:color|fill|stroke|background|foreground|tint|accent|border|shadow|highlight|brush)\b)"
+    r"|(?<=[a-z])(?:Color|Fill|Stroke|Background|Foreground|Tint|Accent|Border|Shadow|Highlight|Brush)\b"
+    r"|\b(?:color|fill|stroke|background|foreground|tint|accent|border|shadow|highlight|brush)(?=[A-Z])"
 )
 
 _BITWISE_BEFORE_RE = re.compile(r"(?:[&|^~]|<<|>>)\s*$")
@@ -142,7 +170,7 @@ def is_token_definition_file(
 
 
 def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -> bool:
-    """Return True when a 0x... hex literal is clearly non-color (Unicode, FourCharCode, bitmask)."""
+    """Return True when a 0x... hex literal is clearly non-color (Unicode, FourCharCode, hash IV, bitmask)."""
     low = match_text.lower()
     line_start = code.rfind("\n", 0, start) + 1
     line_end = code.find("\n", end)
@@ -152,10 +180,30 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
     after = code[end:line_end]
     line_text = code[line_start:line_end]
 
+    # Inspect enclosing +/-2 lines for multiline FourCharCode/OSType/EventHotKeyID declarations.
+    ctx_start = line_start
+    for _ in range(2):
+        if ctx_start <= 0:
+            break
+        ctx_start = code.rfind("\n", 0, ctx_start - 1) + 1
+    ctx_end = line_end
+    for _ in range(2):
+        if ctx_end >= len(code):
+            break
+        nxt = code.find("\n", ctx_end + 1)
+        ctx_end = len(code) if nxt == -1 else nxt
+    has_non_color_ctx = bool(_NON_COLOR_CONTEXT_RE.search(line_text)) or bool(
+        _MULTILINE_FOURCC_RE.search(code[ctx_start:ctx_end])
+    )
+    has_color_prop = bool(_COLOR_PROP_CONTEXT_RE.search(line_text))
+    # Never let generic UInt32/Int32 typing mask a real color property like `let tintColor: UInt32 = 0xFF007AFF`.
+    if has_color_prop and low not in _NON_COLOR_HEX:
+        has_non_color_ctx = False
+
     return evaluate("noncolor", low.startswith("0x"), bool(_COLOR_CTOR_BEFORE_RE.search(before)),
                     bool(_BITWISE_BEFORE_RE.search(before) or _BITWISE_AFTER_RE.search(after)),
-                    bool(_NON_COLOR_CONTEXT_RE.search(line_text)), low in _UNICODE_BOUNDARY_HEX,
-                    bool(_COLOR_PROP_CONTEXT_RE.search(line_text)))
+                    has_non_color_ctx, low in _NON_COLOR_HEX,
+                    has_color_prop)
 
 
 def load_faber_yaml_config(root: Path) -> Dict[str, Any]:

@@ -1504,7 +1504,18 @@ def analyze_css(
                 )
                 break
 
-            is_root_token_block = ":root" in selector
+            def _is_theme_root_selector(raw_sel: str) -> bool:
+                parts = [p.strip() for p in _split_top_level_selectors(raw_sel) if p.strip()]
+                if not parts:
+                    return False
+                token_re = re.compile(
+                    r"^(?::root|:host|html)(?:\[[^\]]+\]|:[a-zA-Z-]+(?:\([^)]*\))?)*$"
+                    r"|^(?:\[data-(?:theme|color-scheme|appearance)(?:[~|^$*]?=[^\]]*)?\])+"
+                    r"(?::[a-zA-Z-]+(?:\([^)]*\))?)*$"
+                )
+                return all(bool(token_re.fullmatch(p)) for p in parts)
+
+            is_root_token_block = ":root" in selector or _is_theme_root_selector(selector)
             is_focus_selector = ":focus" in selector
             is_pointer_only_focus_sel = _is_pointer_only_focus_selector(selector)
             is_focus_visible_sel = _has_focus_visible_selector(selector)

@@ -153,8 +153,8 @@ struct DemoView: View {
     cs_raw = "class V { object c = Color.FromArgb(255, 10, 20, 30); }"
     assert [f for f in analyze_csharp(tmp_path / "Raw.cs", cs_raw, extra_token_prefixes=("ClavigerTokens.",)) if f.rule_id == "TOK-002"]
 
-    # 7. Web (CSS + TSX) & Rust embedded GTK CSS
-    css_src = '[data-theme="dark"] { --claviger-bg: #111111; } .card { padding: var(--claviger-space-md); }'
+    # 7. Web (CSS + TSX) & Rust embedded GTK CSS (non-root custom property requires declared token prefix)
+    css_src = '.panel { --claviger-bg: #111111; } .card { padding: var(--claviger-space-md); }'
     assert [f for f in analyze_css(tmp_path / "app.css", css_src) if f.rule_id == "TOK-002"]
     assert not analyze_css(tmp_path / "app.css", css_src, extra_token_prefixes=("--claviger-",))
     css_mixed = ".card { padding: 12px var(--claviger-space-md); }"

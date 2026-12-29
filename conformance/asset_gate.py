@@ -17,8 +17,11 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -763,6 +766,52 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
     return _first_png(bundle_dir, excluded_names=excluded_bg_names), 1.0
 
 
+def _rasterize_svg_to_rgba(svg_path: Path, size: int = 1024):
+    """Rasterize an SVG layer to a transparent RGBA Pillow image without flattening alpha."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_png = Path(tmpdir) / "layer.png"
+        rsvg = shutil.which("rsvg-convert")
+        if rsvg:
+            proc = subprocess.run(
+                [rsvg, "-w", str(size), "-h", str(size), "-o", str(out_png), str(svg_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and out_png.is_file():
+                return _open_rgba(out_png)
+        if sys.platform == "darwin" and shutil.which("swift"):
+            swift_script = (
+                "import AppKit\n"
+                "import Foundation\n"
+                "let svgURL = URL(fileURLWithPath: CommandLine.arguments[1])\n"
+                "let outURL = URL(fileURLWithPath: CommandLine.arguments[2])\n"
+                "let sz = Int(CommandLine.arguments[3]) ?? 1024\n"
+                "guard let img = NSImage(contentsOf: svgURL),\n"
+                "      let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: sz, pixelsHigh: sz, "
+                "bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, "
+                "colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),\n"
+                "      let ctx = NSGraphicsContext(bitmapImageRep: rep) else { exit(2) }\n"
+                "NSGraphicsContext.saveGraphicsState()\n"
+                "NSGraphicsContext.current = ctx\n"
+                "ctx.cgContext.clear(CGRect(x: 0, y: 0, width: sz, height: sz))\n"
+                "img.draw(in: NSRect(x: 0, y: 0, width: sz, height: sz), from: .zero, operation: .sourceOver, fraction: 1.0)\n"
+                "NSGraphicsContext.restoreGraphicsState()\n"
+                "guard let data = rep.representation(using: .png, properties: [:]) else { exit(3) }\n"
+                "try data.write(to: outURL)\n"
+            )
+            proc = subprocess.run(
+                ["swift", "-e", swift_script, str(svg_path), str(out_png), str(size)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and out_png.is_file():
+                return _open_rgba(out_png)
+            raise OSError(f"macOS NSImage SVG rasterization failed: {proc.stderr.strip() or proc.returncode}")
+    raise OSError("No alpha-preserving SVG rasterizer available (install rsvg-convert or run on macOS with swift)")
+
+
 def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: str, check_id: str) -> None:
     try:
         payload = json.loads(icon_json.read_text(encoding="utf-8"))
@@ -780,15 +829,8 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     if foreground is None:
         _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no foreground PNG.")
         return
-    if foreground.suffix.lower() == ".svg":
-        _check(
-            checks, check_id=check_id, platform=platform, path=foreground,
-            ok=False,
-            detail="SVG foreground layer cannot be optically ink-measured without rasterization; provide a raster PNG layer",
-        )
-        return
     try:
-        img = _open_rgba(foreground)
+        img = _rasterize_svg_to_rgba(foreground) if foreground.suffix.lower() == ".svg" else _open_rgba(foreground)
     except OSError as error:
         _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
         return
@@ -933,10 +975,12 @@ def _audit_harmony(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
     grouped: Dict[Path, List[Path]] = {}
     for path in paths:
         grouped.setdefault(path.parent, []).append(path)
+    results: List[Tuple[bool, bool, Path, str]] = []
     for directory, files in grouped.items():
         names = {path.name.lower() for path in files}
         layered_json = next((path for path in files if path.name.lower() == "layered_image.json"), None)
         ok = False
+        has_valid_layered_json = False
         detail = "Need foreground.png and background.png, or layered_image.json naming both layers."
         if layered_json is not None:
             try:
@@ -953,11 +997,19 @@ def _audit_harmony(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
                 fg = _resolve_harmony_layer(directory, str(layer_map["foreground"]))
                 bg = _resolve_harmony_layer(directory, str(layer_map["background"]))
                 ok = fg is not None and bg is not None
+                has_valid_layered_json = ok
                 detail = "layered_image.json resolves both layers" if ok else "layered_image.json names a missing layer"
         if not ok and "foreground.png" in names and "background.png" in names:
             ok = True
             detail = "foreground.png and background.png are both present"
         anchor = layered_json or files[0]
+        results.append((has_valid_layered_json, ok, anchor, detail))
+    any_valid_layered = any(item[0] for item in results)
+    for has_valid_layered_json, ok, anchor, detail in results:
+        # When another HarmonyOS media directory ships a valid layered_image.json, do not fail
+        # sibling fallback AppScope icon directories that have no layered_image.json.
+        if any_valid_layered and not ok and anchor.name.lower() != "layered_image.json":
+            continue
         _check(checks, check_id="HARMONY-LAYERED", platform="harmonyos", path=anchor, ok=ok, detail=detail)
 
 
