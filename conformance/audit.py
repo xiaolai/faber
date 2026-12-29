@@ -53,6 +53,7 @@ if __package__ in (None, ""):
         grade_inspect_payload,
     )
     from conformance.analyzers.common import (  # type: ignore[import-not-found]
+        _consume_lang_string,
         is_token_definition_file,
         load_faber_yaml_config,
         resolve_token_prefixes,
@@ -95,7 +96,12 @@ else:
         grade_bundle,
         grade_inspect_payload,
     )
-    from .analyzers.common import is_token_definition_file, load_faber_yaml_config, resolve_token_prefixes
+    from .analyzers.common import (
+        _consume_lang_string,
+        is_token_definition_file,
+        load_faber_yaml_config,
+        resolve_token_prefixes,
+    )
     from .analyzers.rust_ast import analyze_gtk_css
     from .analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
@@ -107,21 +113,20 @@ else:
     from .rules import ALL_RULES, Finding
 
 PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
-    "web": {".html", ".htm", ".css", ".ts", ".tsx", ".jsx"},
-    "macos": {".swift"},
-    "ios": {".swift"},
-    "android": {".kt"},
-    "windows": {".xaml", ".cs"},
-    "linux": {".rs", ".css"},
-    "harmony": {".ets"},
+    key: set(items) for key, items in evaluate("audit-extensions").items()
 }
 
 EXTENSION_ANALYZERS = {
     ".swift": analyze_swift,
     ".css": analyze_css,
+    ".js": analyze_ts_html,
+    ".mjs": analyze_ts_html,
+    ".cjs": analyze_ts_html,
     ".ts": analyze_ts_html,
     ".tsx": analyze_ts_html,
     ".jsx": analyze_ts_html,
+    ".vue": analyze_ts_html,
+    ".svelte": analyze_ts_html,
     ".html": analyze_ts_html,
     ".htm": analyze_ts_html,
     ".kt": analyze_kotlin,
@@ -131,9 +136,106 @@ EXTENSION_ANALYZERS = {
     ".rs": analyze_rust,
 }
 
+# Explicit set of rule IDs and waiver tags eligible for inline `faber-allow:` suppression.
+# Provenance (tier0), coverage/budget meta-rules (AUD-*), and arbitrary unknown IDs cannot be waived inline.
+WAIVABLE_INLINE_RULES: frozenset[str] = frozenset({
+    "TOK-001", "TOK-002", "TOK-003", "TOK-004", "OPT-003", "STA-001",
+    "SDK-001", "SDK-004",
+    "SWIFT-SHEET-FRAME", "SWIFT-NESTED-SCROLL-FORM", "SWIFT-SEGMENTED-CONDITIONAL", "SWIFT-ICON-BUTTON-HELP",
+    "macos.layout.tokens", "macos.color.semantic", "macos.layout.semantic-separator",
+    "macos.chrome.native", "macos.sidebar.native-selection",
+    "ios.layout.tokens", "ios.layout.semantic-separator",
+    "android.layout.tokens", "android.layout.semantic-separator",
+    "harmony.layout.tokens", "harmony.layout.semantic-separator",
+    "windows.layout.tokens", "windows.layout.semantic-separator",
+    "linux.layout.tokens", "linux.layout.semantic-separator", "linux.adw.window",
+    "linux.shell.no-root-webview", "linux.css.button-min-height", "linux.font.system-cjk-safe",
+    "linux.style.no-prefer-dark", "linux.list.no-tree-view", "linux.actions.single-suggested",
+    "linux.a11y.icon-button-name", "linux.dialog.adw-alert", "linux.nav.no-bottom-tabs-desktop",
+    "linux.prefs.adw", "linux.tokens.named-colors", "linux.css.no-global-widget-override",
+    "web.focus.outline-none", "WEB-OUTLINE-NONE",
+    "web.a11y.div-click", "WEB-CLICKABLE-NONSEMANTIC",
+    "web.a11y.img-no-alt", "WEB-IMG-NO-ALT",
+    "web.a11y.block-paste", "WEB-BLOCK-PASTE",
+    "web.motion.transition-all", "WEB-TRANSITION-ALL",
+    "web.motion.reduced-motion", "WEB-REDUCED-MOTION",
+    "web.layout.grid-overflow-375", "WEB-GRID-OVERFLOW-375",
+    "web.layout.raw-vh", "WEB-RAW-VH",
+    "web.typography.user-select-none", "WEB-USER-SELECT-NONE",
+    "web.color.semantic", "web.chrome.no-fake-traffic-lights",
+    "semantic-separator", "chrome-native", "appkit-bridge", "toolbar-hijack",
+    "toolbar-label-style", "sidebar-native-selection", "macos-sidebar-fake-selection",
+    "unsized-sheet", "unsized-popover", "status.placeholder",
+    "raw-color", "raw-unit", "gtk4-14-css", "raw-gtk-window",
+    "custom-backdrop", "sidecar-webview", "legacy-windows-interop", "ime-handled",
+})
+
 INLINE_ALLOW_COMMENT_RE = re.compile(
     r"(?://|#|/\*|<!--)\s*faber-allow:\s*([A-Za-z0-9_.-]+)(?:\s+(.*?))?(?:\*/|-->|$)"
 )
+
+
+def _ext_to_lang(ext: str) -> Optional[str]:
+    return {
+        ".swift": "swift",
+        ".rs": "rust",
+        ".html": "html",
+        ".htm": "html",
+        ".vue": "html",
+        ".svelte": "html",
+        ".cs": "c_sharp",
+    }.get(ext.lower())
+
+
+def _mask_strings_for_allow_scan(content: str, ext: str) -> str:
+    """Replace string literal contents with spaces (preserving newlines/offsets) so `faber-allow:` inside strings is ignored."""
+    if ext.lower() in {".xaml", ".xml"}:
+        # In XML/XAML, waivers live strictly inside `<!-- ... -->` comments; blank out attribute values/text outside comments.
+        out: List[str] = []
+        pos = 0
+        for m in re.finditer(r"<!--[\s\S]*?-->", content):
+            gap = content[pos : m.start()]
+            out.append("".join("\n" if c == "\n" else " " for c in gap))
+            out.append(m.group(0))
+            pos = m.end()
+        tail = content[pos:]
+        out.append("".join("\n" if c == "\n" else " " for c in tail))
+        return "".join(out)
+
+    lang = _ext_to_lang(ext)
+    out = []
+    i = 0
+    n = len(content)
+    while i < n:
+        ch = content[i]
+        # Never treat comment openers as string delimiters
+        if ch == "/" and i + 1 < n and content[i + 1] == "/":
+            nl = content.find("\n", i + 2)
+            end = n if nl == -1 else nl
+            out.append(content[i:end])
+            i = end
+            continue
+        if ch == "/" and i + 1 < n and content[i + 1] == "*":
+            close = content.find("*/", i + 2)
+            end = n if close == -1 else close + 2
+            out.append(content[i:end])
+            i = end
+            continue
+        if ch == "<" and content.startswith("<!--", i):
+            close = content.find("-->", i + 4)
+            end = n if close == -1 else close + 3
+            out.append(content[i:end])
+            i = end
+            continue
+        if ch in ('"', "'", "`", "#", "r", "b", "c"):
+            lit_end = _consume_lang_string(content, i, lang)
+            if lit_end is not None and lit_end > i:
+                out.append("".join("\n" if c == "\n" else " " for c in content[i:lit_end]))
+                i = lit_end
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _scan_inline_allows(file_path: Path, root: Path, content: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -145,13 +247,17 @@ def _scan_inline_allows(file_path: Path, root: Path, content: Optional[str] = No
             return records
     if "faber-allow:" not in content:
         return records
+    masked = _mask_strings_for_allow_scan(content, file_path.suffix)
     rel = _normalize_finding_path(str(file_path), root)
-    for idx, line in enumerate(content.splitlines(), start=1):
+    for idx, line in enumerate(masked.splitlines(), start=1):
         m = INLINE_ALLOW_COMMENT_RE.search(line)
         if m:
+            rule_id = m.group(1).strip()
+            if rule_id not in WAIVABLE_INLINE_RULES:
+                continue
             records.append(
                 {
-                    "ruleId": m.group(1).strip(),
+                    "ruleId": rule_id,
                     "reason": (m.group(2) or "explicit faber-allow").strip(),
                     "source": "static",
                     "path": rel,
@@ -393,7 +499,7 @@ def run_unified_audit(
     evidence_receipt_path: Optional[Path] = None,
     critique: bool = False,
     require_critique: bool = False,
-    author_family: str = "google",
+    author_family: Optional[str] = None,
     source_paths: Optional[Sequence[Path]] = None,
     skip_surface_coverage: bool = False,
 ) -> Dict[str, Any]:
@@ -477,9 +583,17 @@ def run_unified_audit(
 
         root = resolved if resolved.is_dir() else resolved.parent
         allowlist = _load_allowlist(root, allowlist_path)
+        effective_source_paths: Optional[Sequence[Path]] = source_paths
+        if not effective_source_paths and resolved.is_dir() and faber_cfg:
+            manifest_dir = faber_cfg.get("manifest_dir")
+            cfg_sp = (faber_cfg.get("source_paths_by_platform") or {}).get(platform) or []
+            if manifest_dir is not None and resolved == manifest_dir and cfg_sp:
+                existing_sp = [Path(p) for p in cfg_sp if (root / p).exists()]
+                if existing_sp:
+                    effective_source_paths = existing_sp
         resolved_source_paths: List[Path] = []
-        if source_paths:
-            for sp in source_paths:
+        if effective_source_paths:
+            for sp in effective_source_paths:
                 sp_path = sp if sp.is_absolute() else (root / sp)
                 sp_resolved = sp_path.resolve()
                 if sp_resolved.exists():
@@ -516,7 +630,7 @@ def run_unified_audit(
         allowed_exts = PLATFORM_EXTENSIONS.get(platform)
         raw_static: List[Finding] = []
         if platform in ("windows", "macos", "linux"):
-            guard_roots = resolved_source_paths if source_paths else [resolved]
+            guard_roots = resolved_source_paths if effective_source_paths else [resolved]
             seen_guard_keys: Set[tuple[str, str, int, str]] = set()
             for guard_root in guard_roots:
                 for gf in _check_repo_level_guards(guard_root, changed_paths=changed_paths):
@@ -526,7 +640,7 @@ def run_unified_audit(
                         raw_static.append(gf)
 
         files: List[Path]
-        if source_paths:
+        if effective_source_paths:
             seen_files: Set[Path] = set()
             collected: List[Path] = []
             for sp_resolved in resolved_source_paths:
@@ -599,7 +713,11 @@ def run_unified_audit(
                 continue
             enriched = _enrich_static_finding(sf, root, rule_meta)
             ids = (sf.rule_id, sf.legacy_alias, enriched["ruleId"])
-            inline_match = any((enriched["path"], line, key) in inline for key in ids for line in (sf.line, sf.line - 1))
+            inline_match = any(
+                key in WAIVABLE_INLINE_RULES and (enriched["path"], line, key) in inline
+                for key in ids
+                for line in (sf.line, sf.line - 1)
+            )
             if evaluate("gate-filter", sf.tier == "tier0", inline_match, False, False) == 1:
                 continue
             allowed = _is_allowlisted(sf, allowlist, enriched["ruleId"])
@@ -1042,7 +1160,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--evidence-receipt", type=Path, default=None, help="Saved visual/matrix receipt JSON to check against HEAD")
     parser.add_argument("--critique", action="store_true", help="Run opt-in decoupled Analyze-then-Judge critique")
     parser.add_argument("--require-critique", action="store_true", help="Fail if --critique is UNMEASURED or reports FAIL items")
-    parser.add_argument("--author-family", type=str, default="google", help="Author model family for cross-family critique enforcement")
+    parser.add_argument("--author-family", type=str, default=None, help="Explicit author model family for cross-family critique enforcement")
     parser.add_argument("--project-rules", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)

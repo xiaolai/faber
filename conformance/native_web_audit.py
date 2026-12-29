@@ -354,7 +354,7 @@ async function main() {
       page.on("pageerror", err => pageErrors.push(String(err)));
       page.on("console", msg => { if (msg.type() === "error") consoleErrors.push(msg.text()); });
 
-      const resp = await page.goto(cell.url, { waitUntil: "networkidle", timeout: 15000 });
+      const resp = await page.goto(cell.url, { waitUntil: cfg.waitUntil || "load", timeout: 15000 });
       const navHttpStatus = resp ? resp.status() : null;
       if (navHttpStatus !== null && navHttpStatus >= 400) {
         cells.push({
@@ -404,7 +404,7 @@ async function main() {
 
       const dom = await page.evaluate(() => {
         const elems = [];
-        const nodes = Array.from(document.querySelectorAll("header,nav,main,aside,footer,h1,h2,h3,a,button,img,svg,article,p,li,span,[role],[data-testid]"));
+        const nodes = Array.from(document.querySelectorAll("header,nav,main,aside,footer,h1,h2,h3,a,button,input,textarea,select,label,form,img,svg,article,p,li,span,[role],[data-testid]"));
         let idx = 0;
         const idMap = new WeakMap();
         for (const el of nodes) {
@@ -422,11 +422,15 @@ async function main() {
           const entry = {
             id,
             role,
+            tag,
             parentRef: parentId,
             rect: { x: r.x, y: r.y, width: r.width, height: r.height },
             name: ariaLabel || el.getAttribute("alt") || directText,
             visible: true,
           };
+          if (tag === "input") {
+            entry.type = el.getAttribute("type") || "text";
+          }
           if (tag === "img") {
             entry.naturalWidth = el.naturalWidth;
             entry.naturalHeight = el.naturalHeight;
@@ -522,6 +526,8 @@ def run_web_native_audit(
     themes: Optional[List[str]] = None,
     locales: Optional[List[str]] = None,
     update_snapshots: bool = False,
+    allow_unmeasured: bool = False,
+    wait_until: str = "load",
     viewport_width: int = 1280,
     viewport_height: int = 800,
     out_dir: Optional[Path] = None,
@@ -613,6 +619,7 @@ def run_web_native_audit(
             "chromiumExecutable": caps["chromiumExecutable"],
             "axeMode": caps["axeMode"],
             "axePath": caps.get("axePath"),
+            "waitUntil": wait_until,
             "width": viewport_width,
             "height": viewport_height,
             "outDir": str(work_dir),
@@ -699,6 +706,7 @@ def run_web_native_audit(
                     "navHttpStatus": nav_http_status,
                     "detectors": {"status": "UNMEASURED", "reason": "NAV_HTTP_ERROR"},
                     "pageErrorCount": len(cell.get("pageErrors") or []),
+                    "consoleErrorCount": len(cell.get("consoleErrors") or []),
                 })
                 continue
 
@@ -876,7 +884,7 @@ def run_web_native_audit(
                     "metrics": {"impact": impact, "nodeCount": len(nodes)},
                 })
 
-            # 4. Runtime page errors
+            # 4. Runtime page errors & console errors
             for perr in cell.get("pageErrors") or []:
                 findings.append({
                     "ruleId": "WEB-PAGEERROR",
@@ -892,6 +900,21 @@ def run_web_native_audit(
                     "message": f"Uncaught page error: {perr}",
                     "metrics": {},
                 })
+            for cerr in cell.get("consoleErrors") or []:
+                findings.append({
+                    "ruleId": "WEB-CONSOLE-ERROR",
+                    "source": "native-web",
+                    "tier": "runtime",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "cellId": cell_id,
+                    "path": "",
+                    "line": 0,
+                    "snippet": str(cerr)[:120],
+                    "elementId": "console",
+                    "message": f"Console error: {cerr}",
+                    "metrics": {},
+                })
 
             cell_summaries.append({
                 "cellId": cell_id,
@@ -904,6 +927,7 @@ def run_web_native_audit(
                 "snapshotStatus": snap_res["status"],
                 "detectors": det_meta,
                 "pageErrorCount": len(cell.get("pageErrors") or []),
+                "consoleErrorCount": len(cell.get("consoleErrors") or []),
             })
 
         # 5. Cross-state VIS-JUMPING-ACTION detector (empty vs populated per route/theme/locale)
@@ -966,15 +990,15 @@ def run_web_native_audit(
         elif overall_axe == "UNMEASURED":
             status = "UNMEASURED"
             reason = "AXE_MISSING"
-            exit_code = EXIT_PASS
+            exit_code = EXIT_PASS if allow_unmeasured else EXIT_INFRA
         elif any_detector_unmeasured:
             status = "UNMEASURED"
             reason = det_unmeasured_reasons[0]
-            exit_code = EXIT_PASS
+            exit_code = EXIT_PASS if allow_unmeasured else EXIT_INFRA
         elif any_snapshot_missing:
             status = "UNMEASURED"
             reason = "SNAPSHOT_BASELINE_MISSING"
-            exit_code = EXIT_PASS
+            exit_code = EXIT_PASS if allow_unmeasured else EXIT_INFRA
         else:
             status = "PASS"
             reason = "OK"
@@ -1019,6 +1043,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--themes", default=None, help="Comma-separated themes (default: light,dark)")
     parser.add_argument("--locales", default=None, help="Comma-separated locales (default: en,zh-Hans)")
     parser.add_argument("--update-snapshots", action="store_true", help="Write/update .faber/snapshots/web/**/*.tree.yaml")
+    parser.add_argument("--allow-unmeasured", action="store_true", help="Return exit 0 instead of EXIT_INFRA=3 on UNMEASURED/AXE_MISSING/SNAPSHOT_BASELINE_MISSING")
+    parser.add_argument("--wait-until", choices=("load", "domcontentloaded", "networkidle", "commit"), default="load", help="Playwright navigation waitUntil strategy (default: load)")
     parser.add_argument("--out", type=Path, default=None, help="Optional directory to retain captured PNGs")
     parser.add_argument("--json", action="store_true", help="Emit JSON receipt")
     args = parser.parse_args(argv)
@@ -1036,6 +1062,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         themes=_split_csv(args.themes),
         locales=_split_csv(args.locales),
         update_snapshots=args.update_snapshots,
+        allow_unmeasured=args.allow_unmeasured,
+        wait_until=args.wait_until,
         out_dir=args.out,
     )
     if args.json:

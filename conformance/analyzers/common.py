@@ -119,6 +119,26 @@ _HASH_AND_ROUND_HEX = frozenset({
     "0x9b05688c",
     "0x1f83d9ab",
     "0x5be0cd19",
+    # SHA-256 K round constants (FIPS 180-4)
+    "0x428a2f98", "0x71374491", "0xb5c0fbcf", "0xe9b5dba5",
+    "0x3956c25b", "0x59f111f1", "0x923f82a4", "0xab1c5ed5",
+    "0xd807aa98", "0x12835b01", "0x243185be", "0x550c7dc3",
+    "0x72be5d74", "0x80deb1fe", "0x9bdc06a7", "0xc19bf174",
+    "0xe49b69c1", "0xefbe4786", "0x0fc19dc6", "0x240ca1cc",
+    "0x2de92c6f", "0x4a7484aa", "0x5cb0a9dc", "0x76f988da",
+    "0x983e5152", "0xa831c66d", "0xb00327c8", "0xbf597fc7",
+    "0xc6e00bf3", "0xd5a79147", "0x06ca6351", "0x14292967",
+    "0x27b70a85", "0x2e1b2138", "0x4d2c6dfc", "0x53380d13",
+    "0x650a7354", "0x766a0abb", "0x81c2c92e", "0x92722c85",
+    "0xa2bfe8a1", "0xa81a664b", "0xc24b8b70", "0xc76c51a3",
+    "0xd192e819", "0xd6990624", "0xf40e3585", "0x106aa070",
+    "0x19a4c116", "0x1e376c08", "0x2748774c", "0x34b0bcb5",
+    "0x391c0cb3", "0x4ed8aa4a", "0x5b9cca4f", "0x682e6ff3",
+    "0x748f82ee", "0x78a5636f", "0x84c87814", "0x8cc70208",
+    "0x90befffa", "0xa4506ceb", "0xbef9a3f7", "0xc67178f2",
+    # Common 31/32-bit integer sentinel masks
+    "0x7fffffff",
+    "0xffffffff",
 })
 
 _NON_COLOR_HEX = _UNICODE_BOUNDARY_HEX | _HASH_AND_ROUND_HEX
@@ -211,12 +231,13 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
 
 
 def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
-    """Read optional `exclude`, `token_files`, `token_prefixes`, `audit.max_suppressions`, and macOS `targetOS` from the nearest faber.yaml."""
+    """Read optional `exclude`, `token_files`, `token_prefixes`, `audit.max_suppressions`, `targets.<platform>.sourcePaths`, and macOS `targetOS` from the nearest faber.yaml."""
     result: Dict[str, Any] = {
         "exclude": [],
         "token_files": [],
         "token_prefixes": [],
         "token_prefixes_by_platform": {},
+        "source_paths_by_platform": {},
         "max_suppressions": None,
         "manifest_dir": None,
         "macos_target_os": None,
@@ -307,6 +328,19 @@ def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
                         if text:
                             result["macos_target_os"] = text
                             break
+
+        targets = parsed.get("targets")
+        if isinstance(targets, dict):
+            src_by_plat: Dict[str, List[str]] = result["source_paths_by_platform"]
+            for tkey, tval in targets.items():
+                if not isinstance(tval, dict):
+                    continue
+                raw_plat = str(tval.get("platform") or tkey).strip().lower()
+                if raw_plat == "harmonyos":
+                    raw_plat = "harmony"
+                raw_paths = tval.get("sourcePaths")
+                if raw_plat and isinstance(raw_paths, list):
+                    _append_unique(src_by_plat.setdefault(raw_plat, []), raw_paths)
     except Exception:
         return result
     return result
@@ -547,14 +581,123 @@ _NUMERIC_EXPR_CHARS_RE = re.compile(r"^[A-Za-z0-9_.\s+\-*/(),]+$")
 _HAS_DIGIT_RE = re.compile(r"\d")
 
 
-def strip_c_comments(source: str, *, nested_block: bool = False) -> str:
-    """Strip // and /* ... */ comments while preserving exact newlines and string literals."""
+_RUST_CHAR_LITERAL_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,6}\}|.)|[^'\\\n])'")
+_RUST_RAW_STRING_RE = re.compile(r"\b(?:b|c)?r(#*)\"")
+_SWIFT_RAW_STRING_RE = re.compile(r'(#+)"""|(#+)"')
+
+
+def _consume_lang_string(source: str, start: int, language: Optional[str]) -> Optional[int]:
+    """If a string/char literal opens at `start` for `language`, return the end offset (exclusive), else None."""
+    lang = (language or "").lower().strip()
+    if lang == "csharp":
+        lang = "c_sharp"
+    ch = source[start]
+    n = len(source)
+
+    if lang == "swift":
+        if ch == "#":
+            m = _SWIFT_RAW_STRING_RE.match(source, start)
+            if not m:
+                return None
+            if m.group(1) is not None:
+                close_tok = '"""' + m.group(1)
+            else:
+                close_tok = '"' + m.group(2)
+            end = source.find(close_tok, m.end())
+            return n if end == -1 else end + len(close_tok)
+        if source.startswith('"""', start):
+            end = source.find('"""', start + 3)
+            return n if end == -1 else end + 3
+        if ch == '"':
+            i = start + 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == '"':
+                    return i + 1
+                i += 1
+            return n
+        return None  # Swift has no single-quoted string/char literals
+
+    if lang in ("html", "htm"):
+        if ch == '"':
+            i = start + 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == '"':
+                    return i + 1
+                i += 1
+            return n
+        return None  # Do not treat apostrophes like `Don't` as string delimiters
+
+    if lang == "rust":
+        if ch in ("r", "b", "c"):
+            m = _RUST_RAW_STRING_RE.match(source, start)
+            if m:
+                close_tok = '"' + m.group(1)
+                end = source.find(close_tok, m.end())
+                return n if end == -1 else end + len(close_tok)
+            return None
+        if ch == "'":
+            cm = _RUST_CHAR_LITERAL_RE.match(source, start)
+            return cm.end() if cm else None  # Lifetimes like 'a, 'static, '_ return None
+        if ch == '"':
+            i = start + 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == '"':
+                    return i + 1
+                i += 1
+            return n
+        return None
+
+    if source.startswith('"""', start):
+        end = source.find('"""', start + 3)
+        return n if end == -1 else end + 3
+    if ch in ('"', "'", "`"):
+        i = start + 1
+        while i < n:
+            q_pos = source.find(ch, i)
+            bs_pos = source.find("\\", i)
+            if q_pos == -1:
+                return n
+            if bs_pos != -1 and bs_pos < q_pos:
+                i = bs_pos + 2
+                continue
+            return q_pos + 1
+        return n
+    return None
+
+
+def strip_c_comments(
+    source: str,
+    *,
+    nested_block: bool = False,
+    language: Optional[str] = None,
+) -> str:
+    """Strip // and /* ... */ comments while preserving exact newlines and language-aware string literals."""
     if "//" not in source and "/*" not in source:
         return source
+    lang = (language or "").lower().strip()
+    if lang == "csharp":
+        lang = "c_sharp"
+    if lang == "rust":
+        tok_re = re.compile(r'\b(?:b|c)?r#*"|["\']|//|/\*')
+    elif lang == "swift":
+        tok_re = re.compile(r'#+"""|#+"|"""|"|//|/\*')
+    elif lang in ("html", "htm"):
+        tok_re = re.compile(r'"|//|/\*')
+    else:
+        tok_re = _COMMENT_OR_STRING_TOKEN_RE
     out: List[str] = []
     pos = 0
     n = len(source)
-    search = _COMMENT_OR_STRING_TOKEN_RE.search
+    search = tok_re.search
     while pos < n:
         match = search(source, pos)
         if match is None:
@@ -564,34 +707,12 @@ def strip_c_comments(source: str, *, nested_block: bool = False) -> str:
         if start > pos:
             out.append(source[pos:start])
         tok = match.group(0)
-        if tok == '"""':
-            end = source.find('"""', start + 3)
-            if end == -1:
-                out.append(source[start:])
-                break
-            out.append(source[start : end + 3])
-            pos = end + 3
-        elif tok in ('"', "'", "`"):
-            i = start + 1
-            while i < n:
-                q_pos = source.find(tok, i)
-                bs_pos = source.find("\\", i)
-                if q_pos == -1:
-                    i = n
-                    break
-                if bs_pos != -1 and bs_pos < q_pos:
-                    i = bs_pos + 2
-                    continue
-                i = q_pos + 1
-                break
-            out.append(source[start:i])
-            pos = i
-        elif tok == "//":
+        if tok == "//":
             nl = source.find("\n", start + 2)
             if nl == -1:
                 break
             pos = nl
-        else:
+        elif tok == "/*":
             # Block comment /* ... */
             depth = 1
             i = start + 2
@@ -630,6 +751,14 @@ def strip_c_comments(source: str, *, nested_block: bool = False) -> str:
                         out.append("\n" * nl_count)
                     i = close_pos + 2
             pos = i
+        else:
+            lit_end = _consume_lang_string(source, start, lang)
+            if lit_end is None:
+                out.append(source[start : match.end()])
+                pos = match.end()
+            else:
+                out.append(source[start:lit_end])
+                pos = lit_end
     return "".join(out)
 
 
@@ -790,7 +919,12 @@ def _eval_numeric_ast(node: ast.AST) -> Optional[float]:
             return left // right if right != 0 else None
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         # Unwrap numeric casts: CGFloat(1 + 12), Double(8), Float(4), Int(10), f32(8), i32(12)
-        if node.func.id in {"CGFloat", "Double", "Float", "Int", "Int32", "CGSize", "i32", "f32", "f64", "Number"}:
+        if node.func.id in {
+            "CGFloat", "Double", "Float", "Int", "Int8", "Int16", "Int32", "Int64",
+            "UInt8", "UInt16", "UInt32", "UInt64", "CGSize",
+            "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "i128", "u128",
+            "f32", "f64", "Number",
+        }:
             if len(node.args) == 1:
                 return _eval_numeric_ast(node.args[0])
     return None
@@ -804,8 +938,12 @@ def try_fold_numeric_expr(expr: str, local_constants: Optional[Dict[str, float]]
     # Strip Kotlin/Swift/CSS unit suffixes on numbers: 12.dp -> 12, 8.sp -> 8, 12px -> 12
     cleaned = re.sub(r"\b(\d+(?:\.\d+)?)\s*\.(?:dp|sp|pt)\b", r"\1", cleaned)
     cleaned = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:px|dp|sp|pt|rem|em|vp|fp)\b", r"\1", cleaned)
-    # Strip Rust numeric type suffixes: 12_i32 -> 12, 8.0f32 -> 8.0
-    cleaned = re.sub(r"\b(\d+(?:\.\d+)?)_?(?:i32|i64|u32|u64|usize|isize|f32|f64)\b", r"\1", cleaned)
+    # Strip Rust numeric type suffixes: 12_i32 -> 12, 8.0f32 -> 8.0, 4u8 -> 4, 16_u128 -> 16
+    cleaned = re.sub(
+        r"\b(\d+(?:\.\d+)?)_?(?:i8|u8|i16|u16|i32|i64|i128|u32|u64|u128|usize|isize|f32|f64)\b",
+        r"\1",
+        cleaned,
+    )
 
     # Substitute known local constants (identifier match)
     if local_constants:
@@ -835,13 +973,21 @@ def mobile_dimension(language: str, key: Optional[str], expr: str, prefixes: Seq
 
 
 def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:
-    """Detect arithmetic applied to design-system tokens (e.g. `DS.Space.md + 4`, `DSTokens.spaceMd * 2`)."""
+    """Detect arithmetic applied to design-system tokens (e.g. `DS.Space.md + 4`, `DS.Space.md + DS.Space.sm`, `DSTokens.spaceMd * 2`)."""
     has_token = any(p in expr for p in token_prefixes)
     if not has_token:
         return False
-    # Look for +, -, *, / combined with a numeric literal or another operand
-    return bool(re.search(r"[+\-*/]\s*(?:CGFloat|Double|Float|Int)?\s*\(?\s*\d", expr) or
-                re.search(r"\d(?:\.\d+)?(?:\.(?:dp|sp)|px|dp|sp)?\s*[+\-*/]", expr))
+    # Look for arithmetic with a numeric literal OR between two operands/tokens
+    # (avoid matching hyphenated CSS custom property names like `--ds-space-md`).
+    if re.search(r"[+\-*/]\s*(?:CGFloat|Double|Float|Int)?\s*\(?\s*\d", expr):
+        return True
+    if re.search(r"\d(?:\.\d+)?(?:\.(?:dp|sp)|px|dp|sp)?\s*[+\-*/]", expr):
+        return True
+    if re.search(r"(?:^|\s)[+*/]\s*(?:[A-Za-z_$]|var\()", expr):
+        return True
+    if re.search(r"\s-\s+(?:[A-Za-z_$]|var\()", expr):
+        return True
+    return False
 
 
 _CONTINUATION_TAIL_RE = re.compile(r"(?:\?\?|\|\||[?:=(,{])\s*$")
@@ -983,11 +1129,16 @@ def is_hotkey_unassigned_context(
                     bool(owner), header)
 
 
+_STRING_LITERAL_FOR_PLACEHOLDER_RE = re.compile(
+    r'(#+)"""[\s\S]*?"""\1|"""[\s\S]*?"""|(#+)"(?:\\.|(?!\2").)*"\2|`(?:\\.|[^`\\])*`|(["\'])(?:\\.|(?!\3).)*\3'
+)
+
+
 def find_placeholders(code: str) -> List[Tuple[int, str]]:
-    """Find forbidden placeholder strings inside string literals, excluding sanitizer checks & hotkey labels."""
+    """Find forbidden placeholder strings inside string literals (incl. `\"\"\"...\"\"\"` and JS template literals), excluding sanitizer checks & hotkey labels."""
     hits: List[Tuple[int, str]] = []
     lines = code.splitlines()
-    for m in re.finditer(r'(["\'])(?:\\.|(?!\1).)*\1', code):
+    for m in _STRING_LITERAL_FOR_PLACEHOLDER_RE.finditer(code):
         lit = m.group(0)
         if not any(pat.search(lit) for pat in PLACEHOLDER_PATTERNS):
             continue

@@ -14,6 +14,7 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
+    is_test_file,
     merge_token_prefixes,
     mobile_dimension,
     is_non_color_hex_literal,
@@ -36,6 +37,81 @@ ARKTS_LAYOUT_CALLEES: Set[str] = {
     "Column",
     "Row",
 }
+
+
+_ARKTS_COLOR_RE = re.compile(
+    r"['\"]#[0-9a-fA-F]{3,8}['\"]"
+    r"|0x[0-9a-fA-F]{6,8}\b"
+    r"|\bColor\.rgba?\s*\("
+    r"|\bColor\.(?!Transparent\b)[A-Z][A-Za-z]+\b"
+)
+
+
+def _split_object_entry(entry: str) -> tuple[str | None, str | None]:
+    """Split JS/ArkTS object literal entry `key: value` safely without breaking on ternaries `cond ? a : b`."""
+    depth_p = depth_b = depth_k = ternary = 0
+    in_str: str | None = None
+    i = 0
+    n = len(entry)
+    while i < n:
+        ch = entry[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'", "`"):
+                in_str = ch
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "{":
+                depth_b += 1
+            elif ch == "}":
+                depth_b = max(0, depth_b - 1)
+            elif ch == "[":
+                depth_k += 1
+            elif ch == "]":
+                depth_k = max(0, depth_k - 1)
+            elif depth_p == 0 and depth_b == 0 and depth_k == 0:
+                if ch == "?":
+                    ternary += 1
+                elif ch == ":":
+                    if ternary > 0:
+                        ternary -= 1
+                    else:
+                        return entry[:i].strip(), entry[i + 1 :].strip()
+        i += 1
+    return None, None
+
+
+def _match_balanced_parens(code: str, open_idx: int) -> int:
+    if open_idx < 0 or open_idx >= len(code) or code[open_idx] != "(":
+        return -1
+    depth = 1
+    i = open_idx + 1
+    n = len(code)
+    in_str: str | None = None
+    while i < n and depth > 0:
+        ch = code[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'", "`"):
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        i += 1
+    return i - 1 if depth == 0 else -1
 
 
 def _extract_arkts_constants(code: str) -> Dict[str, float]:
@@ -79,17 +155,26 @@ def analyze_arkts(
         if args_text.startswith("{") and args_text.endswith("}"):
             inner = args_text[1:-1]
             for entry in split_top_level_args(inner):
-                if ":" not in entry:
+                k, val_expr = _split_object_entry(entry)
+                if k is None or val_expr is None:
                     continue
-                k, val_expr = entry.split(":", 1)
-                k = k.strip()
-                val_expr = val_expr.strip()
                 action, folded = mobile_dimension("arkts", k, val_expr, token_prefixes, local_consts)
                 if action == 1:
                     findings.append(
                         make_finding(
                             "TOK-001",
                             f"Token arithmetic '{val_expr}' in {call.callee}(...) is forbidden.",
+                            path=file_str,
+                            line=call.start_line,
+                            snippet=f"{call.callee}({entry})",
+                        )
+                    )
+                    continue
+                if action == 2:
+                    findings.append(
+                        make_finding(
+                            "TOK-001",
+                            f"Laundered metric reference '{val_expr}' in {call.callee}({{{k}: ...}}) is forbidden.",
                             path=file_str,
                             line=call.start_line,
                             snippet=f"{call.callee}({entry})",
@@ -144,9 +229,9 @@ def analyze_arkts(
                 )
             )
 
-    # TOK-002: Raw hex colors or Color.Blue
+    # TOK-002: Raw hex colors, Color.rgb/rgba, or named Color.* (excluding Color.Transparent)
     if not is_token_definition_file(path, source):
-        for m in re.finditer(r"['\"]#[0-9a-fA-F]{3,8}['\"]|0x[0-9a-fA-F]{6,8}\b|\bColor\.Blue\b", code):
+        for m in _ARKTS_COLOR_RE.finditer(code):
             if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
                 continue
             findings.append(
@@ -173,9 +258,17 @@ def analyze_arkts(
                 )
             )
 
-    # STA-001: onKeyEvent missing composing guard
-    for m in re.finditer(r"\.onKeyEvent\s*\([^)]*=>\s*\{", code):
-        body, _ = extract_brace_block(code, m.end() - 1)
+    # STA-001: onKeyEvent missing composing guard (balanced params)
+    for m in re.finditer(r"\.onKeyEvent\s*\(", code):
+        close_p = _match_balanced_parens(code, m.end() - 1)
+        if close_p == -1:
+            continue
+        params_text = code[m.end() : close_p]
+        brace_m = re.search(r"=>\s*\{", params_text)
+        if not brace_m:
+            continue
+        brace_open = m.end() + brace_m.end() - 1
+        body, _ = extract_brace_block(code, brace_open)
         if evaluate("mobile-guard", "KEYCODE_ENTER" in body, "isComposing" in body, False):
             findings.append(
                 make_finding(
@@ -187,16 +280,17 @@ def analyze_arkts(
                 )
             )
 
-    # OPT-003: Placeholders
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder string {lit} found in ArkTS UI.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
+    # OPT-003: Placeholders (skip unit test files)
+    if not is_test_file(path):
+        for line_no, lit in find_placeholders(code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder string {lit} found in ArkTS UI.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
             )
-        )
 
     return findings

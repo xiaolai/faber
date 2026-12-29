@@ -17,10 +17,12 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     is_generated_token_file,
+    is_non_color_hex_literal,
     is_test_file,
     is_token_definition_file,
     line_at_offset,
     merge_token_prefixes,
+    split_top_level_args,
     strip_c_comments,
     try_fold_numeric_expr,
 )
@@ -202,11 +204,122 @@ def _is_meta_theme_color_tag(tag_html: str) -> bool:
 
 
 def _strip_css_comments(source: str) -> str:
-    """Strip /* ... */ comments while preserving line numbers."""
-    def _repl(m: re.Match[str]) -> str:
-        return "\n" * m.group(0).count("\n")
+    """Strip /* ... */ comments while preserving line numbers and quoted strings (e.g. `content: \"a /* b\"`)."""
+    if "/*" not in source:
+        return source
+    out: List[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if ch in ('"', "'"):
+            j = i + 1
+            while j < n:
+                if source[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if source[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            out.append(source[i:j])
+            i = j
+            continue
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            end = source.find("*/", i + 2)
+            stop = n if end == -1 else end + 2
+            out.append("\n" * source.count("\n", i, stop))
+            i = stop
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    return re.sub(r"/\*.*?\*/", _repl, source, flags=re.DOTALL)
+
+def _split_css_declarations(body: str) -> List[tuple[str, int]]:
+    """Split a CSS declaration block on top-level `;` only (preserving `url(data:...;utf8,...)` and quoted strings)."""
+    decls: List[tuple[str, int]] = []
+    start = 0
+    depth_p = depth_b = 0
+    in_q: Optional[str] = None
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if in_q:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = None
+        else:
+            if ch in ('"', "'"):
+                in_q = ch
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "[":
+                depth_b += 1
+            elif ch == "]":
+                depth_b = max(0, depth_b - 1)
+            elif ch == ";" and depth_p == 0 and depth_b == 0:
+                decls.append((body[start:i], start))
+                start = i + 1
+        i += 1
+    if start < n:
+        decls.append((body[start:], start))
+    return decls
+
+
+def _scan_opening_tag_end(text: str, start_idx: int) -> int:
+    """Return index of closing `>` for an HTML/JSX opening tag starting at `<`, skipping quotes and `{...}` props."""
+    n = len(text)
+    i = start_idx + 1
+    depth_b = 0
+    depth_p = 0
+    in_q: Optional[str] = None
+    while i < n:
+        ch = text[i]
+        if in_q:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = None
+        else:
+            if ch in ('"', "'", "`"):
+                in_q = ch
+            elif ch == "{":
+                depth_b += 1
+            elif ch == "}":
+                depth_b = max(0, depth_b - 1)
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == ">" and depth_b == 0 and depth_p == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _iter_opening_tags(text: str, tag_pattern: str) -> List[tuple[int, int, str, str]]:
+    """Return `(start, end_exclusive, attrs, full_tag)` for tags matching `tag_pattern` (JSX `>` safe)."""
+    out: List[tuple[int, int, str, str]] = []
+    pat = re.compile(rf"<({tag_pattern})(?=[\s/>])", re.IGNORECASE)
+    for m in pat.finditer(text):
+        close = _scan_opening_tag_end(text, m.start())
+        if close == -1:
+            continue
+        attrs = text[m.end() : close]
+        out.append((m.start(), close + 1, attrs, text[m.start() : close + 1]))
+    return out
+
+
+_MOTION_NONE_VALS = frozenset({"none", "initial", "unset", "inherit", "revert"})
+_ARIA_LABEL_ATTR_RE = re.compile(r"(?<![A-Za-z0-9_-])aria-label(?:ledby)?\s*=", re.IGNORECASE)
+_IME_KEYCODE_229_RE = re.compile(r"\b(?:keyCode|which)\s*===?\s*229\b|\b229\s*===?\s*[A-Za-z_.]*(?:keyCode|which)\b")
 
 
 def _strip_html_comments(source: str) -> str:
@@ -1016,9 +1129,8 @@ def _collect_composite_focus_parent_decls(
             if not has_focus_sel and not has_imp_ring:
                 continue
             parsed_decls: List[tuple[str, str, int]] = []
-            decl_off = 0
             eff_rank = cur_rank if cur_rank is not None else 0
-            for decl in body.split(";"):
+            for decl, decl_off in _split_css_declarations(body):
                 decl_stripped = decl.strip()
                 if ":" in decl_stripped:
                     prop, val = decl_stripped.split(":", 1)
@@ -1032,7 +1144,6 @@ def _collect_composite_focus_parent_decls(
                     parsed_decls.append(
                         (prop.strip().lower(), val.strip(), layer_bias + base_offset + block_start + decl_off)
                     )
-                decl_off += len(decl) + 1
             if not parsed_decls:
                 continue
             imp_ring_decls = [
@@ -1281,7 +1392,7 @@ def _has_focus_visible_indicator(code: str) -> bool:
             continue
         body, _ = extract_brace_block(code, m.end() - 1)
         effective: Dict[str, tuple[str, bool]] = {}
-        for decl in body.split(";"):
+        for decl, _ in _split_css_declarations(body):
             if ":" not in decl:
                 continue
             prop, val = decl.split(":", 1)
@@ -1523,18 +1634,15 @@ def analyze_css(
             # Pre-parse declarations in this rule block so block-level compensating indicators
             # (such as a visible `box-shadow` focus ring) are visible before evaluating `outline: none`.
             parsed_decls: List[tuple[str, str, int]] = []
-            decl_offset = 0
-            for decl in body.split(";"):
+            for decl, decl_offset in _split_css_declarations(body):
                 decl_stripped = decl.strip()
                 if ":" not in decl_stripped:
-                    decl_offset += len(decl) + 1
                     continue
                 prop, val = decl_stripped.split(":", 1)
                 prop = prop.strip().lower()
                 val = val.strip()
                 leading_ws = len(decl) - len(decl.lstrip())
                 line_no = line_offset + line_at_offset(code, block_start_offset + decl_offset + leading_ws)
-                decl_offset += len(decl) + 1
                 parsed_decls.append((prop, val, line_no))
 
             block_has_visible_focus_box_shadow = _all_selectors_are_focus(selector) and _effective_box_shadow_is_visible(parsed_decls)
@@ -1546,9 +1654,11 @@ def analyze_css(
                     continue
 
                 if prop in {"animation", "animation-name", "transition", "transition-property"}:
-                    has_motion_decl = True
-                    if first_motion_line == 0:
-                        first_motion_line = line_no
+                    clean_motion = _IMPORTANT_RE.sub("", val).strip().lower()
+                    if clean_motion and clean_motion not in _MOTION_NONE_VALS and not re.fullmatch(r"none(?:\s+0(?:\.0+)?m?s)*", clean_motion):
+                        has_motion_decl = True
+                        if first_motion_line == 0:
+                            first_motion_line = line_no
 
                 # TOK-001: calc(...) token arithmetic (e.g., calc(var(--ds-space-md) + 4px))
                 if "calc(" in val and any(p in val for p in token_prefixes) and re.search(r"[+\-*/]\s*\d", val):
@@ -1566,7 +1676,7 @@ def analyze_css(
 
                 # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
                 if prop in CSS_LAYOUT_PROPS and not exempt_tok001:
-                    without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
+                    without_vars = _strip_balanced_fn(val, "var")
                     for pfx in extra_all_prefixes:
                         if not pfx.startswith("--"):
                             without_vars = without_vars.replace(pfx, "")
@@ -1642,15 +1752,17 @@ def analyze_css(
                             )
                         )
                     if prop == "box-shadow" and re.search(r"0\s+0\s+0\s+\d+px", val):
-                        findings.append(
-                            make_finding(
-                                "TOK-002",
-                                f"All-around focus halo '{prop}: {val}' is forbidden (Decision #114).",
-                                path=file_str,
-                                line=line_no,
-                                snippet=f"{selector} {{ {prop}: {val} }}",
+                        clean_shadow = _IMPORTANT_RE.sub("", val).strip().lower()
+                        if _is_visible_shadow_value(clean_shadow):
+                            findings.append(
+                                make_finding(
+                                    "TOK-002",
+                                    f"All-around focus halo '{prop}: {val}' is forbidden (Decision #114).",
+                                    path=file_str,
+                                    line=line_no,
+                                    snippet=f"{selector} {{ {prop}: {val} }}",
+                                )
                             )
-                        )
                     if prop == "border-color":
                         clean_border_val = _IMPORTANT_RE.sub("", val).strip()
                         is_field_border_var = _is_semantic_var_expr(clean_border_val, _BORDER_FIELD_TOKEN_NAME_RE)
@@ -1731,7 +1843,7 @@ def analyze_css(
                         )
 
                 # web.typography.user-select-none on prose/body
-                if prop in {"user-select", "-webkit-user-select"} and val.lower() == "none":
+                if prop in {"user-select", "-webkit-user-select"} and _IMPORTANT_RE.sub("", val).strip().lower() == "none":
                     selectors = [s.strip() for s in selector.split(",")]
                     if any(USER_SELECT_PROSE_RE.match(s) for s in selectors) and not has_allow_comment(
                         raw_lines, line_no, "web.typography.user-select-none", aliases=("WEB-USER-SELECT-NONE",)
@@ -1784,12 +1896,12 @@ def analyze_ts_html(
     findings: List[Finding] = []
     file_str = str(path)
     raw_lines = source.splitlines()
-    is_html = path.suffix.lower() in {".html", ".htm"}
+    is_html = path.suffix.lower() in {".html", ".htm", ".vue", ".svelte"}
     token_prefixes = merge_token_prefixes(WEB_TOKEN_PREFIXES, extra_token_prefixes)
     extra_all_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
 
     code = _strip_html_comments(source) if is_html else source
-    code = strip_c_comments(code, nested_block=False)
+    code = strip_c_comments(code, nested_block=False, language="html" if is_html else "js")
     local_consts = _extract_ts_constants(code)
 
     # For HTML/HTM files, also analyze embedded <style>...</style> blocks cleanly
@@ -1834,7 +1946,7 @@ def analyze_ts_html(
         inner_brace = m.end() - 1
         body, _ = extract_brace_block(code_markup, inner_brace)
         line_no = line_at_offset(code_markup, m.start())
-        for entry in body.split(","):
+        for entry in split_top_level_args(body):
             if ":" not in entry:
                 continue
             k, v = entry.split(":", 1)
@@ -1913,9 +2025,11 @@ def analyze_ts_html(
                 )
             )
 
-    # web.a11y.div-click: clickable <div> or <span>
-    for m in DIV_SPAN_CLICK_RE.finditer(code_markup):
-        line_no = line_at_offset(code_markup, m.start())
+    # web.a11y.div-click: clickable <div> or <span> (JSX `>` safe)
+    for tag_start, _tag_end, attrs, full_tag in _iter_opening_tags(code_markup, "div|span"):
+        if not re.search(r"(?:^|\s)(?:onClick|onclick|@click|on:click)\s*=", attrs):
+            continue
+        line_no = line_at_offset(code_markup, tag_start)
         if not has_allow_comment(
             raw_lines, line_no, "web.a11y.div-click", aliases=("WEB-CLICKABLE-NONSEMANTIC",)
         ):
@@ -1925,16 +2039,15 @@ def analyze_ts_html(
                     "Non-semantic clickable <div> or <span> detected; use native <button type='button'> or <a href>.",
                     path=file_str,
                     line=line_no,
-                    snippet=m.group(0)[:120],
+                    snippet=full_tag[:120],
                 )
             )
 
-    # web.a11y.img-no-alt: <img> without alt attribute
-    for m in IMG_TAG_RE.finditer(code_markup):
-        attrs = m.group(1)
-        if not evaluate("web-image", "{..." in attrs, bool(re.search(r"\balt\s*=", attrs, re.IGNORECASE))):
+    # web.a11y.img-no-alt: <img> without alt attribute (JSX `>` safe)
+    for tag_start, _tag_end, attrs, full_tag in _iter_opening_tags(code_markup, "img"):
+        if not evaluate("web-image", "{..." in attrs, bool(re.search(r"(?<![A-Za-z0-9_-])alt\s*=", attrs, re.IGNORECASE))):
             continue
-        line_no = line_at_offset(code_markup, m.start())
+        line_no = line_at_offset(code_markup, tag_start)
         if not has_allow_comment(raw_lines, line_no, "web.a11y.img-no-alt", aliases=("WEB-IMG-NO-ALT",)):
             findings.append(
                 make_finding(
@@ -1942,7 +2055,7 @@ def analyze_ts_html(
                     "<img> element is missing an alt attribute.",
                     path=file_str,
                     line=line_no,
-                    snippet=m.group(0)[:120],
+                    snippet=full_tag[:120],
                 )
             )
 
@@ -1971,7 +2084,10 @@ def analyze_ts_html(
             for tm in _META_TAG_RE.finditer(code_markup)
             if _is_meta_theme_color_tag(tm.group(0))
         ]
-        for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
+        for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']|\b0x[0-9a-fA-F]{6,8}\b', code_markup):
+            raw_tok = m.group(1) if m.group(1) is not None else m.group(0)
+            if is_non_color_hex_literal(code_markup, m.start(), m.end(), raw_tok):
+                continue
             if any(
                 start <= m.start() and m.end() <= end and _CONTENT_ATTR_BEFORE_RE.search(code_markup[start : m.start()])
                 for start, end in theme_color_spans
@@ -1982,16 +2098,16 @@ def analyze_ts_html(
                 findings.append(
                     make_finding(
                         "TOK-002",
-                        f"Raw hex color '{m.group(1)}' forbidden in TS/HTML; use semantic CSS custom properties.",
+                        f"Raw hex color '{raw_tok}' forbidden in TS/HTML; use semantic CSS custom properties.",
                         path=file_str,
                         line=line_no,
                         snippet=m.group(0),
                     )
                 )
 
-    # TOK-003: Stray <hr> dividers
-    for m in re.finditer(r"<hr\b[^>]*>", code_markup, re.IGNORECASE):
-        line_no = line_at_offset(code_markup, m.start())
+    # TOK-003: Stray <hr> dividers (JSX `>` safe)
+    for tag_start, _tag_end, _attrs, full_tag in _iter_opening_tags(code_markup, "hr"):
+        line_no = line_at_offset(code_markup, tag_start)
         if not has_allow_comment(raw_lines, line_no, "semantic-separator", aliases=("TOK-003",)):
             findings.append(
                 make_finding(
@@ -1999,32 +2115,42 @@ def analyze_ts_html(
                     "Stray <hr> hairline divider forbidden without 'faber-allow: semantic-separator'.",
                     path=file_str,
                     line=line_no,
-                    snippet=m.group(0),
+                    snippet=full_tag,
                 )
             )
 
-    # TOK-004: Icon-only <button> missing aria-label
-    for m in re.finditer(r"<button\b([^>]*)>(.*?)</button>", code_markup, re.DOTALL | re.IGNORECASE):
-        attrs, inner = m.group(1), m.group(2)
+    # TOK-004: Icon-only <button> missing aria-label (JSX `>` safe, no `data-aria-label` false negative)
+    for tag_start, tag_end, attrs, _full_tag in _iter_opening_tags(code_markup, "button"):
+        close_btn = re.search(r"</button\s*>", code_markup[tag_end:], re.IGNORECASE)
+        if not close_btn:
+            continue
+        inner = code_markup[tag_end : tag_end + close_btn.start()]
         inner_clean = re.sub(r"<[^>]+>", "", inner).strip()
         has_icon = bool(re.search(r"<svg\b|<Icon\b|className=[\"'][^\"']*icon", inner, re.IGNORECASE))
-        if evaluate("web-label", bool(has_icon), bool(inner_clean), "aria-label" in attrs, "aria-labelledby" in attrs):
-            line_no = line_at_offset(code_markup, m.start())
+        has_aria_label = bool(_ARIA_LABEL_ATTR_RE.search(attrs))
+        if evaluate("web-label", bool(has_icon), bool(inner_clean), has_aria_label, has_aria_label):
+            line_no = line_at_offset(code_markup, tag_start)
             if not has_allow_comment(raw_lines, line_no, "TOK-004"):
+                snippet = code_markup[tag_start : tag_end + close_btn.end()]
                 findings.append(
                     make_finding(
                         "TOK-004",
                         "Icon-only <button> is missing aria-label.",
                         path=file_str,
                         line=line_no,
-                        snippet=m.group(0)[:120],
+                        snippet=snippet[:120],
                     )
                 )
 
-    # STA-001: onKeyDown handling Enter/Backspace without isComposing guard
-    for m in re.finditer(r"(?:onKeyDown|handleKeyDown)\s*[=:]\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*\{", code_markup):
+    # STA-001: onKeyDown / function handleKeyDown handling Enter/Backspace without isComposing or keyCode === 229 guard
+    key_handler_re = re.compile(
+        r"(?:(?:onKeyDown|handleKeyDown)\s*[=:]\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*\{"
+        r"|\bfunction\s+(?:onKeyDown|handleKeyDown)\s*\([^)]*\)[^{]*\{)"
+    )
+    for m in key_handler_re.finditer(code_markup):
         body, _ = extract_brace_block(code_markup, m.end() - 1)
-        if re.search(r"['\"](?:Enter|Backspace)['\"]", body) and "isComposing" not in body:
+        has_ime_guard = "isComposing" in body or bool(_IME_KEYCODE_229_RE.search(body))
+        if re.search(r"['\"](?:Enter|Backspace)['\"]", body) and not has_ime_guard:
             line_no = line_at_offset(code_markup, m.start())
             if not has_allow_comment(raw_lines, line_no, "STA-001"):
                 findings.append(
@@ -2039,14 +2165,18 @@ def analyze_ts_html(
 
     # web.chrome.no-fake-traffic-lights
     lower_src = code.lower()
-    if "#ff5f56" in lower_src and "#ffbd2e" in lower_src and "#27c93f" in lower_src:
-        if not has_allow_comment(raw_lines, 1, "web.chrome.no-fake-traffic-lights"):
+    if not is_token_definition_file(path, source) and (
+        "#ff5f56" in lower_src and "#ffbd2e" in lower_src and "#27c93f" in lower_src
+    ):
+        first_pos = min(lower_src.find("#ff5f56"), lower_src.find("#ffbd2e"), lower_src.find("#27c93f"))
+        first_line = line_at_offset(code, first_pos)
+        if not has_allow_comment(raw_lines, first_line, "web.chrome.no-fake-traffic-lights"):
             findings.append(
                 make_finding(
                     "web.chrome.no-fake-traffic-lights",
                     "Fake macOS traffic-light palette detected inside Web UI.",
                     path=file_str,
-                    line=1,
+                    line=first_line,
                     snippet="#ff5f56 #ffbd2e #27c93f",
                 )
             )

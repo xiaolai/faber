@@ -2215,59 +2215,59 @@
     "sha256": "a82569a51382edb9433d5bf9b4231f4cdb769428bf44d4b24fc0fcced256163a"
   },
   "conformance/analyzers/arkts_ast.py": {
-    "reason": "Extracts ArkTS API calls, syntax facts, and project-declared token_prefixes for Rust control and IME checks (#3524).",
+    "reason": "Handles action==2 laundered metrics in object literals, all Color.* / Color.rgb(a), balanced onKeyEvent params, ternary-safe colon split, and is_test_file guard (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "0090af3f31ba512524bf0c50820c00c600fb0ee2a004d1b6be40227bdde7bb23"
+    "sha256": "432a1fc3bef7228452377276c46bd07942a40cb8945eb731767dff29bb68a9ad"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Replaces char-by-char strip_c_comments loop with chunk/find slicing and guards try_fold_numeric_expr ast.parse against non-numeric/escape chars to eliminate SyntaxWarnings (Wave B, #3619).",
+    "reason": "Adds 64 SHA-256 K constants and 0x7fffffff/0xffffffff, language-aware strip_c_comments, targets.<platform>.sourcePaths loading, token-token arithmetic, u8/i8/u16/i16/i128/u128 suffixes, and multiline/template placeholders (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "2ab085d1948dd909097db85500c85ea0c28c5db37c1af1c4d90971d0c6f21c0f"
+    "sha256": "aaf047de5265f75529eebe8695e2e729fbb4faff76f803d60d293f84d09b2b2a"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Translates C# syntax facts and callee-scoped project token_prefixes to shared analyzer policy and diagnostics (#3524).",
+    "reason": "Replaces bare 229 IME match with Key==229 check, reports all KeyDown handlers, and filters 0x hex via is_non_color_hex_literal (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "483d16b2f5ee862c895d923ad5d0b7a7c3ef1663d67920560b46a6cb36cfcca8"
+    "sha256": "df44f1a8c6dc1282f74148f5303b110e24ff96357858ef0aa87265105c4bbd0d"
   },
   "conformance/analyzers/kotlin_ast.py": {
-    "reason": "Native Kotlin syntax matching, diagnostic spans, and project-declared token_prefixes for shared Compose checks (#3524).",
+    "reason": "Detects all named Color.* literals (excl. Transparent/Unspecified), balanced IconButton/Dock parens, word-boundary Composing, ==-safe named-arg split, and is_test_file guard (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "288838a619476efaf0018bcc9ec2b579570ef21d0472aa83664c7798db0c1b26"
+    "sha256": "b0aa1e06494b1240adb30f4639d9000578fa23cc07f389564b73c2ca9dabe2b6"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Extracts Rust/GTK syntax facts (incl. embedded CSS) and project-declared token_prefixes with word-boundary matching (#3524, #3530).",
+    "reason": "Ignores non-layout consts like MAX_RETRIES in mod layout, expands destructive action regex, isolates nested fn scopes, and lowercases response checks (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "131afa5383dd573901cb3f193edbf6fd4b2e2def6b90680ea70b7c66d9adeacb"
+    "sha256": "d34df2d63c329a7737b74f43a0cc788490d2dd4fb03abe25b40a85fa05798a44"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Masks strings before hiddenTitleBar, handles bare sheet roots, exempts menu Divider(), and scopes NSPanel styleMask/local-var/private-helper exemptions tightly (#3546, #3548).",
+    "reason": "Masks strings once before chrome/HIG/layout checks, recognizes Commands/case .divider with span-indexed scope lookup, unifies width+height SWIFT-SHEET-FRAME (incl. closure params & NavigationStack unwrap), fixes multiline .glassEffect/TOK-004/SWIFT-ICON-BUTTON-HELP, scopes constants per type, optimizes brace lookup, and exempts flush stack spacing: 0 (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "71b48d335cd6e8a55aae3c52845ffd77bbe7d7f760970e725d8079c80d595f37"
+    "sha256": "dd6be516202e9360d7c9b33f49f86174fa13c4529be4a42788624d01486fd99a"
   },
   "conformance/analyzers/ts_backend.py": {
-    "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
+    "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "4c51c2da93915505e0e09c9830ec6c986719ec761d11ef989e3d921d8b2e2354"
+    "sha256": "250d06cfad3f0720654ac8734c504c330f6dd1a874ae277f96a7d99d94581dd9"
   },
   "conformance/analyzers/web_ast.py": {
-    "reason": "Recognizes strict theme-root selectors for CSS custom-property definitions without exempting descendants or visual properties (#3548).",
+    "reason": "Uses balanced var() stripping, ignores transition/animation: none, quote-aware CSS comment/declaration splitting, top-level style={{}} splitting, visible-only focus halo check, !important user-select, JSX > safe tag scanning, exact aria-label match, function handleKeyDown + keyCode 229, real traffic-light line, and HTML/Vue/Svelte comments (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "62f2c3711aa1029cb8106b486f7162f1bcbe5932582d5745cb239ef3e3c7d959"
+    "sha256": "a1f1911f693b2b3f404f0e88dfe102b705b527f683033ecc9c0703a2d6425a1d"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Parses XAML syntax with project-declared token_prefixes and emits diagnostics for shared control and suppression verdicts (#3524).",
+    "reason": "Tightens XAML_TOKEN_PREFIXES (removes bare DS), checks descendant WebView2 inside Window, emits XAML-PARSE-ERROR on malformed XML, and uses line-scoped has_allow_comment waivers (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "c003a1eeb422ea99afa77ac62f1a38fc1c0dbcaf4545f93764eae3ad2ed68bc0"
+    "sha256": "62d5da3378797faf31286e065df46eda13959929c98d8e9de1a47d64f4965821"
   },
   "conformance/asset_gate.py": {
-    "reason": "Rasterizes .icon SVG layers with alpha preservation and restricts HarmonyOS fallback skip strictly to AppScope dirs when layered_image.json passes (#3548).",
+    "reason": "Supports BMP/DIB Windows .ico frames, ignores defs/clipPath/mask and transparent rects in svg_is_plated, skips hidden and notes translated .icon layers, and records tuple sdkVersion (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "c6fa30bf81baa585b27f85c478a10414958118204053801a216ca6ee0df97177"
+    "sha256": "280e2d3d7049d308cfe40bf26b5b1d79e284be2c53afd796786ce9613aef3bf3"
   },
   "conformance/audit.py": {
-    "reason": "Merges per-source-path faber.allowlist.json, scopes repo-level desktop guards to source_paths, and rejects --skip-surface-coverage with --require-full (Wave B R1 fix, #3619).",
+    "reason": "Unifies PLATFORM_EXTENSIONS with evaluate(audit-extensions) incl. js/mjs/cjs/vue/svelte, restricts inline faber-allow to WAIVABLE_INLINE_RULES outside string literals, honors faber.yaml sourcePaths, and removes silent author_family default (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "24a73f17c8c9bf7a8cf01e16ff25266e9cb8e46c18529947b27f9d2b7363599b"
+    "sha256": "4838e53a3561a0bd70e0ed9553a3cd78506905f5570fe48fa50dc5036a08c2f5"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",
@@ -2355,9 +2355,9 @@
     "sha256": "18f06025b2754990201924fff95346bd5aad57a9bfd222d5d1b01ca48580e7bd"
   },
   "conformance/critique.py": {
-    "reason": "Opt-in decoupled cross-family 2-step Analyze-then-Judge critique helper (max 4 panels/sheet, honest UNMEASURED when evaluator unconfigured) (#3537).",
+    "reason": "Requires explicit author_family (no silent google default), returns UNMEASURED on empty panels even without require_critique, and disambiguates agy Claude vs Gemini by CLI args (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "deaf2752548cf927bfd247d34200b76cb2c93d3933dd9e188f70504194dda8f9"
+    "sha256": "ad69d4fcb4f405f2abb51c8c0f7666fb9fb6456e55a22fabc2ec688509a9c7c6"
   },
   "conformance/dhash.py": {
     "reason": "Pillow pixel I/O and finding formatting. Rust computes perceptual hashes, distance and grading bands.",
@@ -2370,9 +2370,9 @@
     "sha256": "a7ef253e09c48bbb0efa9f0ca0a3f1f4125c8d0f24148a2f36e1c4338721f7de"
   },
   "conformance/gate.py": {
-    "reason": "Conformance gate pre-scanning module Swift View structs for 1-hop cross-struct SwiftUI AST rules (#3530).",
+    "reason": "Registers .js/.mjs/.cjs/.vue/.svelte analyzers matching unified audit-extensions (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "f336191decd178b2919f1947c264037d4fd3eb1f5a9fce625c38d53914b16c8e"
+    "sha256": "933159b4c027a8c37808f9f695103a7028386ada7e98d9e4eed39752c05d8c40"
   },
   "conformance/geometry.py": {
     "reason": "Decodes measured geometry, walks the native tree and presents Rust eligibility and threshold flags.",
@@ -2405,14 +2405,14 @@
     "sha256": "1e77bcdaae207417aee79cabe73cb19013ee23ab299d4ab8be5ec4e11ba25f39"
   },
   "conformance/live_visual_detectors.py": {
-    "reason": "Deterministic live pixel/geometry/i18n detectors (VIS-BLANK-TILE, VIS-ICON-GEOMETRY w/ UNMEASURED, I18N-UNTRANSLATED-ZH w/ DOM tags, VIS-FLOATING-SIDEBAR, VIS-DUPLICATE-EMPTY-STATE, VIS-JUMPING-ACTION) with hidden-container exclusion (#3530).",
+    "reason": "Deduplicates pdf allowlist, catches mixed CJK+UI words while sparing proper nouns, separates icon vs thumbnail geometry groups, and ignores nested empty wrappers (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "abf62a87e1a881c4e145e5d5f0f97b835345b752b8c6e689907eea17ebe7c9c6"
+    "sha256": "4fd30fb8fe7b62d69b7f8696eb59eb3331072d7c8c9f60dd9dee2edf57701f9d"
   },
   "conformance/native_web_audit.py": {
-    "reason": "Loopback-contained headless Playwright + axe-core web native audit driver (platform=web resolution, HTTP >= 400 & ready-selector gating, ARIA_CAPTURE_FAILED, VIS-JUMPING-ACTION, honest detector UNMEASURED) (#3530).",
+    "reason": "Defaults to EXIT_INFRA=3 on UNMEASURED/AXE_MISSING/SNAPSHOT_BASELINE_MISSING with --allow-unmeasured opt-in, promotes consoleErrors to findings, queries form/input/textarea/select/label with input type, and uses configurable waitUntil=load (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "9533103b3c5be2cfa82c644ced0f7dde8136c63b6561e8d11044e80876210de7"
+    "sha256": "728e1b0a84d449f8acaaa733688e8b7c11642eee233e6901c3b37422725d6053"
   },
   "conformance/provenance.py": {
     "reason": "Walks files, hashes and translates YAML and lock records into Rust schema decisions and reports.",
@@ -2430,9 +2430,9 @@
     "sha256": "824adfddc0243e71186483421d0267c28993779a6f4368ac1514c44a87c6cd1d"
   },
   "conformance/rules.py": {
-    "reason": "Rule catalog including Mochie cross-struct SwiftUI rules (SWIFT-SHEET-FRAME, SWIFT-NESTED-SCROLL-FORM, SWIFT-SEGMENTED-CONDITIONAL, SWIFT-ICON-BUTTON-HELP) (#3530).",
+    "reason": "Registers XAML-PARSE-ERROR rule emitted on malformed XML AST failures (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "0fa0e9588c07f80af3c36728ddb4c29e1559f826e7173884682c1306802dd44f"
+    "sha256": "9042548827bf800e79d28aafa568f0b5acc7cb156ae59e1c639d45d9f2dbb1cb"
   },
   "conformance/runner.py": {
     "reason": "Dispatches the Rust phase sequence to native fixture, capture, evidence and reset operations, reporting Rust verdicts.",
@@ -2440,9 +2440,9 @@
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
   },
   "conformance/semantic_tree.py": {
-    "reason": "Stdlib-only cross-OS semantic tree normalizer (toggleState, nativeId > volatile @e refs, parentRef hierarchy reconstruction), canonical YAML emitter, and SEM-TREE-DIFF comparator (#3530).",
+    "reason": "Uses LCS SequenceMatcher diffing, deduplicates embedded children in parentRef reconstruction, preserves pressed/active/focused/level, and maps input[type] accurately (Wave C, #3620).",
     "role": "adapter",
-    "sha256": "bf2a56821776ce28bd6aaa6d667cff7bfbfad379e5eb2363ac72bb6aa3987637"
+    "sha256": "416b08c355b9fa829d2cbb2dedadfd228615d3c77a046c252da7a6f62da4b9b6"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

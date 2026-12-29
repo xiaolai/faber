@@ -83,7 +83,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
             }
         }
         "audit-allow"=>{let [a,b,c,d]=bits(f)?;allow(a,b,c,d).to_string()}
-        "audit-extensions" if f.is_empty()=>r#"{ "web":[".html",".htm",".css",".ts",".tsx",".jsx"], "macos":[".swift"], "ios":[".swift"], "android":[".kt"], "windows":[".xaml",".cs"], "linux":[".rs",".css"], "harmony":[".ets"] }"#.into(),
+        "audit-extensions" if f.is_empty()=>r#"{ "web":[".html",".htm",".css",".js",".mjs",".cjs",".ts",".tsx",".jsx",".vue",".svelte"], "macos":[".swift"], "ios":[".swift"], "android":[".kt"], "windows":[".xaml",".cs"], "linux":[".rs",".css"], "harmony":[".ets"] }"#.into(),
         "audit-directories" if f.is_empty()=>r#"{ "web":["web"], "macos":["macos"], "ios":["ios"], "android":["android"], "windows":["windows"], "linux":["linux"], "harmony":["harmony","harmonyos"] }"#.into(),
         "audit-wrappers" if f.is_empty()=>r#"{ "package.json":["electron","@tauri-apps/api","@tauri-apps/cli"], "Cargo.toml":["tauri","tauri-build","wry"], "csproj":["<UseWPF>true</UseWPF>","<UseWindowsForms>true</UseWindowsForms>"] }"#.into(),
         _=>return None,

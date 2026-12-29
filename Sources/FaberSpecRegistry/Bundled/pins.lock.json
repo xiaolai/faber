@@ -24,7 +24,7 @@
     },
     "linux": {
       "stackLockSHA256": "037423420ac00aafd8fdb01eddcf65c7fe62be437fec21c7d19f5e9c863a95e1",
-      "rulesSHA256": "69b76e5467cf042eb2d76d38e9cf270e60fcbeb896d7742a4cf97634320245f4",
+      "rulesSHA256": "595532a118b26e997761fa5b8dcf2d45234b3b3c9930549019943bc0ce387a1b",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },

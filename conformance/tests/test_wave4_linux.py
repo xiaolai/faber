@@ -275,14 +275,18 @@ def test_unified_linux_audit_routes_gtk_css_and_maps_legacy_warning(tmp_path):
     source.write_text("let rule = gtk4::Separator::new(gtk4::Orientation::Vertical);")
     style.write_text(".editor button { min-height: 20px; }")
     report = run_unified_audit(platform="linux", target_path=tmp_path, strict=False)
-    assert report["exitCode"] == 0
-    assert {f["ruleId"] for f in report["findings"]} == {
+    assert report["exitCode"] == 1
+    by_id = {f["ruleId"]: f for f in report["findings"]}
+    assert set(by_id) == {
         "linux.layout.semantic-separator",
         "linux.css.button-min-height",
     }
-    assert all(f["severity"] == "warning" and f["officialCitation"] and f["nativeFix"] for f in report["findings"])
-    assert run_unified_audit(platform="linux", target_path=tmp_path, strict=True)["exitCode"] == 1
+    assert by_id["linux.layout.semantic-separator"]["severity"] == "error"
+    assert by_id["linux.css.button-min-height"]["severity"] == "warning"
+    assert all(f["officialCitation"] and f["nativeFix"] for f in report["findings"])
     source.write_text("// faber-allow: semantic-separator distinct actions\n" + source.read_text())
+    assert run_unified_audit(platform="linux", target_path=tmp_path, strict=False)["exitCode"] == 0
+    assert run_unified_audit(platform="linux", target_path=tmp_path, strict=True)["exitCode"] == 1
     style.write_text(".editor button { color: var(--window-fg-color); }")
     repaired = run_unified_audit(platform="linux", target_path=tmp_path, strict=True)
     assert repaired["exitCode"] == 0 and not repaired["findings"]

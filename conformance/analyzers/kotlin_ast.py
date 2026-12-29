@@ -15,6 +15,7 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
+    is_test_file,
     merge_token_prefixes,
     mobile_dimension,
     is_token_definition_file,
@@ -37,6 +38,80 @@ KT_LAYOUT_CALLEES: Set[str] = {
     "Spacer",
     ".offset",
 }
+
+def _match_balanced_parens(code: str, open_idx: int) -> int:
+    """Return closing `)` index for `code[open_idx] == '('`, or -1 if unbalanced."""
+    if open_idx < 0 or open_idx >= len(code) or code[open_idx] != "(":
+        return -1
+    depth = 1
+    i = open_idx + 1
+    n = len(code)
+    in_str: str | None = None
+    while i < n and depth > 0:
+        ch = code[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        i += 1
+    return i - 1 if depth == 0 else -1
+
+
+def _split_named_arg(arg: str) -> tuple[str | None, str]:
+    """Split Kotlin named arg `name = expr` while ignoring `==`, `!=`, `<=`, `>=`."""
+    depth_p = depth_b = depth_k = 0
+    in_str: str | None = None
+    i = 0
+    n = len(arg)
+    while i < n:
+        ch = arg[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "{":
+                depth_b += 1
+            elif ch == "}":
+                depth_b = max(0, depth_b - 1)
+            elif ch == "[":
+                depth_k += 1
+            elif ch == "]":
+                depth_k = max(0, depth_k - 1)
+            elif ch == "=" and depth_p == 0 and depth_b == 0 and depth_k == 0:
+                prev_ch = arg[i - 1] if i > 0 else ""
+                next_ch = arg[i + 1] if i + 1 < n else ""
+                if prev_ch not in ("=", "!", "<", ">") and next_ch != "=":
+                    lhs = arg[:i].strip()
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lhs):
+                        return lhs, arg[i + 1 :].strip()
+                    break
+        i += 1
+    return None, arg.strip()
+
+
+_KT_NAMED_COLOR_RE = re.compile(
+    r"\bColor\s*\(\s*0x[0-9a-fA-F]{6,8}[lLuU]?\s*\)"
+    r"|\bColor\.(?!Transparent\b|Unspecified\b|Companion\b)[A-Z][A-Za-z]+\b"
+)
+
 
 def _extract_kt_constants(code: str) -> Dict[str, float]:
     consts: Dict[str, float] = {}
@@ -92,13 +167,7 @@ def analyze_kotlin(
     # TOK-001: Layout modifiers & token arithmetic
     for call in extract_balanced_calls(code, KT_LAYOUT_CALLEES):
         for arg in split_top_level_args(call.args_text):
-            if "=" in arg:
-                label, val_expr = arg.split("=", 1)
-                label = label.strip()
-                val_expr = val_expr.strip()
-            else:
-                label = None
-                val_expr = arg.strip()
+            label, val_expr = _split_named_arg(arg)
 
             action, folded = mobile_dimension("kotlin", label, val_expr, token_prefixes, local_consts)
             if action == 1:
@@ -136,9 +205,9 @@ def analyze_kotlin(
                     )
                 )
 
-    # TOK-002: Raw hex Color(0xFF...) or Color.Blue
+    # TOK-002: Raw hex Color(0xFF...) or named Color.* literals (excluding Transparent/Unspecified)
     if not is_token_definition_file(path, source):
-        for m in re.finditer(r"\bColor\s*\(\s*0x[0-9a-fA-F]{6,8}[lLuU]?\s*\)|\bColor\.Blue\b", code):
+        for m in _KT_NAMED_COLOR_RE.finditer(code):
             findings.append(
                 make_finding(
                     "TOK-002",
@@ -163,10 +232,19 @@ def analyze_kotlin(
                 )
             )
 
-    # TOK-004: IconButton with Icon(..., contentDescription = null)
-    for m in re.finditer(r"\bIconButton\s*\([^)]*\)\s*\{", code):
-        body, _ = extract_brace_block(code, m.end() - 1)
-        if re.search(r"contentDescription\s*=\s*null", body):
+    # TOK-004: IconButton with Icon(..., contentDescription = null) (balanced paren extraction)
+    for m in re.finditer(r"\bIconButton\s*\(", code):
+        close_p = _match_balanced_parens(code, m.end() - 1)
+        if close_p == -1:
+            continue
+        j = close_p + 1
+        while j < len(code) and code[j].isspace():
+            j += 1
+        if j < len(code) and code[j] == "{":
+            body, _ = extract_brace_block(code, j)
+        else:
+            body = code[m.end() : close_p]
+        if re.search(r"contentDescription\s*=\s*null\b", body):
             findings.append(
                 make_finding(
                     "TOK-004",
@@ -177,9 +255,16 @@ def analyze_kotlin(
                 )
             )
 
-    # XPL-002: Android bottom dock / IME composable missing imePadding() / navigationBarsPadding()
-    for m in re.finditer(r"@Composable\s+fun\s+([A-Za-z_][A-Za-z0-9_]*(?:Dock|Composer|InputBar|ImeRoot|BottomBar)[A-Za-z0-9_]*)\s*\([^)]*\)\s*\{", code):
-        body, _ = extract_brace_block(code, m.end() - 1)
+    # XPL-002: Android bottom dock / IME composable missing imePadding() / navigationBarsPadding() (balanced params)
+    for m in re.finditer(r"@Composable\s+fun\s+([A-Za-z_][A-Za-z0-9_]*(?:Dock|Composer|InputBar|ImeRoot|BottomBar)[A-Za-z0-9_]*)\s*\(", code):
+        close_p = _match_balanced_parens(code, m.end() - 1)
+        if close_p == -1:
+            continue
+        brace_idx = code.find("{", close_p + 1)
+        semi_idx = code.find("\n", close_p + 1)
+        if brace_idx == -1:
+            continue
+        body, _ = extract_brace_block(code, brace_idx)
         if evaluate("mobile-insets", "imePadding(" in body, "navigationBarsPadding(" in body, "windowInsetsPadding(" in body):
             findings.append(
                 make_finding(
@@ -194,7 +279,8 @@ def analyze_kotlin(
     # STA-001: onKeyEvent / onPreviewKeyEvent missing composing guard
     for m in re.finditer(r"\.(?:onKeyEvent|onPreviewKeyEvent)\s*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if evaluate("mobile-guard", "Key.Enter" in body, "isComposing" in body, "Composing" in body):
+        has_composing = bool(re.search(r"\b(?:isComposing|Composing)\b", body))
+        if evaluate("mobile-guard", "Key.Enter" in body, has_composing, has_composing):
             findings.append(
                 make_finding(
                     "STA-001",
@@ -205,16 +291,17 @@ def analyze_kotlin(
                 )
             )
 
-    # OPT-003: Placeholders
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder string {lit} found in Kotlin UI.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
+    # OPT-003: Placeholders (skip unit test files)
+    if not is_test_file(path):
+        for line_no, lit in find_placeholders(code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder string {lit} found in Kotlin UI.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
             )
-        )
 
     return findings

@@ -89,7 +89,7 @@ fn mobile(f: &[&str]) -> Option<String> {
             eligible,
             direct && percent,
             arithmetic,
-            container && (*lang == "kotlin" || direct),
+            container && (*lang == "kotlin" || direct || !raw),
             token,
             raw,
         )

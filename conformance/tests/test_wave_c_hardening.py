@@ -1,0 +1,569 @@
+"""Wave C hardening tests: protocol lockstep, AST/quote parsing, multi-OS analyzers, waivers, critique, semantic diff, detectors & asset gate."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import struct
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from PIL import Image
+
+from conformance import (
+    asset_gate,
+    audit,
+    core_adapter,
+    critique,
+    live_visual_detectors,
+    native_web_audit,
+    semantic_tree,
+)
+from conformance.analyzers import (
+    arkts_ast,
+    common,
+    csharp_ast,
+    kotlin_ast,
+    rust_ast,
+    swift_ast,
+    ts_backend,
+    web_ast,
+    xaml_ast,
+)
+from conformance.guidelines import validate_rule_registry
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_protocol_lockstep_between_python_and_rust() -> None:
+    main_rs = (REPO_ROOT / "core/conformance/src/main.rs").read_text(encoding="utf-8")
+    m = re.search(r'"protocol"\s*:\s*(\d+)', main_rs)
+    assert m is not None
+    assert int(m.group(1)) == core_adapter._PROTOCOL
+
+
+def test_ts_backend_ast_callee_and_language_aware_quotes() -> None:
+    class _FakeNode:
+        def __init__(self, ntype: str, text_bytes: bytes, start: int, end: int, line: int, fields=None, children=None):
+            self.type = ntype
+            self._start = start
+            self._end = end
+            self.start_byte = start
+            self.end_byte = end
+            self.start_point = (line - 1, 0)
+            self.end_point = (line - 1, end - start)
+            self._fields = fields or {}
+            self.children = list(children or [])
+
+        def child_by_field_name(self, name: str):
+            return self._fields.get(name)
+
+    src = b'Text("hi").padding(12)'
+    field_node = _FakeNode("identifier", src, 11, 18, 1)
+    func_node = _FakeNode("field_expression", src, 0, 18, 1, fields={"field": field_node})
+    args_node = _FakeNode("arguments", src, 18, 22, 1)
+    call_node = _FakeNode("call_expression", src, 0, 22, 1, fields={"function": func_node, "arguments": args_node}, children=[func_node, args_node])
+    root = _FakeNode("source_file", src, 0, len(src), 1, children=[call_node])
+
+    calls = ts_backend.extract_calls_from_tree(root, src, {".padding"}, {"call_expression"}, language="rust")
+    assert len(calls) == 1
+    assert calls[0].callee == ".padding"
+    assert calls[0].args_text == "12"
+
+    # Fallback scanner with Swift raw/multiline strings and no single-quote strings
+    p_open, p_close = ts_backend._find_top_level_call_parens('foo(#"a(b)c"#).padding(12)', "swift")
+    assert 'foo(#"a(b)c"#).padding(12)'[p_open + 1 : p_close] == "12"
+
+    # Rust lifetime `'a` must not open a string literal
+    p_open, p_close = ts_backend._find_top_level_call_parens("bar(&'a x).padding(8)", "rust")
+    assert "bar(&'a x).padding(8)"[p_open + 1 : p_close] == "8"
+
+
+def test_common_sha256_constants_lang_comments_yaml_arith_fold_placeholders(tmp_path: Path) -> None:
+    assert "0x428a2f98" in common._NON_COLOR_HEX
+    assert "0xc67178f2" in common._NON_COLOR_HEX
+    assert "0x7fffffff" in common._NON_COLOR_HEX
+    assert "0xffffffff" in common._NON_COLOR_HEX
+
+    # Rust lifetime `'a` must not swallow following `// comment`
+    rust_src = "fn f<'a>(x: &'a str) -> i32 { // drop me\n  1\n}\n"
+    stripped_rs = common.strip_c_comments(rust_src, language="rust")
+    assert "drop me" not in stripped_rs
+    assert "fn f<'a>" in stripped_rs
+
+    # HTML apostrophe `Don't` must not swallow following comment
+    html_src = "<p>Don't break</p> // drop\n<div>ok</div>\n"
+    stripped_html = common.strip_c_comments(html_src, language="html")
+    assert "drop" not in stripped_html
+    assert "<div>ok</div>" in stripped_html
+
+    # sourcePaths honored by load_faber_yaml_config
+    (tmp_path / "faber.yaml").write_text(
+        "version: 1\ntargets:\n  macos:\n    platform: macos\n    sourcePaths:\n      - Sources/UI\n",
+        encoding="utf-8",
+    )
+    cfg = common.load_faber_yaml_config(tmp_path)
+    assert cfg["source_paths_by_platform"]["macos"] == ["Sources/UI"]
+
+    # Token + token arithmetic
+    assert common.has_token_arithmetic("DS.Space.md + DS.Space.sm", ("DS.",)) is True
+    assert common.has_token_arithmetic("var(--ds-space-md)", ("--ds-",)) is False
+
+    # Small/large Rust integer suffixes
+    assert common.try_fold_numeric_expr("4u8") == 4.0
+    assert common.try_fold_numeric_expr("8_i16") == 8.0
+    assert common.try_fold_numeric_expr("12u16") == 12.0
+    assert common.try_fold_numeric_expr("16_i128") == 16.0
+    assert common.try_fold_numeric_expr("20u128") == 20.0
+    assert common.try_fold_numeric_expr("2i8") == 2.0
+
+    # Multiline Swift strings & JS template literals in find_placeholders
+    hits_swift = common.find_placeholders('let x = """\nLorem ipsum dolor\n"""\n')
+    assert len(hits_swift) == 1
+    hits_js = common.find_placeholders("const t = `Placeholder text`;\n")
+    assert len(hits_js) == 1
+
+
+def test_swift_ast_wave_c_fixes() -> None:
+    # 1. String literals masked before chrome/HIG/Color(hex:) regexes
+    doc_src = '''
+import SwiftUI
+struct DocsView: View {
+    let items = ["NSWindow(", "NSHostingView(", "window.toolbar =", ".windowStyle(.hiddenTitleBar)"]
+    let md = """
+    Never use Color(hex: rawValue) directly.
+    """
+    var body: some View { Text(items.joined()) }
+}
+'''
+    f_doc = swift_ast.analyze_swift(Path("DocsView.swift"), doc_src, platform="macos")
+    assert not [f for f in f_doc if f.rule_id in {"SDK-001", "SDK-003", "TOK-002"}]
+
+    # 2. Commands & case .divider: exempt from TOK-003
+    cmd_src = '''
+import SwiftUI
+struct AppCommands: Commands {
+    var body: some Commands {
+        CommandMenu("Edit") {
+            Divider()
+        }
+    }
+}
+enum Row { case divider, item }
+func build(_ r: Row) -> some View {
+    switch r {
+    case .divider:
+        Divider()
+    case .item:
+        Text("Item")
+    }
+}
+'''
+    f_cmd = swift_ast.analyze_swift(Path("AppCommands.swift"), cmd_src, platform="macos")
+    assert not [f for f in f_cmd if f.rule_id == "TOK-003"]
+
+    # 3. Unified .sheet check: width+height, no duplicate SDK-003, NavigationStack unwrap
+    sheet_src = '''
+import SwiftUI
+struct SheetChild: View {
+    var body: some View {
+        ScrollView { Text("Child") }
+    }
+}
+struct UnrelatedChild: View {
+    var body: some View { Text("Unrelated") }
+}
+struct Host: View {
+    @State var show = false
+    var body: some View {
+        Text("Host")
+            .sheet(isPresented: $show) {
+                NavigationStack {
+                    SheetChild()
+                }
+            }
+    }
+}
+'''
+    f_sheet = swift_ast.analyze_swift(Path("Host.swift"), sheet_src, platform="macos")
+    sheet_hits = [f for f in f_sheet if "sheet" in f.message.lower()]
+    assert len(sheet_hits) == 1
+    assert sheet_hits[0].rule_id == "SWIFT-SHEET-FRAME"
+    assert "SheetChild" in sheet_hits[0].message
+
+    # 4. Multiline .glassEffect nesting caught; sibling buttons allowed; braces in strings safe
+    glass_src = '''
+import SwiftUI
+struct GlassBad: View {
+    var body: some View {
+        VStack {
+            Text("{").glassEffect()
+        }
+        .glassEffect()
+    }
+}
+struct GlassGood: View {
+    var body: some View {
+        GlassEffectContainer {
+            Button("A") {}.glassEffect()
+            Button("B") {}.glassEffect()
+        }
+    }
+}
+'''
+    f_glass = swift_ast.analyze_swift(Path("Glass.swift"), glass_src, platform="macos")
+    glass_hits = [f for f in f_glass if ".glassEffect" in f.message]
+    assert len(glass_hits) == 1
+
+    # 5. TOK-004 Button { } label: { } caught without sibling 240-char leak
+    btn_src = '''
+import SwiftUI
+struct BtnView: View {
+    var body: some View {
+        HStack {
+            Button {
+                doThing()
+            } label: {
+                Image(systemName: "plus")
+            }
+            Button("OK") {}.accessibilityLabel("Sibling")
+        }
+    }
+}
+'''
+    f_btn = swift_ast.analyze_swift(Path("BtnView.swift"), btn_src, platform="macos")
+    assert len([f for f in f_btn if f.rule_id == "TOK-004"]) == 1
+
+    # 6. Button(role:) { action } without label: ignored by SWIFT-ICON-BUTTON-HELP
+    role_src = '''
+import SwiftUI
+struct RoleBtn: View {
+    var body: some View {
+        Button(role: .destructive) {
+            let _ = Image(systemName: "trash")
+        }
+    }
+}
+'''
+    f_role = swift_ast.analyze_swift(Path("RoleBtn.swift"), role_src, platform="macos")
+    assert not [f for f in f_role if f.rule_id == "SWIFT-ICON-BUTTON-HELP"]
+
+    # 7. Flush stack spacing: 0 exempted while spacing: 8 flagged; per-type constant scoping
+    stack_src = '''
+import SwiftUI
+struct TypeA: View {
+    let myPad: CGFloat = 12
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
+                    LazyHStack(spacing: 0) {
+                        Text("Flush")
+                    }
+                }
+            }
+        }
+    }
+}
+struct TypeB: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Gap").padding(myPad)
+        }
+    }
+}
+'''
+    f_stack = swift_ast.analyze_swift(Path("Stacks.swift"), stack_src, platform="macos")
+    tok_hits = [f for f in f_stack if f.rule_id == "TOK-001"]
+    assert all("spacing: 0" not in f.snippet for f in tok_hits)
+    assert any("spacing: 8" in f.snippet for f in tok_hits)
+    # `myPad` from TypeA must NOT fold into TypeB
+    assert not any("myPad" in f.snippet for f in tok_hits)
+
+    # 8. Raw `allow-toolbar-hijack` no longer bypasses without faber-allow:
+    hijack_src = '''
+import SwiftUI
+struct Hijack: View {
+    var body: some View { Text("X") }
+    func attach(window: AnyObject, tb: AnyObject) {
+        // allow-toolbar-hijack legacy
+        window.toolbar = tb
+    }
+}
+'''
+    f_hijack = swift_ast.analyze_swift(Path("Hijack.swift"), hijack_src, platform="macos")
+    assert any(f.rule_id == "SDK-001" for f in f_hijack)
+
+
+def test_audit_waiver_allowlist_string_masking_and_web_extensions(tmp_path: Path) -> None:
+    assert {".js", ".mjs", ".cjs", ".vue", ".svelte"} <= audit.PLATFORM_EXTENSIONS["web"]
+
+    # String containing `// faber-allow:` must not waive real finding; non-waivable/unknown tag ignored.
+    swift_file = tmp_path / "Bypass.swift"
+    swift_file.write_text(
+        'import SwiftUI\n'
+        'struct Bypass: View {\n'
+        '    let s = "// faber-allow: TOK-001 fake"\n'
+        '    var body: some View { Text("x").padding(12) }\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    res = audit.run_unified_audit(target_path=swift_file, platform="macos", static=True)
+    assert res["summary"]["suppressedCount"] == 0
+    assert any(f["ruleId"] == "macos.layout.tokens" for f in res["findings"])
+
+    # Unknown waiver tag must not be recorded in suppressionBudget.
+    bad_waiver = tmp_path / "Unknown.swift"
+    bad_waiver.write_text(
+        "// faber-allow: not-a-real-rule reason\nstruct A {}\n",
+        encoding="utf-8",
+    )
+    res_bad = audit.run_unified_audit(target_path=bad_waiver, platform="macos", static=True)
+    assert res_bad["summary"]["suppressedCount"] == 0
+
+
+def test_web_csharp_kotlin_arkts_xaml_rust_hardening(tmp_path: Path) -> None:
+    # Web CSS
+    css = (
+        '.a { content: "a /* b"; padding: var(--sp, var(--sp-fallback)); background: url("data:image/svg+xml;utf8,<svg/>"); '
+        "transition: none; user-select: none !important; }\n"
+        "body { user-select: none !important; }\n"
+        ":focus { box-shadow: 0 0 0 0px transparent; }\n"
+    )
+    f_css = web_ast.analyze_css(Path("app.css"), css)
+    assert not any(f.rule_id == "web.motion.reduced-motion" for f in f_css)
+    assert not any(f.rule_id == "TOK-001" for f in f_css)
+    assert not any(f.rule_id == "TOK-002" and "box-shadow" in f.snippet for f in f_css)
+    assert any(f.rule_id == "web.typography.user-select-none" for f in f_css)
+
+    # Web TSX
+    tsx = (
+        'function handleKeyDown(e) { if (e.key === "Enter") submit(); }\n'
+        'function handleOk(e) { if (e.keyCode === 229) return; if (e.key === "Enter") submit(); }\n'
+        'const v = (\n'
+        '  <div onClick={() => go()} style={{ backgroundColor: "rgba(1, 2, 3, 0.5)", padding: 12 }}>\n'
+        '    <img onLoad={() => {}} src="a.png" />\n'
+        '    <button data-aria-label="Close"><svg /></button>\n'
+        '  </div>\n'
+        ');\n'
+        'const c = ["#ff5f56", "#ffbd2e", "#27c93f"];\n'
+    )
+    f_tsx = web_ast.analyze_ts_html(Path("App.tsx"), tsx)
+    assert len([f for f in f_tsx if f.rule_id == "STA-001"]) == 1
+    assert any(f.rule_id == "web.a11y.div-click" for f in f_tsx)
+    assert any(f.rule_id == "web.a11y.img-no-alt" for f in f_tsx)
+    assert any(f.rule_id == "TOK-004" for f in f_tsx)
+    assert any(f.rule_id == "TOK-001" and "padding" in f.snippet for f in f_tsx)
+    traffic = [f for f in f_tsx if f.rule_id == "web.chrome.no-fake-traffic-lights"]
+    assert traffic and traffic[0].line == 9
+
+    # C#: bare 229 ignored, multiple KeyDown handlers reported
+    cs_src = (
+        "class View {\n"
+        "  const int port = 229;\n"
+        "  void OnKeyDown(object s, KeyRoutedEventArgs e) {}\n"
+        "  void OnPreviewKeyDown(object s, KeyRoutedEventArgs e) {}\n"
+        "}\n"
+    )
+    f_cs = csharp_ast.analyze_csharp(Path("View.cs"), cs_src)
+    assert len([f for f in f_cs if f.rule_id == "STA-001"]) == 2
+    cs_ok = "class View { void OnKeyDown(object s, KeyRoutedEventArgs e) { if (e.Key == (VirtualKey)229) return; } }\n"
+    assert not [f for f in csharp_ast.analyze_csharp(Path("View.cs"), cs_ok) if f.rule_id == "STA-001"]
+
+    # Kotlin: Color.Red flagged, balanced IconButton & @Composable Dock, \bComposing\b, == arg, test guard
+    kt_src = (
+        "val tint = Color.Red\n"
+        "val ok = Color.Transparent\n"
+        "IconButton(onClick = { doWork() }) { Icon(Icons.Add, contentDescription = null) }\n"
+        "@Composable fun ChatDock(onSend: () -> Unit) { Box {} }\n"
+        "Modifier.onKeyEvent { val NonComposing = false; if (it.key == Key.Enter) true else false }\n"
+    )
+    f_kt = kotlin_ast.analyze_kotlin(Path("Ui.kt"), kt_src)
+    assert any(f.rule_id == "TOK-002" and "Color.Red" in f.snippet for f in f_kt)
+    assert not any("Color.Transparent" in f.snippet for f in f_kt)
+    assert any(f.rule_id == "TOK-004" for f in f_kt)
+    assert any(f.rule_id == "XPL-002" for f in f_kt)
+    assert any(f.rule_id == "STA-001" for f in f_kt)
+    assert kotlin_ast._split_named_arg("a == b") == (None, "a == b")
+    assert not [f for f in kotlin_ast.analyze_kotlin(Path("UiTest.kt"), 'val s = "Lorem ipsum"') if f.rule_id == "OPT-003"]
+
+    # ArkTS: action == 2 laundered metric, Color.Red & Color.rgb, balanced onKeyEvent, ternary-safe colon
+    ets_src = (
+        "Column({ space: LocalMetrics.gap })\n"
+        "Row({ space: flag ? DS.sm : DS.md })\n"
+        "const a = Color.Red\n"
+        "const b = Color.rgb(1, 2, 3)\n"
+        "Text('hi').onKeyEvent((e: KeyEvent) => { if (e.keyCode == KEYCODE_ENTER) {} })\n"
+    )
+    f_ets = arkts_ast.analyze_arkts(Path("Page.ets"), ets_src)
+    assert any(f.rule_id == "TOK-001" and "LocalMetrics.gap" in f.snippet for f in f_ets)
+    assert any(f.rule_id == "TOK-002" and "Color.Red" in f.snippet for f in f_ets)
+    assert any(f.rule_id == "TOK-002" and "Color.rgb" in f.snippet for f in f_ets)
+    assert any(f.rule_id == "STA-001" for f in f_ets)
+    assert arkts_ast._split_object_entry("space: flag ? DS.sm : DS.md") == ("space", "flag ? DS.sm : DS.md")
+    assert not [f for f in arkts_ast.analyze_arkts(Path("PageTest.ets"), 'const s = "Lorem ipsum"') if f.rule_id == "OPT-003"]
+
+    # XAML: IDS/2026 not DS token, descendant WebView2 inside Grid, malformed XML -> XAML-PARSE-ERROR
+    xaml_src = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">'
+        '<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>'
+        '<Grid><WebView2/><TextBlock Text="IDS/2026"/></Grid>'
+        "</Window>"
+    )
+    f_xaml = xaml_ast.analyze_xaml(Path("Main.xaml"), xaml_src)
+    assert any(f.rule_id == "SDK-004" for f in f_xaml)
+    assert not xaml_ast._is_resource_ref("IDS/2026")
+    bad_xaml = xaml_ast.analyze_xaml(Path("Broken.xaml"), "<Window><Grid></Window>")
+    assert bad_xaml and bad_xaml[0].rule_id == "XAML-PARSE-ERROR"
+
+    # Rust: MAX_RETRIES in mod layout ignored, delete-account destructive, nested fn isolated, case-insensitive response
+    rs_src = (
+        "mod layout { pub const MAX_RETRIES: usize = 3; }\n"
+        "fn outer() {\n"
+        '  let win = adw::ApplicationWindow::builder().build();\n'
+        "  fn inner() {\n"
+        '    let btn = gtk4::Button::new();\n'
+        '    btn.set_action_name(Some("app.delete-account"));\n'
+        '    dialog.set_response_appearance("Delete", adw::ResponseAppearance::Suggested);\n'
+        "  }\n"
+        "}\n"
+    )
+    f_rs = rust_ast.analyze_rust(Path("main.rs"), rs_src)
+    assert not [f for f in f_rs if f.rule_id == "TOK-001"]
+    assert len([f for f in f_rs if f.rule_id == "linux.actions.single-suggested"]) >= 2
+
+
+def test_linux_rules_synced_and_severity_aligned() -> None:
+    assert validate_rule_registry()["ok"] is True
+    src_yaml = (REPO_ROOT / "guidelines/linux/rules.yaml").read_text(encoding="utf-8")
+    bundled_yaml = (REPO_ROOT / "Sources/FaberSpecRegistry/Bundled/linux.yaml").read_text(encoding="utf-8")
+    assert src_yaml == bundled_yaml
+    m = re.search(r"id:\s*linux\.layout\.semantic-separator[\s\S]*?severity:\s*(\w+)", src_yaml)
+    assert m and m.group(1) == "error"
+
+
+def test_critique_no_default_author_empty_panels_and_agy_disambiguation() -> None:
+    with pytest.raises(ValueError, match="author_family"):
+        critique.run_critique(platform="macos", panels=[{"panelId": "p1"}])
+
+    res = critique.run_critique(platform="macos", panels=[], author_family="google", require_critique=False)
+    assert res["status"] == "UNMEASURED"
+    assert "NO_PANELS" in res["reason"]
+
+    assert critique._declared_cmd_family(["agy", "--model", "claude-opus-5-5-high"]) == "anthropic"
+    assert critique._declared_cmd_family(["agy", "--model", "gemini-4-neon-high"]) == "google"
+    assert critique._declared_cmd_family(["agy"]) == "unknown"
+
+
+def test_semantic_tree_lcs_dedup_states_and_input_types() -> None:
+    base = {"children": [{"role": "button", "id": "b1", "name": "One"}, {"role": "button", "id": "b2", "name": "Two"}]}
+    curr = {
+        "children": [
+            {"role": "button", "id": "b0", "name": "Zero"},
+            {"role": "button", "id": "b1", "name": "One"},
+            {"role": "button", "id": "b2", "name": "Two"},
+        ]
+    }
+    diff = semantic_tree.diff_semantic_trees(base, curr)
+    assert diff["entryCount"] == 1
+    assert diff["entries"][0]["kind"] == "added"
+
+    # Guard duplicate embedded children
+    child = {"ref": "c1", "parentRef": "p1", "role": "button", "name": "OK"}
+    parent = {"ref": "p1", "role": "group", "children": [child]}
+    roots = semantic_tree._reconstruct_parent_ref_hierarchy([parent, child])
+    assert len(roots) == 1
+    assert len(roots[0]["children"]) == 1
+
+    # Preserve pressed/active/focused/level & map input[type]
+    doc = semantic_tree.normalize_semantic_tree(
+        [
+            {"tag": "h2", "role": "heading", "name": "Title", "pressed": True, "active": True, "focused": True},
+            {"tag": "input", "type": "checkbox", "name": "Agree"},
+            {"tag": "input", "type": "radio", "name": "Choice"},
+            {"tag": "input", "type": "search", "name": "Find"},
+            {"tag": "input", "type": "range", "name": "Vol"},
+            {"tag": "input", "type": "submit", "name": "Go"},
+        ],
+        platform="web",
+    )
+    h2 = doc["children"][0]
+    assert h2["level"] == 2
+    assert {"pressed", "active", "focused"} <= set(h2["state"])
+    assert [n["role"] for n in doc["children"][1:]] == ["checkbox", "radio", "searchbox", "slider", "button"]
+
+
+def test_detectors_and_asset_gate_wave_c(tmp_path: Path) -> None:
+    # Mixed CJK + common English UI word flagged; allowlisted acronyms & proper nouns skipped
+    zh_f, _ = live_visual_detectors.detect_untranslated_zh(
+        {
+            "locale": "zh-Hans",
+            "elements": [
+                {"id": "m1", "role": "button", "name": "Save 保存"},
+                {"id": "m2", "role": "button", "name": "导出 PDF"},
+                {"id": "m3", "role": "text", "name": "John Smith"},
+            ],
+        }
+    )
+    assert [f.metrics["text"] for f in zh_f] == ["Save 保存"]
+
+    # Icon vs thumbnail separated in detect_icon_geometry
+    ico_f, ico_m = live_visual_detectors.detect_icon_geometry(
+        {
+            "elements": [
+                {"id": "p", "role": "group", "children": [
+                    {"id": "i1", "role": "icon", "rect": {"x": 0, "y": 0, "width": 20, "height": 20}},
+                    {"id": "i2", "role": "icon", "rect": {"x": 24, "y": 0, "width": 20, "height": 20}},
+                    {"id": "t1", "role": "thumbnail", "rect": {"x": 0, "y": 30, "width": 120, "height": 120}},
+                    {"id": "t2", "role": "thumbnail", "rect": {"x": 130, "y": 30, "width": 120, "height": 120}},
+                ]}
+            ]
+        }
+    )
+    assert ico_f == []
+    assert ico_m["status"] == "PASS"
+
+    # svg_is_plated ignores <defs>/<clipPath>/<mask> and fill="none"
+    clean_svg = (
+        '<svg viewBox="0 0 100 100">'
+        '<defs><clipPath id="c"><rect width="100" height="100" rx="20"/></clipPath></defs>'
+        '<rect width="100" height="100" fill="none"/>'
+        '<circle cx="50" cy="50" r="25" fill="#123456"/>'
+        "</svg>"
+    )
+    assert asset_gate.svg_is_plated(clean_svg) is False
+
+    # BMP DIB Windows .ico supported
+    img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    for y in range(8, 24):
+        for x in range(8, 24):
+            img.putpixel((x, y), (20, 80, 200, 255))
+    ico_path = tmp_path / "bmp.ico"
+    img.save(ico_path, format="ICO", sizes=[(32, 32)], bitmap_format="bmp")
+    decoded = asset_gate._ico_frame(ico_path)
+    assert decoded.size == (32, 32)
+    assert asset_gate.corners_are_transparent(decoded) is True
+
+    # Hidden & translated .icon layers
+    bundle = tmp_path / "App.icon"
+    (bundle / "Assets").mkdir(parents=True)
+    fg = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    for y in range(4, 60):
+        for x in range(4, 60):
+            fg.putpixel((x, y), (0, 0, 0, 255))
+    fg.save(bundle / "Assets" / "fg.png")
+    icon_json = bundle / "icon.json"
+    icon_json.write_text(
+        json.dumps({
+            "groups": [
+                {"name": "Hidden", "hidden": True, "layers": [{"image-name": "missing.png"}]},
+                {"name": "Main", "layers": [{"image-name": "fg.png", "position": {"scale": 1.0, "translation": [4, 0]}}]},
+            ]
+        }),
+        encoding="utf-8",
+    )
+    checks = []
+    asset_gate._audit_icon_bundle(icon_json, checks, "macos", "APPLE-DOCK-INK")
+    assert checks and "non-zero translation" in checks[0]["detail"]

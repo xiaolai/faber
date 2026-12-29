@@ -18,6 +18,7 @@ from .common import (
     HEX_COLOR_RE,
     find_placeholders,
     has_allow_comment,
+    is_non_color_hex_literal,
     is_test_file,
     is_token_definition_file,
     line_at_offset,
@@ -42,14 +43,16 @@ HARDCODED_COLOR_RE = re.compile(
 
 CSHARP_COLOR_CALLEES: Set[str] = {".FromArgb", "FromArgb"}
 
+IME_GUARD_RE = re.compile(
+    r"(?:\bIsComposing\b|\bComposing\b|\bVirtualKey\.Process\b|\bCoreTextEditContext\b|\bImeProcessed\b"
+    r"|\bKey(?:Code)?\s*==\s*(?:\(\s*(?:Windows\.System\.)?VirtualKey\s*\)\s*)?229\b"
+    r"|\b229\s*==\s*(?:\([^)]*\)\s*)?[A-Za-z_.]*Key(?:Code)?\b)"
+)
+
+
 IME_KEY_HANDLER_RE = re.compile(
     r"\b(?:OnKeyDown|OnPreviewKeyDown|Composer_KeyDown|Input_KeyDown|KeyDown\s*\+=)\b"
 )
-
-IME_GUARD_RE = re.compile(
-    r"(?:IsComposing|Composing|VirtualKey\.Process|229|CoreTextEditContext|ImeProcessed)"
-)
-
 
 CSHARP_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.")
 
@@ -118,7 +121,9 @@ def analyze_csharp_with_meta(
     ast_found = False
     literals = []
     if root is not None:
-        for call in extract_calls_from_tree(root, source_bytes, CSHARP_COLOR_CALLEES, {"invocation_expression"}):
+        for call in extract_calls_from_tree(
+            root, source_bytes, CSHARP_COLOR_CALLEES, {"invocation_expression"}, language="c_sharp"
+        ):
             ast_found |= color(
                 "color",
                 call.start_line,
@@ -140,9 +145,21 @@ def analyze_csharp_with_meta(
             report("hex", line, lit[:100],
                    f"Raw hex color '{match.group()}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                    "raw-color")
+    for m in re.finditer(r"\b0x[0-9a-fA-F]{6,8}\b", code):
+        if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
+            continue
+        if any(m.group(0).startswith(p) for p in extra_prefixes):
+            continue
+        # Avoid double-reporting hex literals already inside Color.FromArgb(...)
+        line_no = line_at_offset(code, m.start())
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        if "FromArgb" in code[line_start : m.start()]:
+            continue
+        report("hex", line_no, m.group(0),
+               f"Raw hex color '{m.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
+               "raw-color")
 
-    m = IME_KEY_HANDLER_RE.search(code)
-    if m:
+    for m in IME_KEY_HANDLER_RE.finditer(code):
         report("ime", line_at_offset(code, m.start()), m.group(),
                "WinUI 3 KeyDown handler lacks CJK IME composition guard (check VirtualKey.Process / 229 / IsComposing).",
                "ime-handled")

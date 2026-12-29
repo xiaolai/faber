@@ -372,6 +372,11 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "macOS Icon-Only Button Missing Tooltip (.help)",
         "macOS icon-only SwiftUI Buttons should attach .help(...) for pointer users (warning; fails under --strict).",
     ),
+    "XAML-PARSE-ERROR": RuleSpec(
+        "XAML-PARSE-ERROR", "Windows", "tier1", "error",
+        "Malformed XAML XML Syntax",
+        "Fail-closed: XAML source could not be parsed by the XML AST parser.",
+    ),
 }
 
 

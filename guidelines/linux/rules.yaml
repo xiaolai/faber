@@ -198,7 +198,7 @@ rules:
 
   - id: linux.layout.semantic-separator
     tier: static
-    severity: warning
+    severity: error
     confidence: measured
     since: "4.16"
     title: "Meaningful separators"

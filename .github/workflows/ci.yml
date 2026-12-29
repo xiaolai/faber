@@ -74,3 +74,59 @@ jobs:
 
       - name: Run conformance test suite
         run: pytest conformance/tests -q
+
+  real-ast-and-playwright:
+    name: Real Tree-Sitter AST, Protocol Lockstep and Headless Playwright
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install real AST, Pillow, and Playwright dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pytest tree-sitter tree-sitter-swift tree-sitter-rust tree-sitter-c-sharp Pillow playwright
+          npm install -g playwright @axe-core/playwright
+          npx playwright install --with-deps chromium
+          echo "NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
+
+      - name: Build faber-conformance helper
+        run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
+
+      - name: Verify tree-sitter parser backends and protocol lockstep
+        run: |
+          python3 -c '
+          import json, re, subprocess
+          from pathlib import Path
+          from conformance import core_adapter
+          from conformance.analyzers import csharp_ast, rust_ast, swift_ast, ts_backend
+          for lang in ("swift", "rust", "c_sharp"):
+              backend = ts_backend.get_backend_name(lang)
+              assert backend == "tree-sitter", f"{lang} expected tree-sitter, got {backend}"
+          assert swift_ast.analyze_swift_with_meta(Path("A.swift"), "import SwiftUI\nstruct A: View { var body: some View { Text(\"hi\").padding(12) } }\n")[1]["parser_backend"] == "tree-sitter"
+          assert rust_ast.analyze_rust_with_meta(Path("a.rs"), "fn f() { let _ = 1; }\n")[1]["parser_backend"] == "tree-sitter"
+          assert csharp_ast.analyze_csharp_with_meta(Path("A.cs"), "class A {}\n")[1]["parser_backend"] == "tree-sitter"
+          main_rs = Path("core/conformance/src/main.rs").read_text(encoding="utf-8")
+          m = re.search(r"\"protocol\":\s*(\d+)", main_rs)
+          assert m, "protocol constant missing in core/conformance/src/main.rs"
+          assert int(m.group(1)) == core_adapter._PROTOCOL, f"protocol drift: {m.group(1)} != {core_adapter._PROTOCOL}"
+          out = subprocess.check_output(["core/target/release/faber-conformance", "protocol", "--json"], text=True)
+          assert json.loads(out) == {"protocol": core_adapter._PROTOCOL}
+          print("OK tree-sitter + protocol lockstep:", core_adapter._PROTOCOL)
+          '
+
+      - name: Run real headless Playwright _NODE_RUNNER_JS integration test
+        env:
+          FABER_REQUIRE_PLAYWRIGHT: "1"
+        run: pytest conformance/tests/test_native_web_audit_playwright.py -q

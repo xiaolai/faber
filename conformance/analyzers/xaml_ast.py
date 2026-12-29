@@ -13,6 +13,7 @@ from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     generated_source,
+    has_allow_comment,
     has_token_arithmetic,
     HEX_COLOR_RE,
     is_token_definition_file,
@@ -20,7 +21,12 @@ from .common import (
     PLACEHOLDER_PATTERNS,
 )
 
-XAML_TOKEN_PREFIXES = ("DS", "DSTokens", "FaberTokens")
+XAML_TOKEN_PREFIXES = (
+    "DS.", "DS_", "DSTokens", "FaberTokens",
+    "DSColor", "DSSpace", "DSRadius", "DSFont",
+    "DSPadding", "DSMargin", "DSCorner", "DSBorder",
+    "DSWidth", "DSHeight",
+)
 
 
 def _local_tag(tag: str) -> str:
@@ -134,6 +140,7 @@ def analyze_xaml(
         return findings
 
     exempt_tok002 = is_token_definition_file(path, source)
+    raw_lines = source.splitlines()
 
     try:
         root, elem_loc, raw_bytes = _parse_xaml_with_lines(source)
@@ -141,7 +148,7 @@ def analyze_xaml(
         err_line = getattr(exc, "lineno", 0) or 1
         findings.append(
             make_finding(
-                "TOK-001",
+                "XAML-PARSE-ERROR",
                 f"Fail-closed: malformed XAML could not be parsed by XML AST: {exc}",
                 path=file_str,
                 line=err_line,
@@ -156,9 +163,15 @@ def analyze_xaml(
             _local_tag(e.tag) in {"MicaBackdrop", "DesktopAcrylicBackdrop"}
             for e in root.iter()
         )
-        webview_child = next((c for c in root if _local_tag(c.tag) == "WebView2"), None)
-        window = evaluate("xaml-window", has_native_backdrop, "faber-allow: custom-backdrop" in source,
-                          webview_child is not None, "faber-allow: sidecar-webview" in source)
+        webview_node = next((e for e in root.iter() if _local_tag(e.tag) == "WebView2"), None)
+        wv_line = elem_loc.get(id(webview_node), (root_line, 0))[0] if webview_node is not None else root_line
+        window = evaluate(
+            "xaml-window",
+            has_native_backdrop,
+            has_allow_comment(raw_lines, root_line, "custom-backdrop"),
+            webview_node is not None,
+            has_allow_comment(raw_lines, wv_line, "sidecar-webview"),
+        )
         if window & 1:
             findings.append(
                 make_finding(
@@ -171,11 +184,10 @@ def analyze_xaml(
             )
         # Reject WebView2 as root/primary window shell (sidecars only, Decision #197)
         if window & 2:
-            wv_line, _ = elem_loc.get(id(webview_child), (root_line, 0))
             findings.append(
                 make_finding(
                     "SDK-004",
-                    "<WebView2> cannot be used as the root <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
+                    "<WebView2> cannot be used inside a <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
                     path=file_str,
                     line=wv_line,
                     snippet="<WebView2>",
@@ -188,7 +200,7 @@ def analyze_xaml(
 
         # TOK-002: Raw <Color>#RRGGBB</Color> outside generated token dictionaries
         color, separator = evaluate("xaml-tag", quote(tag), bool(HEX_COLOR_RE.search((elem.text or "").strip())),
-                                    exempt_tok002, "faber-allow: semantic-separator" in source)
+                                    exempt_tok002, has_allow_comment(raw_lines, elem_line, "semantic-separator"))
         if color:
             findings.append(
                 make_finding(

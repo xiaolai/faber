@@ -76,7 +76,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
                 _=>paste(a,b).to_string()
             }
         }
-        "gtk-rules" if f.is_empty()=>r##"{"chrome":["#FF5F56","#FFBD2E","#27C93F"],"warnings":["TOK-003","linux.list.no-tree-view","linux.style.no-prefer-dark","linux.css.button-min-height"],"aliases":{"TOK-003":["semantic-separator","linux.layout.semantic-separator"],"linux.adw.window":["raw-gtk-window"],"linux.shell.no-root-webview":["sidecar-webview"]}}"##.into(),
+        "gtk-rules" if f.is_empty()=>r##"{"chrome":["#FF5F56","#FFBD2E","#27C93F"],"warnings":["linux.list.no-tree-view","linux.style.no-prefer-dark","linux.css.button-min-height"],"aliases":{"TOK-003":["semantic-separator","linux.layout.semantic-separator"],"linux.adw.window":["raw-gtk-window"],"linux.shell.no-root-webview":["sidecar-webview"]}}"##.into(),
         _=>return None,
     })
 }

@@ -73,7 +73,7 @@ DEFAULT_BRAND_ALLOWLIST = frozenset({
     "aria", "pro", "max", "mini", "hd", "uhd", "4k", "8k", "kb", "mb", "gb",
     "tb", "ms", "px", "pt", "dp", "vp", "fps", "hz", "khz", "db", "cpu", "gpu",
     "ram", "os", "vm", "vms", "lan", "wan", "dns", "tls", "ssl", "tcp", "udp",
-    "ip", "ipv4", "ipv6", "pdf", "csv", "xml", "wasm", "js", "ts", "tsx", "jsx",
+    "ip", "ipv4", "ipv6", "csv", "xml", "wasm", "js", "ts", "tsx", "jsx",
     "py", "rs", "kt", "cs", "xaml", "ets", "md", "txt", "zip", "tar", "gz",
 })
 
@@ -312,6 +312,13 @@ def _filter_visible_nodes(
     return visible
 
 
+def _icon_kind(item: Dict[str, Any]) -> str:
+    role = str(item.get("role") or item.get("tag") or "").strip().lower()
+    if item.get("isThumbnail") is True or role == "thumbnail":
+        return "thumbnail"
+    return "icon"
+
+
 def _collect_icon_groups(
     payload: Dict[str, Any],
     *,
@@ -323,13 +330,16 @@ def _collect_icon_groups(
         if _is_icon_element(item):
             rect = _norm_rect(item.get("rect") or item.get("frame") or item.get("bounds") or item)
             if rect is not None:
+                kind = _icon_kind(item)
                 entry = {
                     "id": item["_faber_id"],
+                    "kind": kind,
                     "rect": rect,
                     "naturalWidth": item.get("naturalWidth") or item.get("natural_width"),
                     "naturalHeight": item.get("naturalHeight") or item.get("natural_height"),
                 }
-                groups.setdefault(item["_faber_parent"], []).append(entry)
+                # Separate icon vs thumbnail groups so small icons and large previews do not collide.
+                groups.setdefault(f"{item['_faber_parent']}:{kind}", []).append(entry)
                 all_icons.append(entry)
     return groups, all_icons
 
@@ -566,26 +576,43 @@ def detect_duplicate_empty_state(
             empty_by_pane.setdefault(_pane_ancestor(node), []).append(node)
 
     findings: List[GraderFinding] = []
-    if len(empty_by_pane) >= 2:
-        pane_ids = sorted(empty_by_pane.keys())
+    # Do not collapse distinct sibling panes inside a split view, but ignore panes that are
+    # actually ancestor/descendant of one another so nested empty wrappers count once.
+    pane_ids = sorted(empty_by_pane.keys())
+    effective_panes: List[str] = []
+    pane_set = set(pane_ids)
+    for pid in pane_ids:
+        cur_p = by_id.get(pid, {}).get("_faber_parent", "")
+        has_empty_ancestor = False
+        visited: Set[str] = {pid}
+        while cur_p and cur_p not in visited:
+            visited.add(cur_p)
+            if cur_p in pane_set:
+                has_empty_ancestor = True
+                break
+            cur_p = by_id.get(cur_p, {}).get("_faber_parent", "")
+        if not has_empty_ancestor:
+            effective_panes.append(pid)
+
+    if len(effective_panes) >= 2:
         findings.append(GraderFinding(
             layer=1,
             code="VIS-DUPLICATE-EMPTY-STATE",
             severity="FAIL",
             cell_id=cell_id,
-            element_id=",".join(pane_ids[:2]),
+            element_id=",".join(effective_panes[:2]),
             message=(
-                f"Duplicate empty-state views rendered simultaneously across {len(pane_ids)} panes: "
-                f"{', '.join(pane_ids[:4])}."
+                f"Duplicate empty-state views rendered simultaneously across {len(effective_panes)} panes: "
+                f"{', '.join(effective_panes[:4])}."
             ),
-            metrics={"paneIds": pane_ids, "count": len(pane_ids)},
+            metrics={"paneIds": effective_panes, "count": len(effective_panes)},
             confidence="measured",
         ))
 
     return findings, {
         "status": "FAIL" if findings else ("PASS" if visible else "SKIPPED"),
-        "emptyPaneCount": len(empty_by_pane),
-        "emptyPaneIds": sorted(empty_by_pane.keys()),
+        "emptyPaneCount": len(effective_panes),
+        "emptyPaneIds": effective_panes,
     }
 
 
@@ -754,7 +781,7 @@ def _collect_visible_labels(
 
 
 def _is_untranslated_english_ui(text: str, allowlist: Set[str]) -> bool:
-    if not text or CJK_RE.search(text):
+    if not text:
         return False
     stripped = URL_RE.sub(" ", text)
     stripped = FILE_EXT_RE.sub(" ", stripped)
@@ -770,13 +797,22 @@ def _is_untranslated_english_ui(text: str, allowlist: Set[str]) -> bool:
         return False
 
     lower_words = [w.lower() for w in non_allowed]
-    # Single-word common English UI labels (e.g. "Settings", "Save", "Cancel", "Play")
+    has_cjk = bool(CJK_RE.search(text))
+
+    # Single-word common English UI labels (caught even inside mixed strings like "Save 保存").
     if any(w in COMMON_ENGLISH_UI_WORDS for w in lower_words):
         return True
 
-    # Multi-word English UI phrase (>= 2 alphabetic words of length >= 2)
+    if has_cjk:
+        return False
+
+    # Pure non-CJK multi-word phrase (>= 2 alphabetic words of length >= 2):
+    # avoid flagging Title-Case proper nouns (e.g. "John Smith", "San Francisco") when no UI word matches.
     substantive = [w for w in non_allowed if len(w) >= 2]
     if len(substantive) >= 2:
+        all_title_case = all(w[0].isupper() and w[1:].islower() for w in substantive)
+        if all_title_case and len(substantive) <= 3:
+            return False
         return True
 
     return False

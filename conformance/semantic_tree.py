@@ -9,6 +9,7 @@ noise-stripped `.tree.yaml` format using stdlib Python only.
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import math
 import re
@@ -25,7 +26,20 @@ else:
     from .yaml_compat import loads_yaml
 
 SCHEMA_VERSION = "1.0"
-CANONICAL_STATES = ("selected", "disabled", "expanded", "checked", "unknown")
+CANONICAL_STATES = ("selected", "disabled", "expanded", "checked", "pressed", "active", "focused", "unknown")
+
+_INPUT_TYPE_ROLES: Dict[str, str] = {
+    "checkbox": "checkbox",
+    "radio": "radio",
+    "search": "searchbox",
+    "range": "slider",
+    "button": "button",
+    "submit": "button",
+    "reset": "button",
+    "image": "button",
+    "number": "spinbutton",
+    "hidden": "hidden",
+}
 
 ROLE_ALIASES: Dict[str, str] = {
     "axapplication": "application",
@@ -166,6 +180,12 @@ def _extract_state(node: Dict[str, Any]) -> List[str]:
         states.add("expanded")
     if node.get("checked") is True or str(node.get("aria-checked") or "").lower() == "true":
         states.add("checked")
+    if node.get("pressed") is True or str(node.get("aria-pressed") or "").lower() in ("true", "mixed"):
+        states.add("pressed")
+    if node.get("active") is True or str(node.get("aria-current") or "").lower() not in ("", "false"):
+        states.add("active")
+    if node.get("focused") is True or node.get("hasFocus") is True:
+        states.add("focused")
     toggle_val = str(node.get("toggleState") if node.get("toggleState") is not None else node.get("toggle_state") or "").strip().lower()
     if toggle_val in ("on", "true", "1", "mixed"):
         states.add("checked")
@@ -231,18 +251,32 @@ def parse_aria_snapshot(text: str) -> List[Dict[str, Any]]:
             tail = (m.group("tail") or "").strip()
 
             states: List[str] = []
+            level_val: Optional[int] = None
             for bracket in re.findall(r"\[([^\]]+)\]", attrs_raw):
                 token = bracket.strip().lower()
                 if token in CANONICAL_STATES:
                     states.append(token)
                 elif token.startswith("checked=") and token.split("=", 1)[1] in ("true", "mixed"):
                     states.append("checked")
+                elif token.startswith("pressed=") and token.split("=", 1)[1] in ("true", "mixed"):
+                    states.append("pressed")
                 elif token.startswith("expanded=true"):
                     states.append("expanded")
                 elif token.startswith("selected=true"):
                     states.append("selected")
                 elif token.startswith("disabled=true"):
                     states.append("disabled")
+                elif token.startswith("active=true") or token.startswith("current="):
+                    val = token.split("=", 1)[1]
+                    if val not in ("false", ""):
+                        states.append("active")
+                elif token.startswith("focused=true"):
+                    states.append("focused")
+                elif token.startswith("level="):
+                    try:
+                        level_val = int(token.split("=", 1)[1])
+                    except ValueError:
+                        pass
 
             if tail and not name:
                 if len(tail) >= 2 and tail[0] == '"' and tail[-1] == '"':
@@ -255,6 +289,8 @@ def parse_aria_snapshot(text: str) -> List[Dict[str, Any]]:
                 node["name"] = _normalize_name(name)
             if states:
                 node["state"] = [s for s in CANONICAL_STATES if s in set(states)]
+            if level_val is not None:
+                node["level"] = level_val
             node["children"] = []
         else:
             tm = ARIA_TEXT_ITEM_RE.match(raw_line)
@@ -292,9 +328,31 @@ def _normalize_single_node(
         return None
     if raw.get("visible") is False or raw.get("hidden") is True:
         return None
-    role = normalize_role(raw.get("role") or raw.get("tag") or raw.get("widgetClass") or "generic")
+    raw_role = raw.get("role") or raw.get("tag") or raw.get("widgetClass") or "generic"
+    raw_role_low = str(raw_role).strip().lower()
+    raw_tag_low = str(raw.get("tag") or "").strip().lower()
+    input_type = str(raw.get("type") or raw.get("inputType") or "").strip().lower()
+    if (raw_role_low == "input" or raw_tag_low == "input") and input_type in _INPUT_TYPE_ROLES:
+        role = _INPUT_TYPE_ROLES[input_type]
+        if role == "hidden":
+            return None
+    else:
+        role = normalize_role(raw_role)
     if role in NOISE_ROLES:
         return None
+    raw_level = raw.get("level")
+    if raw_level is None and raw_tag_low in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+        raw_level = int(raw_tag_low[1])
+    elif raw_level is None and raw_role_low in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+        raw_level = int(raw_role_low[1])
+    elif raw_level is None:
+        raw_level = raw.get("aria-level")
+    level_val: Optional[int] = None
+    if raw_level is not None and not isinstance(raw_level, bool):
+        try:
+            level_val = int(raw_level)
+        except (TypeError, ValueError):
+            level_val = None
 
     name = _normalize_name(
         raw.get("name")
@@ -340,6 +398,8 @@ def _normalize_single_node(
         result["name"] = name
     if node_id:
         result["id"] = node_id
+    if level_val is not None:
+        result["level"] = level_val
     if states:
         result["state"] = states
     if bounds_bucket:
@@ -400,7 +460,27 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
             roots.append(node)
             continue
         if id(node) not in attached:
-            parent["children"].append(node)
+            node_keys = {
+                _normalize_id(node.get(k))
+                for k in ("ref", "id", "element_id", "identifier", "nativeId")
+                if _normalize_id(node.get(k))
+            }
+            already_embedded = False
+            for existing in parent["children"]:
+                if existing is node:
+                    already_embedded = True
+                    break
+                if isinstance(existing, dict) and node_keys:
+                    ex_keys = {
+                        _normalize_id(existing.get(k))
+                        for k in ("ref", "id", "element_id", "identifier", "nativeId")
+                        if _normalize_id(existing.get(k))
+                    }
+                    if node_keys & ex_keys:
+                        already_embedded = True
+                        break
+            if not already_embedded:
+                parent["children"].append(node)
             attached.add(id(node))
 
     return roots
@@ -481,6 +561,8 @@ def _emit_node_yaml(node: Dict[str, Any], indent: int, lines: List[str]) -> None
         lines.append(f"{key_pad}name: {_format_scalar(node['name'])}")
     if node.get("id"):
         lines.append(f"{key_pad}id: {_format_scalar(node['id'])}")
+    if node.get("level") is not None:
+        lines.append(f"{key_pad}level: {int(node['level'])}")
     if node.get("state"):
         state_items = ", ".join(_format_scalar(s) for s in node["state"])
         lines.append(f"{key_pad}state: [{state_items}]")
@@ -540,52 +622,90 @@ def diff_semantic_trees(
     *,
     ignore_bounds: bool = False,
 ) -> Dict[str, Any]:
-    """Compute structural node/field diff between baseline and current canonical semantic trees."""
+    """Compute key/LCS-based structural node/field diff between baseline and current canonical semantic trees."""
     entries: List[Dict[str, Any]] = []
 
     def _fields(node: Dict[str, Any]) -> Tuple[str, ...]:
-        base = ("role", "name", "id", "state")
+        base = ("role", "name", "id", "level", "state")
         return base if ignore_bounds else (*base, "boundsBucket")
 
-    def _walk(exp_list: Sequence[Dict[str, Any]], act_list: Sequence[Dict[str, Any]], prefix: str) -> None:
-        exp_len = len(exp_list)
-        act_len = len(act_list)
-        for idx in range(min(exp_len, act_len)):
-            exp_node = exp_list[idx]
-            act_node = act_list[idx]
-            node_path = f"{prefix}[{idx}]/{exp_node.get('role', 'node')}"
-            for field in _fields(exp_node):
-                ev = exp_node.get(field)
-                av = act_node.get(field)
-                if field == "state":
-                    ev = list(ev or [])
-                    av = list(av or [])
-                if ev != av:
-                    entries.append({
-                        "kind": "changed",
-                        "path": node_path,
-                        "field": field,
-                        "expected": ev,
-                        "actual": av,
-                    })
-            _walk(exp_node.get("children") or [], act_node.get("children") or [], f"{node_path}/children")
+    def _node_key(node: Dict[str, Any]) -> Tuple[str, str, str]:
+        return (
+            str(node.get("role") or "node"),
+            str(node.get("id") or ""),
+            str(node.get("name") or ""),
+        )
 
-        for idx in range(act_len, exp_len):
-            node = exp_list[idx]
-            entries.append({
-                "kind": "missing",
-                "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
-                "expected": node,
-                "actual": None,
-            })
-        for idx in range(exp_len, act_len):
-            node = act_list[idx]
-            entries.append({
-                "kind": "added",
-                "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
-                "expected": None,
-                "actual": node,
-            })
+    def _compare_pair(exp_node: Dict[str, Any], act_node: Dict[str, Any], node_path: str) -> None:
+        for field in _fields(exp_node):
+            ev = exp_node.get(field)
+            av = act_node.get(field)
+            if field == "state":
+                ev = list(ev or [])
+                av = list(av or [])
+            if ev != av:
+                entries.append({
+                    "kind": "changed",
+                    "path": node_path,
+                    "field": field,
+                    "expected": ev,
+                    "actual": av,
+                })
+        _walk(exp_node.get("children") or [], act_node.get("children") or [], f"{node_path}/children")
+
+    def _walk(exp_list: Sequence[Dict[str, Any]], act_list: Sequence[Dict[str, Any]], prefix: str) -> None:
+        exp_keys = [_node_key(n) for n in exp_list]
+        act_keys = [_node_key(n) for n in act_list]
+        matcher = difflib.SequenceMatcher(None, exp_keys, act_keys, autojunk=False)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                for off in range(i2 - i1):
+                    exp_node = exp_list[i1 + off]
+                    act_node = act_list[j1 + off]
+                    node_path = f"{prefix}[{i1 + off}]/{exp_node.get('role', 'node')}"
+                    _compare_pair(exp_node, act_node, node_path)
+            elif tag == "replace":
+                # Pair elements within the replaced hunk positionally so small renames diff cleanly.
+                span = min(i2 - i1, j2 - j1)
+                for off in range(span):
+                    exp_node = exp_list[i1 + off]
+                    act_node = act_list[j1 + off]
+                    node_path = f"{prefix}[{i1 + off}]/{exp_node.get('role', 'node')}"
+                    _compare_pair(exp_node, act_node, node_path)
+                for idx in range(i1 + span, i2):
+                    node = exp_list[idx]
+                    entries.append({
+                        "kind": "missing",
+                        "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
+                        "expected": node,
+                        "actual": None,
+                    })
+                for idx in range(j1 + span, j2):
+                    node = act_list[idx]
+                    entries.append({
+                        "kind": "added",
+                        "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
+                        "expected": None,
+                        "actual": node,
+                    })
+            elif tag == "delete":
+                for idx in range(i1, i2):
+                    node = exp_list[idx]
+                    entries.append({
+                        "kind": "missing",
+                        "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
+                        "expected": node,
+                        "actual": None,
+                    })
+            elif tag == "insert":
+                for idx in range(j1, j2):
+                    node = act_list[idx]
+                    entries.append({
+                        "kind": "added",
+                        "path": f"{prefix}[{idx}]/{node.get('role', 'node')}",
+                        "expected": None,
+                        "actual": node,
+                    })
 
     _walk(expected.get("children") or [], actual.get("children") or [], "root")
     return {

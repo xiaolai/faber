@@ -241,7 +241,15 @@ def _declared_cmd_family(cmd: Sequence[str]) -> Optional[str]:
     if env_family and env_family.strip():
         return infer_model_family(env_family)
     if cmd:
-        inferred = infer_model_family(Path(cmd[0]).name)
+        exe_name = Path(cmd[0]).name.lower()
+        # `agy` serves BOTH Anthropic Claude and Google Gemini models; inspect args to disambiguate.
+        if exe_name == "agy":
+            joined = " ".join(cmd[1:])
+            inferred_arg = infer_model_family(joined)
+            if inferred_arg != "unknown":
+                return inferred_arg
+            return "unknown"
+        inferred = infer_model_family(exe_name)
         if inferred != "unknown":
             return inferred
     return None
@@ -307,7 +315,7 @@ def run_critique(
     *,
     platform: str,
     panels: Sequence[Dict[str, Any]] = (),
-    author_family: str = "google",
+    author_family: Optional[str] = None,
     evaluator_family: Optional[str] = None,
     repo_root: Optional[Path] = None,
     detectors_metrics: Optional[Dict[str, Any]] = None,
@@ -321,7 +329,13 @@ def run_critique(
     if plat not in PLATFORMS:
         raise ValueError(f"Unknown critique platform: {plat}")
 
-    norm_author = infer_model_family(author_family)
+    raw_author = author_family if author_family is not None else os.environ.get("FABER_AUTHOR_FAMILY")
+    norm_author = infer_model_family(raw_author)
+    if norm_author == "unknown":
+        raise ValueError(
+            "Explicit author_family (google|openai|anthropic|xai) is required (pass --author-family or set FABER_AUTHOR_FAMILY); "
+            "refusing to silently default to avoid false cross-family passes."
+        )
     chosen_eval = select_evaluator_family(norm_author, evaluator_family)
     analyze_packet = build_analyze_packet(
         panels=panels,
@@ -353,8 +367,8 @@ def run_critique(
             "exitCode": 1 if require_critique else 0,
         }
 
-    if require_critique and not panels:
-        return _fail_status("UNMEASURED", "NO_PANELS: --require-critique requires at least one observable panel.")
+    if not panels:
+        return _fail_status("UNMEASURED", "NO_PANELS: critique requires at least one observable panel.")
 
     if evaluator_runner is None:
         resolved_cmd = _resolve_evaluator_cmd(chosen_eval, explicit_cmd=evaluator_cmd)
@@ -520,7 +534,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--platform", type=platform_key, choices=PLATFORMS, required=True)
     parser.add_argument("--repo", type=Path, default=None, help="Repository root containing DESIGN.md")
     parser.add_argument("--panels-json", type=Path, default=None, help="JSON file containing SoM panels array or object")
-    parser.add_argument("--author-family", type=str, default="google", help="Author model family (google|openai|anthropic|xai)")
+    parser.add_argument("--author-family", type=str, default=None, help="Explicit author model family (google|openai|anthropic|xai; or set FABER_AUTHOR_FAMILY)")
     parser.add_argument("--evaluator-family", type=str, default=None, help="Explicit cross-family evaluator family")
     parser.add_argument("--evaluator-cmd", type=str, default=None, help="External evaluator command accepting JSON stdin")
     parser.add_argument("--require-critique", action="store_true", help="Exit 1 if UNMEASURED or any FAIL item")

@@ -125,13 +125,30 @@ def _extract_rust_constants(
     return consts
 
 
+_LAYOUT_CONST_NAME_RE = re.compile(
+    r"(?:PAD|SPACE|SPACING|MARGIN|GAP|RADIUS|RADII|WIDTH|HEIGHT|SIZE|INSET|BORDER|OFFSET|FONT|LINE_HEIGHT|ICON|COL|ROW|HEADER|SIDEBAR|PANEL|TOOLBAR|CORNER|DIM|METRIC)",
+    re.IGNORECASE,
+)
+_NON_LAYOUT_CONST_NAME_RE = re.compile(
+    r"(?:RETR|TIMEOUT|PORT|VERSION|LIMIT|COUNT|CAPACITY|TTL|BUFFER|BACKOFF|DELAY_MS|MAX_ATTEMPTS|MAGIC)",
+    re.IGNORECASE,
+)
+
+
 def _metrics_module(name: str, body: str, extra_token_prefixes: Sequence[str] = ()) -> bool:
     metrics = re.search(r"(?:metrics|spacing|layout|sizes|paddings|radii)", name, re.IGNORECASE)
-    numeric = re.search(r"\bconst\s+[A-Z0-9_]+\s*:\s*(?:i32|u32|f32|f64|usize)\s*=\s*\d", body)
+    const_matches = re.findall(
+        r"\bconst\s+([A-Z0-9_]+)\s*:\s*(?:i8|u8|i16|u16|i32|u32|i64|u64|i128|u128|f32|f64|usize|isize)\s*=\s*\d",
+        body,
+    )
+    numeric = any(
+        bool(_LAYOUT_CONST_NAME_RE.search(cname)) and not bool(_NON_LAYOUT_CONST_NAME_RE.search(cname))
+        for cname in const_matches
+    )
     is_declared = name == "ds_tokens" or any(
         p.strip().rstrip(":").split("::")[0] == name for p in extra_token_prefixes if isinstance(p, str) and p.strip()
     )
-    return evaluate("source-metrics", is_declared, bool(metrics), bool(numeric))
+    return evaluate("source-metrics", is_declared, bool(metrics), numeric)
 
 
 def _check_laundering_modules(
@@ -408,7 +425,10 @@ _WEBVIEW_CTOR = re.compile(r"\b(?:(?:webkit6|webkit2gtk)::)?WebView::(?:new|buil
 _BINDING = re.compile(r"\blet\s+(?:mut\s+)?(\w+)(?:\s*:[^=]+)?\s*=\s*")
 _METHOD = re.compile(r"\b(\w+)\s*\.\s*(\w+)\s*\(")
 _ACTION_STYLE = re.compile(r'\.(?:add_css_class|set_css_classes|css_classes|css_class)\s*\([^)]*"suggested-action"')
-_DESTRUCTIVE = re.compile(r'\.(?:set_)?action_name\s*\(\s*(?:Some\(\s*)?"(?:[\w-]+\.)?(?:delete|erase|discard|purge)"')
+_DESTRUCTIVE = re.compile(
+    r'\.(?:set_)?action_name\s*\(\s*(?:Some\(\s*)?"(?:[\w-]+\.)?(?:delete|erase|discard|purge|remove)(?:[-_][a-z0-9_-]+)?"',
+    re.IGNORECASE,
+)
 _ICON = re.compile(r"\b(?:from_icon_name|set_icon_name|icon_name)\s*\(")
 _NONEMPTY_ARG = r'\(\s*(?!(?:Some\(\s*)?"\s*"|None\b|\))\S'
 _TOOLTIP = re.compile(r"\.(?:set_)?tooltip_(?:text|markup)\s*" + _NONEMPTY_ARG)
@@ -424,27 +444,47 @@ _SHELL_RULES = {
 
 
 def _function_scopes(code: str, root: Any, source: bytes) -> Iterator[Tuple[int, str]]:
-    """Keep window ownership and setter resolution local to each Rust function."""
+    """Keep window ownership and setter resolution local to each Rust function (including nested `fn`)."""
     if root is None or not hasattr(root, "child_by_field_name") or root.has_error:
-        for scope in re.finditer(r"(?:\bfn\s+\w+|^).*?(?=\bfn\s+\w+|\Z)", code, re.S):
-            if scope.group():
-                yield line_at_offset(code, scope.start()), scope.group()
+        fn_re = re.compile(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*[^{;]*\{")
+        spans: List[Tuple[int, int]] = []
+        for m in fn_re.finditer(code):
+            open_b = m.end() - 1
+            _, close_b = extract_brace_block(code, open_b)
+            spans.append((m.start(), close_b + 1))
+        if not spans:
+            if code:
+                yield 1, code
+            return
+        masked_chars = list(code)
+        # Emit inner functions separately and blank their bodies out of enclosing spans.
+        for start, end in reversed(spans):
+            fragment = "".join(masked_chars[start:end])
+            yield line_at_offset(code, start), fragment
+            for idx in range(start, min(len(masked_chars), end)):
+                if masked_chars[idx] != "\n":
+                    masked_chars[idx] = " "
+        remainder = "".join(masked_chars)
+        if remainder.strip():
+            yield 1, remainder
         return
 
-    # Nodes use UTF-8 byte offsets, while diagnostics use one-based lines.
-    # Include top-level statements so examples and macro bodies are covered.
-    cursor = 0
-    line = 1
-    for node in iter_nodes(root):
-        if node.type != "function_item" or node.start_byte < cursor:
-            continue
-        if node.start_byte > cursor:
-            yield line, source[cursor : node.start_byte].decode("utf-8")
-        start, line = node_lines(node)
-        yield start, node_text(node, source)
-        cursor = node.end_byte
-    if cursor < len(source):
-        yield line, source[cursor:].decode("utf-8")
+    # Collect all `function_item` nodes (including nested functions).
+    # Process innermost-first while blanking child ranges out of their parent bytes.
+    fn_nodes = [node for node in iter_nodes(root) if node.type == "function_item"]
+    fn_nodes.sort(key=lambda n: (n.end_byte - n.start_byte, n.start_byte))
+    buf = bytearray(source)
+    for node in fn_nodes:
+        start_b, end_b = int(node.start_byte), int(node.end_byte)
+        start_line, _ = node_lines(node)
+        fragment = buf[start_b:end_b].decode("utf-8", errors="replace")
+        yield start_line, fragment
+        for idx in range(start_b, min(len(buf), end_b)):
+            if buf[idx] != 10:  # preserve '\n'
+                buf[idx] = 32
+    remainder = buf.decode("utf-8", errors="replace")
+    if remainder.strip():
+        yield 1, remainder
 
 
 def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root: Any, source_bytes: bytes) -> None:
@@ -566,7 +606,7 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
             response = re.search(
                 r'\.set_response_appearance\(\s*"(\w+)"\s*,\s*(?:adw::)?ResponseAppearance::(\w+)', text
             )
-            if response and evaluate("gtk-response", response[1] in _IRREVERSIBLE, response[2] == "Destructive"):
+            if response and evaluate("gtk-response", response[1].lower() in _IRREVERSIBLE, response[2] == "Destructive"):
                 report(stmt, "linux.actions.single-suggested", "Mark an irreversible response as destructive.")
             if _ACTION_STYLE.search(text) or (response and response[2] == "Suggested"):
                 ancestor = owner

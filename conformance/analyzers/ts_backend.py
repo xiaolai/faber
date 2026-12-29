@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
-from .common import CallExpr
+from .common import CallExpr, _consume_lang_string
 
 _LANGUAGE_MODULES: Dict[str, Tuple[str, str]] = {
     "swift": ("tree_sitter_swift", "swift"),
@@ -165,57 +165,188 @@ def _extract_callee_name(callee_text: str) -> Tuple[str, str]:
     return cleaned, cleaned
 
 
+def _infer_language_from_call_types(call_node_types: Set[str]) -> str:
+    if "invocation_expression" in call_node_types:
+        return "c_sharp"
+    return ""
+
+
+def _ast_callee_and_args(
+    node: Any,
+    source_bytes: bytes,
+) -> Optional[Tuple[str, str, Tuple[int, int], str]]:
+    """Extract `(callee_text, args_text, (start_line, end_line), raw_slice)` directly from AST child/field nodes."""
+    if not hasattr(node, "child_by_field_name"):
+        return None
+    node_type = getattr(node, "type", "")
+
+    # Rust / C# / JS-style: `function` + `arguments` / `argument_list`
+    func_node = node.child_by_field_name("function")
+    args_node = node.child_by_field_name("arguments")
+    if func_node is not None:
+        callee_node = func_node
+        ftype = getattr(func_node, "type", "")
+        if ftype == "field_expression":
+            field = func_node.child_by_field_name("field")
+            if field is not None:
+                callee_node = field
+                callee_text = "." + node_text(field, source_bytes)
+            else:
+                callee_text = node_text(func_node, source_bytes)
+        elif ftype == "member_access_expression":
+            name_node = func_node.child_by_field_name("name")
+            if name_node is not None:
+                callee_node = name_node
+                callee_text = "." + node_text(name_node, source_bytes)
+            else:
+                callee_text = node_text(func_node, source_bytes)
+        elif ftype == "navigation_expression":
+            suffix_node = func_node.child_by_field_name("suffix")
+            if suffix_node is not None:
+                callee_node = suffix_node
+                raw_suf = node_text(suffix_node, source_bytes).strip()
+                callee_text = raw_suf if raw_suf.startswith(".") else "." + raw_suf
+            else:
+                callee_text = node_text(func_node, source_bytes)
+        else:
+            callee_text = node_text(func_node, source_bytes)
+
+        if args_node is None:
+            for ch in getattr(node, "children", ()) or ():
+                if getattr(ch, "type", "") in {"arguments", "argument_list", "value_arguments"}:
+                    args_node = ch
+                    break
+        if args_node is None:
+            return None
+        args_raw = node_text(args_node, source_bytes)
+        if not (args_raw.startswith("(") and args_raw.endswith(")")):
+            return None
+        args_text = args_raw[1:-1]
+        start_line = node_lines(callee_node)[0]
+        end_line = node_lines(args_node)[1]
+        raw_end = int(getattr(args_node, "end_byte", getattr(node, "end_byte", 0)))
+        raw_start = int(getattr(node, "start_byte", 0))
+        raw_slice = source_bytes[raw_start:raw_end].decode("utf-8", errors="replace")
+        return callee_text, args_text, (start_line, end_line), raw_slice
+
+    # Swift `call_expression`: first child is target expression, `call_suffix` holds `value_arguments`
+    if node_type == "call_expression":
+        children = list(getattr(node, "children", ()) or ())
+        target = node.child_by_field_name("target") or (children[0] if children else None)
+        suffix = None
+        for ch in children:
+            if getattr(ch, "type", "") == "call_suffix":
+                suffix = ch
+                break
+        if target is None or suffix is None:
+            return None
+        val_args = None
+        for ch in getattr(suffix, "children", ()) or ():
+            if getattr(ch, "type", "") == "value_arguments":
+                val_args = ch
+                break
+        if val_args is None:
+            return None
+        callee_node = target
+        if getattr(target, "type", "") == "navigation_expression":
+            nav_suf = target.child_by_field_name("suffix")
+            if nav_suf is None:
+                for ch in reversed(getattr(target, "children", ()) or ()):
+                    if getattr(ch, "type", "") == "navigation_suffix":
+                        nav_suf = ch
+                        break
+            if nav_suf is not None:
+                inner_suf = nav_suf.child_by_field_name("suffix")
+                callee_node = inner_suf if inner_suf is not None else nav_suf
+                raw_suf = node_text(callee_node, source_bytes).strip()
+                callee_text = raw_suf if raw_suf.startswith(".") else "." + raw_suf
+            else:
+                callee_text = node_text(target, source_bytes)
+        else:
+            callee_text = node_text(target, source_bytes)
+        args_raw = node_text(val_args, source_bytes)
+        if not (args_raw.startswith("(") and args_raw.endswith(")")):
+            return None
+        args_text = args_raw[1:-1]
+        start_line = node_lines(callee_node)[0]
+        end_line = node_lines(val_args)[1]
+        raw_end = int(getattr(val_args, "end_byte", getattr(node, "end_byte", 0)))
+        raw_start = int(getattr(node, "start_byte", 0))
+        raw_slice = source_bytes[raw_start:raw_end].decode("utf-8", errors="replace")
+        return callee_text, args_text, (start_line, end_line), raw_slice
+
+    return None
+
+
+def _find_top_level_call_parens(raw: str, language: str) -> Tuple[int, int]:
+    """Fallback scanner finding the outermost trailing `(args)` pair, skipping language-aware strings and nested calls."""
+    n = len(raw)
+    i = 0
+    last_open = -1
+    last_close = -1
+    depth_p = depth_b = depth_k = 0
+    while i < n:
+        lit_end = _consume_lang_string(raw, i, language)
+        if lit_end is not None and lit_end > i:
+            i = lit_end
+            continue
+        ch = raw[i]
+        if ch == "(":
+            if depth_p == 0 and depth_b == 0 and depth_k == 0:
+                last_open = i
+            depth_p += 1
+        elif ch == ")":
+            if depth_p > 0:
+                depth_p -= 1
+                if depth_p == 0 and depth_b == 0 and depth_k == 0 and last_open != -1:
+                    last_close = i
+        elif ch == "{":
+            if depth_p == 0 and depth_b == 0 and depth_k == 0 and last_close != -1:
+                break  # Trailing closure begins after the call's argument list
+            depth_b += 1
+        elif ch == "}":
+            depth_b = max(0, depth_b - 1)
+        elif ch == "[":
+            depth_k += 1
+        elif ch == "]":
+            depth_k = max(0, depth_k - 1)
+        i += 1
+    if last_open == -1 or last_close == -1 or last_close < last_open:
+        return -1, -1
+    return last_open, last_close
+
+
 def extract_calls_from_tree(
     root: Any,
     source_bytes: bytes,
     callee_names: Set[str],
     call_node_types: Set[str],
+    *,
+    language: str = "",
 ) -> List[CallExpr]:
     """Extract matching CallExpr instances by walking real tree-sitter call AST nodes."""
+    eff_lang = _normalize_language(language) if language else _infer_language_from_call_types(call_node_types)
     calls: List[CallExpr] = []
     for node in iter_nodes(root):
         if getattr(node, "type", "") not in call_node_types:
             continue
-        raw = node_text(node, source_bytes)
-        paren_idx = raw.find("(")
-        if paren_idx == -1:
-            continue
-        # Find matching closing paren for the first '('
-        callee_part = raw[:paren_idx].strip()
+
+        ast_parts = _ast_callee_and_args(node, source_bytes)
+        if ast_parts is not None:
+            callee_part, args_text, (start_line, end_line), raw_slice = ast_parts
+        else:
+            raw = node_text(node, source_bytes)
+            paren_idx, close_idx = _find_top_level_call_parens(raw, eff_lang)
+            if paren_idx == -1 or close_idx == -1:
+                continue
+            callee_part = raw[:paren_idx].strip()
+            args_text = raw[paren_idx + 1 : close_idx]
+            start_line, end_line = node_lines(node)
+            raw_slice = raw[: close_idx + 1]
+
         dot_name, bare_name = _extract_callee_name(callee_part)
         if bare_name not in callee_names and dot_name not in callee_names:
             continue
-
-        # Locate the matching closing ')' (handles trailing closures after ')')
-        depth = 0
-        close_idx = -1
-        in_str: Optional[str] = None
-        i = paren_idx
-        while i < len(raw):
-            ch = raw[i]
-            if in_str:
-                if ch == "\\" and i + 1 < len(raw):
-                    i += 2
-                    continue
-                if ch == in_str:
-                    in_str = None
-            else:
-                if ch in ('"', "'", "`"):
-                    in_str = ch
-                elif ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                    if depth == 0:
-                        close_idx = i
-                        break
-            i += 1
-
-        if close_idx == -1:
-            continue
-
-        args_text = raw[paren_idx + 1 : close_idx]
-        start_line, end_line = node_lines(node)
         matched_callee = dot_name if dot_name in callee_names else bare_name
         calls.append(
             CallExpr(
@@ -223,7 +354,7 @@ def extract_calls_from_tree(
                 args_text=args_text,
                 start_line=start_line,
                 end_line=end_line,
-                raw=raw[: close_idx + 1],
+                raw=raw_slice,
             )
         )
     return calls

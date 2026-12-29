@@ -300,6 +300,11 @@ def _has_direct_non_activating_nspanel_call(text: str) -> bool:
 _SWIFT_MENU_SCOPE_RE = re.compile(
     r"(?:^|[^A-Za-z0-9_])(?:CommandGroup|CommandMenu|MenuBarExtra|Menu)(?=$|[^A-Za-z0-9_])|\.contextMenu(?=$|[^A-Za-z0-9_])"
 )
+_SWIFT_COMMANDS_TYPE_RE = re.compile(
+    r"\b(?:struct|extension)\s+[A-Za-z_][A-Za-z0-9_]*\s*:[^{]*\bCommands\b"
+)
+_SWIFT_CASE_DIVIDER_RE = re.compile(r"\bcase\s+\.divider\b")
+_SWIFT_ANY_CASE_RE = re.compile(r"(?:^|\n)\s*(?:case\s+|default\s*:)")
 _SWIFT_NON_MENU_CONTAINER_RE = re.compile(
     r"(?:^|[^A-Za-z0-9_])(?:VStack|HStack|ZStack|LazyVStack|LazyHStack|List|Form|ScrollView|Grid)(?=$|[^A-Za-z0-9_])"
 )
@@ -315,11 +320,51 @@ _TYPE_DECL_BLOCK_RE = re.compile(
 _METHOD_BLOCK_RE = re.compile(r"\b(?:func\s+[A-Za-z_][A-Za-z0-9_]*|init[?!]?)\s*(?:<[^>]*>)?\s*\([^)]*\)[^{]*\{")
 
 
-def _is_in_swiftui_menu_scope(code: str, pos: int) -> bool:
-    """Return True if `Divider()` at `pos` is enclosed in a SwiftUI menu container (where it maps to NSMenuItem.separator())."""
-    for scope in _enclosing_brace_scopes(code, pos):
-        header = scope.split("{", 1)[0]
+def _enclosing_brace_span_pairs(
+    code: str,
+    pos: int,
+    *,
+    brace_spans: Optional[List[Tuple[int, int]]] = None,
+) -> List[Tuple[int, int]]:
+    """Return enclosing `(open_idx, close_idx)` pairs (innermost to outermost) containing `pos`."""
+    import bisect
+
+    spans = brace_spans if brace_spans is not None else _build_brace_spans(code)
+    if not spans:
+        return []
+    opens = [s[0] for s in spans]
+    idx = bisect.bisect_left(opens, pos) - 1
+    matched: List[Tuple[int, int]] = []
+    while idx >= 0:
+        o, c = spans[idx]
+        if o < pos < c:
+            matched.append((o, c))
+        idx -= 1
+    return matched
+
+
+def _is_in_swiftui_menu_scope(
+    code: str,
+    pos: int,
+    *,
+    brace_spans: Optional[List[Tuple[int, int]]] = None,
+) -> bool:
+    """Return True if `Divider()` at `pos` is enclosed in a SwiftUI menu container or `Commands` / `case .divider:`."""
+    pairs = _enclosing_brace_span_pairs(code, pos, brace_spans=brace_spans)
+    if pairs:
+        inner_open, _ = pairs[0]
+        before = code[inner_open + 1 : pos]
+        cases = list(_SWIFT_ANY_CASE_RE.finditer(before))
+        if cases and _SWIFT_CASE_DIVIDER_RE.search(before[cases[-1].start() :]):
+            return True
+    for open_idx, _ in pairs:
+        hdr_start = open_idx
+        while hdr_start > 0 and code[hdr_start - 1] not in "{};":
+            hdr_start -= 1
+        header = code[hdr_start:open_idx]
         if _TYPE_DECL_HEADER_RE.search(header):
+            if _SWIFT_COMMANDS_TYPE_RE.search(header):
+                return True
             break
         if _SWIFT_NON_MENU_CONTAINER_RE.search(header):
             return False
@@ -368,36 +413,29 @@ def _type_scoped_nonactivating_subclasses(code: str, type_body: str) -> set[str]
     return names
 
 
-def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
-    """Return enclosing declaration+block scopes (innermost to outermost) containing `pos`."""
+def _build_brace_spans(code: str) -> List[Tuple[int, int]]:
+    """Build sorted `(open_idx, close_idx)` brace pairs in O(N), skipping Swift string literals."""
+    _, close_for_open = _build_delim_maps(code)
+    return sorted(
+        (open_idx, close_idx)
+        for open_idx, close_idx in close_for_open.items()
+        if code[open_idx] == "{"
+    )
+
+
+def _enclosing_brace_scopes(
+    code: str,
+    pos: int,
+    *,
+    brace_spans: Optional[List[Tuple[int, int]]] = None,
+) -> List[str]:
+    """Return enclosing declaration+block scopes (innermost to outermost) containing `pos` in O(log N + depth)."""
     scopes: List[str] = []
-    stack: List[int] = []
-    in_str: Optional[str] = None
-    i = 0
-    n = len(code)
-    while i < n:
-        c = code[i]
-        if in_str:
-            if c == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if c == in_str:
-                in_str = None
-        else:
-            if c in ('"', "'"):
-                in_str = c
-            elif c == "{":
-                stack.append(i)
-            elif c == "}":
-                if stack:
-                    open_idx = stack.pop()
-                    if open_idx < pos < i:
-                        # Include the declaration header immediately preceding `{` (back to previous `{`, `}`, or `;`)
-                        hdr_start = open_idx
-                        while hdr_start > 0 and code[hdr_start - 1] not in "{};":
-                            hdr_start -= 1
-                        scopes.append(code[hdr_start : i + 1])
-        i += 1
+    for open_idx, close_idx in _enclosing_brace_span_pairs(code, pos, brace_spans=brace_spans):
+        hdr_start = open_idx
+        while hdr_start > 0 and code[hdr_start - 1] not in "{};":
+            hdr_start -= 1
+        scopes.append(code[hdr_start : close_idx + 1])
     return scopes
 
 
@@ -410,9 +448,15 @@ _WINDOW_CONTENT_ASSIGN_RE = re.compile(
 )
 
 
-def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> bool:
+def _is_in_nspanel_overlay_scope(
+    code: str,
+    pos: int,
+    panel_names: set[str],
+    *,
+    brace_spans: Optional[List[Tuple[int, int]]] = None,
+) -> bool:
     """Return True only when the hosting/effect view at `pos` belongs to a non-activating NSPanel overlay (never an NSWindow)."""
-    scopes = _enclosing_brace_scopes(code, pos)
+    scopes = _enclosing_brace_scopes(code, pos, brace_spans=brace_spans)
     line_start = code.rfind("\n", 0, pos) + 1
     line_end = code.find("\n", pos)
     if line_end == -1:
@@ -676,36 +720,77 @@ def get_parser_backend() -> str:
     return get_backend_name("swift")
 
 
-def _extract_local_constants(code: str, root: Optional[Any] = None, source_bytes: bytes = b"") -> Dict[str, float]:
-    """Track `let`/`var` bindings with foldable numeric values (including indirect chains)."""
+def _extract_constants_from_decl_pairs(decl_pairs: List[Tuple[str, str]]) -> Dict[str, float]:
     consts: Dict[str, float] = {}
-    decl_pairs: List[Tuple[str, str]] = []
-
-    if root is not None and source_bytes:
-        for node in iter_nodes(root):
-            if getattr(node, "type", "") == "property_declaration":
-                text = node_text(node, source_bytes)
-                m = re.search(
-                    r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)",
-                    text,
-                )
-                if m:
-                    decl_pairs.append((m.group(1), m.group(2).strip()))
-
-    if not decl_pairs:
-        decl_re = re.compile(
-            r"\b(?:private\s+|fileprivate\s+|internal\s+|static\s+)*(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)"
-        )
-        for m in decl_re.finditer(code):
-            decl_pairs.append((m.group(1), m.group(2).strip()))
-
-    # Multi-pass propagation for chained constants (e.g. a = 8; b = a + 4)
     for _ in range(3):
         for name, rhs in decl_pairs:
             val = try_fold_numeric_expr(rhs, consts)
             if val is not None:
                 consts[name] = val
     return consts
+
+
+_PROP_DECL_RE = re.compile(
+    r"\b(?:private\s+|fileprivate\s+|internal\s+|static\s+)*(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)"
+)
+
+
+def _extract_local_constants(
+    code: str,
+    root: Optional[Any] = None,
+    source_bytes: bytes = b"",
+) -> Dict[str, float]:
+    """Track top-level (file-scoped) `let`/`var` bindings with foldable numeric values."""
+    decl_pairs: List[Tuple[str, str]] = []
+    # Blank out top-level type bodies so constants inside `struct A` do not leak into `struct B`.
+    top_chars = list(code)
+    for m in _TYPE_DECL_BLOCK_RE.finditer(code):
+        _, close_idx = extract_brace_block(code, m.end() - 1)
+        for i in range(m.end() - 1, min(len(top_chars), close_idx + 1)):
+            if top_chars[i] != "\n":
+                top_chars[i] = " "
+    top_code = "".join(top_chars)
+    for m in _PROP_DECL_RE.finditer(top_code):
+        decl_pairs.append((m.group(1), m.group(2).strip()))
+    return _extract_constants_from_decl_pairs(decl_pairs)
+
+
+def _extract_scoped_constants(
+    code: str,
+    *,
+    file_consts: Dict[str, float],
+    brace_spans: List[Tuple[int, int]],
+) -> List[Tuple[int, int, Dict[str, float]]]:
+    """Return `(open_idx, close_idx, merged_consts)` per top-level type declaration for scoped constant folding."""
+    scoped: List[Tuple[int, int, Dict[str, float]]] = []
+    for m in _TYPE_DECL_BLOCK_RE.finditer(code):
+        open_idx = m.end() - 1
+        body, close_idx = extract_brace_block(code, open_idx)
+        merged = dict(file_consts)
+        decl_pairs = [(pm.group(1), pm.group(2).strip()) for pm in _PROP_DECL_RE.finditer(body)]
+        for _ in range(3):
+            for name, rhs in decl_pairs:
+                val = try_fold_numeric_expr(rhs, merged)
+                if val is not None:
+                    merged[name] = val
+        scoped.append((open_idx, close_idx, merged))
+    return scoped
+
+
+def _consts_for_line(
+    line_no: int,
+    code: str,
+    file_consts: Dict[str, float],
+    scoped_consts: List[Tuple[int, int, Dict[str, float]]],
+    line_offsets: List[int],
+) -> Dict[str, float]:
+    if not scoped_consts:
+        return file_consts
+    offset = line_offsets[line_no - 1] if 1 <= line_no <= len(line_offsets) else 0
+    for open_idx, close_idx, consts in scoped_consts:
+        if open_idx <= offset <= close_idx:
+            return consts
+    return file_consts
 
 
 def _metrics_container(name: str, body: str, extra_token_prefixes: Sequence[str] = ()) -> bool:
@@ -798,11 +883,36 @@ def _check_fake_traffic_lights(
 
 def _check_icon_buttons_and_parity(code: str, file_str: str, findings: List[Finding]) -> None:
     """Check TOK-004 (missing accessibilityLabel on icon-only Button) and OPT-002 (sibling icon weight mismatch)."""
-    for m in re.finditer(r"\bButton\s*\([^)]*\)\s*\{", code):
-        body, close_idx = extract_brace_block(code, m.end() - 1)
-        tail = code[close_idx + 1 : close_idx + 240]
-        if evaluate("desktop-icon", "Image(systemName:" in body, "Text(" in body,
-                    ".accessibilityLabel(" in body, ".accessibilityLabel(" in tail, False, False):
+    for m in re.finditer(r"\bButton\s*(?:\(|\{)", code):
+        label_body = ""
+        label_end = -1
+        if code[m.end() - 1] == "(":
+            args_text, close_paren = _extract_paren_block(code, m.end() - 1)
+            chk = _skip_ws_fwd(code, close_paren + 1)
+            if chk >= len(code) or code[chk] != "{":
+                continue
+            first_body, first_end = extract_brace_block(code, chk)
+            lm = re.match(r"\s*label\s*:\s*\{", code[first_end + 1 :])
+            if lm:
+                lstart = first_end + 1 + lm.end() - 1
+                label_body, label_end = extract_brace_block(code, lstart)
+            elif re.search(r"\baction\s*:", args_text):
+                label_body, label_end = first_body, first_end
+            else:
+                continue
+        else:
+            _, act_end = extract_brace_block(code, m.end() - 1)
+            lm = re.match(r"\s*label\s*:\s*\{", code[act_end + 1 :])
+            if not lm:
+                continue
+            lstart = act_end + 1 + lm.end() - 1
+            label_body, label_end = extract_brace_block(code, lstart)
+
+        if not label_body or label_end < 0:
+            continue
+        tail = _extract_modifier_tail(code, label_end + 1, max_chars=400)
+        if evaluate("desktop-icon", "Image(systemName:" in label_body, "Text(" in label_body,
+                    ".accessibilityLabel(" in label_body, ".accessibilityLabel(" in tail, False, False):
             findings.append(
                 make_finding(
                     "TOK-004",
@@ -1304,10 +1414,13 @@ def _check_apple_hig_rules(
     local_consts: Dict[str, float],
     file_str: str,
     findings: List[Finding],
-    *, macos: bool,
+    *,
+    macos: bool,
     token_prefixes: Sequence[str] = SWIFT_TOKEN_PREFIXES,
+    scoped_consts: Optional[List[Tuple[int, int, Dict[str, float]]]] = None,
+    line_offsets: Optional[List[int]] = None,
 ) -> None:
-    """High-severity Apple HIG rules ported from `audit_apple.py`."""
+    """High-severity Apple HIG rules ported from `audit_apple.py` (`code` already has comments & string literals masked)."""
     is_swiftui_view = bool(SWIFTUI_VIEW_FILE_RE.search(code))
     is_token_file = (
         path.name.endswith(("Tokens.swift", "Metrics.swift"))
@@ -1315,9 +1428,8 @@ def _check_apple_hig_rules(
     )
 
     # 1. Banned AppKit window hack: .windowStyle(.hiddenTitleBar)
-    code_no_strings = _mask_swift_string_literals(code)
-    for m in HIDDEN_TITLEBAR_RE.finditer(code_no_strings) if macos else ():
-        line_no = line_at_offset(code_no_strings, m.start())
+    for m in HIDDEN_TITLEBAR_RE.finditer(code) if macos else ():
+        line_no = line_at_offset(code, m.start())
         if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
             findings.append(
                 make_finding(
@@ -1340,13 +1452,9 @@ def _check_apple_hig_rules(
         if is_swiftui_hosted:
             for m in TOOLBAR_HIJACK_ASSIGN_RE.finditer(code):
                 line_no = line_at_offset(code, m.start())
-                prev_raw = raw_lines[line_no - 2].lower() if line_no >= 2 else ""
-                curr_raw = raw_lines[line_no - 1].lower() if line_no <= len(raw_lines) else ""
                 if (
                     has_allow_comment(raw_lines, line_no, "toolbar-hijack")
                     or has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES)
-                    or "allow-toolbar-hijack" in curr_raw
-                    or "allow-toolbar-hijack" in prev_raw
                 ):
                     continue
                 findings.append(
@@ -1359,21 +1467,7 @@ def _check_apple_hig_rules(
                     )
                 )
 
-    # 3. Unsized .sheet wrapping List/Form/ScrollView without minWidth+idealWidth frame
-    for m in SHEET_CALL_RE.finditer(code) if macos else ():
-        line_no = line_at_offset(code, m.start())
-        body = _find_trailing_closure_body(code, m.end() - 1)
-        if evaluate("sheet-size", body is not None, True, bool(SCROLL_CONTAINER_RE.search(body or "")),
-                    bool(MIN_IDEAL_FRAME_RE.search(body or "")), has_allow_comment(raw_lines, line_no, "unsized-sheet")):
-            findings.append(
-                make_finding(
-                    "SDK-003",
-                    "Unsized .sheet wrapping List/Form/ScrollView collapses on macOS; add .frame(minWidth:idealWidth:minHeight:idealHeight:).",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0),
-                )
-            )
+    # 3. Unsized .sheet is enforced once by unified SWIFT-SHEET-FRAME in _check_mochie_swiftui_rules (width + height).
 
     # 4. Unsized .popover without explicit .frame(width:height:)
     for m in POPOVER_CALL_RE.finditer(code) if macos else ():
@@ -1428,31 +1522,31 @@ def _check_apple_hig_rules(
                     )
                 )
 
-    # 6. Nested .glassEffect inside .glassEffect
-    block_has_glass = [False]
-    for idx, line in enumerate(code.splitlines(), start=1):
-        closed_had_glass = False
-        for ch in line:
-            if ch == "{":
-                block_has_glass.append(False)
-            elif ch == "}":
-                if len(block_has_glass) > 1:
-                    inner = block_has_glass.pop()
-                    if inner:
-                        closed_had_glass = True
-                        block_has_glass[-1] = True
-        if GLASS_CALL_RE.search(line):
-            if closed_had_glass:
+    # 6. Nested .glassEffect inside .glassEffect (handles multiline chains; `code` has string literals masked)
+    _, close_for_open = _build_delim_maps(code)
+    seen_glass_lines: Set[int] = set()
+    for open_idx, close_idx in sorted(close_for_open.items()):
+        if code[open_idx] != "{":
+            continue
+        inner = code[open_idx + 1 : close_idx]
+        if not GLASS_CALL_RE.search(inner):
+            continue
+        mod_tail = _extract_modifier_tail(code, close_idx + 1, max_chars=400)
+        gm = GLASS_CALL_RE.search(mod_tail)
+        if gm:
+            glass_line = line_at_offset(code, close_idx + 1 + gm.start())
+            if glass_line not in seen_glass_lines:
+                seen_glass_lines.add(glass_line)
+                snippet = raw_lines[glass_line - 1].strip() if 1 <= glass_line <= len(raw_lines) else gm.group(0)
                 findings.append(
                     make_finding(
                         "SDK-003",
                         "Nested .glassEffect inside .glassEffect is forbidden; group sibling controls in GlassEffectContainer.",
                         path=file_str,
-                        line=idx,
-                        snippet=line.strip(),
+                        line=glass_line,
+                        snippet=snippet,
                     )
                 )
-            block_has_glass[-1] = True
 
     # 7. Native sidebar selection: reject .buttonStyle(.plain) + .listRowBackground(...) in .listStyle(.sidebar)
     if macos:
@@ -1464,9 +1558,14 @@ def _check_apple_hig_rules(
             rhs = m.group(2).strip()
             if any(p in rhs for p in token_prefixes):
                 continue
-            folded = try_fold_numeric_expr(rhs, local_consts)
+            line_no = line_at_offset(code, m.start())
+            active_consts = (
+                _consts_for_line(line_no, code, local_consts, scoped_consts, line_offsets)
+                if scoped_consts is not None and line_offsets is not None
+                else local_consts
+            )
+            folded = try_fold_numeric_expr(rhs, active_consts)
             if evaluate("numeric", "swift", folded if folded is not None else "none"):
-                line_no = line_at_offset(code, m.start())
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -1581,6 +1680,8 @@ _SWIFT_LOCAL_VIEW_MEMBER_RE = re.compile(
 )
 _SWIFT_HEIGHT_FRAME_RE = re.compile(r"\.frame\s*\([^)]*\b(?:minHeight|idealHeight)\s*:")
 _SWIFT_FIXED_HEIGHT_FRAME_RE = re.compile(r"\.frame\s*\([^)]*\bheight\s*:")
+_SWIFT_WIDTH_FRAME_RE = re.compile(r"\.frame\s*\([^)]*\b(?:minWidth|idealWidth|width)\s*:")
+_SWIFT_SHEET_WRAPPER_CONTAINERS = frozenset({"NavigationStack", "NavigationView", "Group"})
 _SWIFT_GROUPED_FORM_RE = re.compile(r"\bForm\s*\{[\s\S]*?\.formStyle\s*\(\s*\.grouped\s*\)")
 _SWIFT_COND_IF_RE = re.compile(r"(?<!#)\bif\s+")
 _SWIFT_SEGMENT_GUARD_RE = re.compile(r"\.count\s*(?:>=|>)\s*(\d+)\b")
@@ -1694,38 +1795,71 @@ def _blank_modal_closures(body: str) -> str:
     return "".join(out)
 
 
-def _root_has_height_frame(body: str) -> bool:
-    """Check whether the root view inside `body` (e.g. `var body: some View { ... }`) has `.frame(minHeight:/idealHeight:/height:)`."""
-    # Prefer the body's `var body: some View { ... }` trailing modifier chain if present
+def _root_modifier_tail(body: str) -> str:
+    """Return the modifier chain attached directly to the root view inside `body`."""
     m_body = re.search(r"\bvar\s+body\s*:\s*some\s+View\s*\{", body)
     scope = extract_brace_block(body, m_body.end() - 1)[0] if m_body else body
-    trimmed = scope.strip()
+    trimmed = _strip_closure_param_header(scope)
     if not trimmed:
-        return False
-    # Check modifier chain immediately attached to the top-level root view expression (not nested subviews)
-    # Handle bare computed-property/identifier root views (`patchPreviewSheet\n    .frame(...)`) first.
+        return ""
     m_bare = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s*(?=\.)", trimmed)
     if m_bare and m_bare.group(1) not in _SWIFT_LEADING_KEYWORDS:
-        tail = _extract_modifier_tail(trimmed, m_bare.end(), max_chars=800)
-        return bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
-    # Find the matching closing brace/paren of the first top-level view call in `trimmed`.
+        return _extract_modifier_tail(trimmed, m_bare.end(), max_chars=800)
     first_brace = trimmed.find("{")
     first_paren = trimmed.find("(")
-    tail = ""
     if first_brace != -1 and (first_paren == -1 or first_brace < first_paren):
         _, b_end = extract_brace_block(trimmed, first_brace)
-        tail = _extract_modifier_tail(trimmed, b_end + 1, max_chars=800)
-    elif first_paren != -1:
+        return _extract_modifier_tail(trimmed, b_end + 1, max_chars=800)
+    if first_paren != -1:
         _, p_end = _extract_paren_block(trimmed, first_paren)
-        chk = p_end + 1
-        while chk < len(trimmed) and trimmed[chk] in " \t\r\n":
-            chk += 1
+        chk = _skip_ws_fwd(trimmed, p_end + 1)
         if chk < len(trimmed) and trimmed[chk] == "{":
             _, b_end = extract_brace_block(trimmed, chk)
-            tail = _extract_modifier_tail(trimmed, b_end + 1, max_chars=800)
-        else:
-            tail = _extract_modifier_tail(trimmed, p_end + 1, max_chars=800)
+            return _extract_modifier_tail(trimmed, b_end + 1, max_chars=800)
+        return _extract_modifier_tail(trimmed, p_end + 1, max_chars=800)
+    return ""
+
+
+def _root_has_height_frame(body: str) -> bool:
+    """Check whether the root view inside `body` has `.frame(minHeight:/idealHeight:/height:)`."""
+    tail = _root_modifier_tail(body)
     return bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
+
+
+def _root_has_size_frame(body: str) -> Tuple[bool, bool]:
+    """Return `(has_width, has_height)` for the root view's `.frame(...)` modifier chain."""
+    tail = _root_modifier_tail(body)
+    has_w = bool(_SWIFT_WIDTH_FRAME_RE.search(tail))
+    has_h = bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
+    return has_w, has_h
+
+
+_CLOSURE_PARAM_PREFIX_RE = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_,\s]*)\s+in\b\s*"
+)
+
+
+def _strip_closure_param_header(body: str) -> str:
+    return _CLOSURE_PARAM_PREFIX_RE.sub("", body.strip(), count=1).strip()
+
+
+def _unwrap_sheet_root_view_name(sheet_body: str) -> Optional[str]:
+    """Extract the root custom view constructor name from a sheet body (skipping closure params, unwrapping NavigationStack/Group only)."""
+    cur = _strip_closure_param_header(sheet_body)
+    for _ in range(3):
+        m_wrap = re.match(r"([A-Z][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*\{", cur)
+        if m_wrap and m_wrap.group(1) in _SWIFT_SHEET_WRAPPER_CONTAINERS:
+            open_brace = m_wrap.end() - 1
+            inner, _ = extract_brace_block(cur, open_brace)
+            cur = _strip_closure_param_header(inner)
+            continue
+        m_ctor = re.match(r"([A-Z][A-Za-z0-9_]*)\s*\(", cur)
+        if m_ctor:
+            cname = m_ctor.group(1)
+            if cname not in _SWIFT_NON_VIEW_CTORS:
+                return cname
+        return None
+    return None
 
 
 def _has_enclosing_count_guard(code: str, target_pos: int) -> bool:
@@ -1850,18 +1984,16 @@ def _check_mochie_swiftui_rules(
         all_views.update(module_views)
     all_views.update(local_views)
 
-    # 1. SWIFT-SHEET-FRAME (macOS only; NEVER use host mod_tail after `.sheet(...) { ... }`)
+    # 1. Unified SWIFT-SHEET-FRAME (macOS only; checks both width & height, unwraps NavigationStack/Group only, never duplicates SDK-003)
     if platform == "macos":
         for m in re.finditer(r"\.sheet\s*\(", code):
             line_no = line_at_offset(code, m.start())
-            if has_allow_comment(raw_lines, line_no, "SWIFT-SHEET-FRAME"):
+            if has_allow_comment(raw_lines, line_no, "SWIFT-SHEET-FRAME", aliases=("unsized-sheet",)):
                 continue
             open_paren = m.end() - 1
             args_text, close_paren = _extract_paren_block(code, open_paren)
             sheet_body = ""
-            chk = close_paren + 1
-            while chk < len(code) and code[chk] in " \t\r\n":
-                chk += 1
+            chk = _skip_ws_fwd(code, close_paren + 1)
             if chk < len(code) and code[chk] == "{":
                 sheet_body, _ = extract_brace_block(code, chk)
             else:
@@ -1870,39 +2002,33 @@ def _check_mochie_swiftui_rules(
                     sheet_body, _ = extract_brace_block(args_text, cm.end() - 1)
             if not sheet_body:
                 continue
-            has_height_direct = _root_has_height_frame(sheet_body)
+            has_w_direct, has_h_direct = _root_has_size_frame(sheet_body)
             child_bodies: List[str] = []
             child_names: List[str] = []
-            # Only inspect direct root view constructors inside the sheet body
-            stripped_sheet = sheet_body.strip()
-            root_ctor_match = re.match(r"([A-Z][A-Za-z0-9_]*)\s*\(", stripped_sheet)
-            if root_ctor_match:
-                cname = root_ctor_match.group(1)
-                if cname not in _SWIFT_NON_VIEW_CTORS and cname in all_views:
-                    child_bodies.append(all_views[cname])
-                    child_names.append(cname)
-            else:
-                for cm in re.finditer(r"\b([A-Z][A-Za-z0-9_]*)\s*\(", sheet_body):
-                    cname = cm.group(1)
-                    if cname in _SWIFT_NON_VIEW_CTORS:
-                        continue
-                    cbody = all_views.get(cname)
-                    if cbody:
-                        child_bodies.append(cbody)
-                        child_names.append(cname)
-                        break
-            has_height_child = any(_root_has_height_frame(cb) for cb in child_bodies)
+            root_cname = _unwrap_sheet_root_view_name(sheet_body)
+            if root_cname and root_cname in all_views:
+                child_bodies.append(all_views[root_cname])
+                child_names.append(root_cname)
+            has_w_child = any(_root_has_size_frame(cb)[0] for cb in child_bodies)
+            has_h_child = any(_root_has_size_frame(cb)[1] for cb in child_bodies)
+            has_width = has_w_direct or has_w_child
+            has_height = has_h_direct or has_h_child
             has_scroll = bool(
-                re.search(r"\bScrollView\b", sheet_body)
-                or any(re.search(r"\bScrollView\b", cb) for cb in child_bodies)
+                SCROLL_CONTAINER_RE.search(sheet_body)
+                or any(SCROLL_CONTAINER_RE.search(cb) for cb in child_bodies)
             )
-            if not has_height_direct and not has_height_child:
+            missing_width = has_scroll and not has_width
+            if not has_height or missing_width:
                 via = f" (via {', '.join(child_names[:2])})" if child_names else ""
-                scroll_note = " wrapping ScrollView" if has_scroll else ""
+                scroll_note = " wrapping List/Form/ScrollView" if has_scroll else ""
+                missing_dims = (
+                    "width and height" if (missing_width and not has_height)
+                    else ("width" if missing_width else "height")
+                )
                 findings.append(
                     make_finding(
                         "SWIFT-SHEET-FRAME",
-                        f"macOS .sheet{scroll_note}{via} lacks explicit minHeight/idealHeight in .frame(...) and risks collapsing.",
+                        f"macOS .sheet{scroll_note}{via} lacks explicit {missing_dims} (minWidth/idealWidth/minHeight/idealHeight) in .frame(...) and risks collapsing.",
                         path=file_str,
                         line=line_no,
                         snippet=m.group(0) + (child_names[0] if child_names else ""),
@@ -1988,7 +2114,7 @@ def _check_mochie_swiftui_rules(
             )
         )
 
-    # 4. SWIFT-ICON-BUTTON-HELP (macOS only, warning; handle Button(role:) { action } label: { ... })
+    # 4. SWIFT-ICON-BUTTON-HELP (macOS only, warning; handle Button(role:) { action } without label:)
     if platform == "macos":
         for m in re.finditer(r"\bButton\s*(?:\(|\{)", code):
             line_no = line_at_offset(code, m.start())
@@ -1997,10 +2123,8 @@ def _check_mochie_swiftui_rules(
             label_body = ""
             end_after = m.end()
             if code[m.end() - 1] == "(":
-                _, close_paren = _extract_paren_block(code, m.end() - 1)
-                chk = close_paren + 1
-                while chk < len(code) and code[chk] in " \t\r\n":
-                    chk += 1
+                args_text, close_paren = _extract_paren_block(code, m.end() - 1)
+                chk = _skip_ws_fwd(code, close_paren + 1)
                 if chk < len(code) and code[chk] == "{":
                     first_body, first_end = extract_brace_block(code, chk)
                     rest = code[first_end + 1 :]
@@ -2009,9 +2133,11 @@ def _check_mochie_swiftui_rules(
                         lstart = first_end + 1 + lm.end() - 1
                         label_body, b_end = extract_brace_block(code, lstart)
                         end_after = b_end + 1
-                    else:
+                    elif re.search(r"\baction\s*:", args_text):
                         label_body = first_body
                         end_after = first_end + 1
+                    else:
+                        continue
                 else:
                     continue
             else:
@@ -2029,7 +2155,7 @@ def _check_mochie_swiftui_rules(
             has_sf_symbol = bool(re.search(r"\bImage\s*\(\s*systemName\s*:", label_body))
             is_icon_only_style = bool(re.search(r"\.labelStyle\s*\(\s*\.iconOnly\s*\)", mod_tail))
             has_text = bool(
-                re.search(r"\b(?:Text|locText)\s*\(", label_body)
+                re.search(r"\bText\s*\(", label_body)
                 or (re.search(r"\bLabel\s*\{", label_body) and not is_icon_only_style)
             )
             has_icon_only_label = bool(
@@ -2040,13 +2166,14 @@ def _check_mochie_swiftui_rules(
                 continue
             if re.search(r"\.help\s*\(", mod_tail):
                 continue
+            snippet = raw_lines[line_no - 1].strip()[:80] if 1 <= line_no <= len(raw_lines) else "Button"
             findings.append(
                 make_finding(
                     "SWIFT-ICON-BUTTON-HELP",
                     "macOS icon-only Button lacks `.help(...)` tooltip.",
                     path=file_str,
                     line=line_no,
-                    snippet=label_body.strip().splitlines()[0][:80],
+                    snippet=snippet,
                     severity="warning",
                 )
             )
@@ -2079,23 +2206,33 @@ def analyze_swift_with_meta(
     if root is not None:
         code = strip_comments_from_tree(root, source_bytes, {"comment", "multiline_comment"})
     else:
-        code = strip_c_comments(source, nested_block=True)
+        code = strip_c_comments(source, nested_block=True, language="swift")
 
-    local_consts = _extract_local_constants(code, root=root, source_bytes=source_bytes)
+    # Mask Swift string literals once before ALL structural/chrome/HIG/layout regexes.
+    # Keep unmasked `code` strictly for TOK-002 quoted hex literals and OPT-003 placeholder literals.
+    code_no_strings = _mask_swift_string_literals(code)
+    brace_spans = _build_brace_spans(code_no_strings)
+    line_offsets: List[int] = [0]
+    for idx_ch, ch in enumerate(code_no_strings):
+        if ch == "\n":
+            line_offsets.append(idx_ch + 1)
+
+    local_consts = _extract_local_constants(code_no_strings, root=root, source_bytes=source_bytes)
+    scoped_consts = _extract_scoped_constants(code_no_strings, file_consts=local_consts, brace_spans=brace_spans)
 
     macos = platform == "macos"
 
     # SDK-001: AppKit window chrome (narrowed to genuine custom-window-chrome anti-patterns)
     if macos:
-        panel_names = _non_activating_nspanel_names(code)
-        chrome_matches = list(APPKIT_WINDOW_CHROME_RE.finditer(code))
-        for m in APPKIT_HOSTING_VIEW_RE.finditer(code):
-            if not _is_in_nspanel_overlay_scope(code, m.start(), panel_names):
+        panel_names = _non_activating_nspanel_names(code_no_strings)
+        chrome_matches = list(APPKIT_WINDOW_CHROME_RE.finditer(code_no_strings))
+        for m in APPKIT_HOSTING_VIEW_RE.finditer(code_no_strings):
+            if not _is_in_nspanel_overlay_scope(code_no_strings, m.start(), panel_names, brace_spans=brace_spans):
                 chrome_matches.append(m)
         chrome_matches.sort(key=lambda m: m.start())
         seen_chrome_lines: set[int] = set()
         for m in chrome_matches:
-            line_no = line_at_offset(code, m.start())
+            line_no = line_at_offset(code_no_strings, m.start())
             if line_no in seen_chrome_lines:
                 continue
             if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
@@ -2114,24 +2251,24 @@ def analyze_swift_with_meta(
         # scoped strictly to the enclosing block/function so unrelated later functions never collide.
         for bm in re.finditer(
             r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*[^\n;{}]*\bstandardWindowButton\s*\(",
-            code,
+            code_no_strings,
         ):
             bvar = bm.group(1)
-            b_scopes = _enclosing_brace_scopes(code, bm.start())
+            b_scopes = _enclosing_brace_scopes(code_no_strings, bm.start(), brace_spans=brace_spans)
             if b_scopes:
                 scope_text = b_scopes[0]
-                scope_start = code.find(scope_text)
+                scope_start = code_no_strings.find(scope_text)
                 rel_offset = bm.end() - scope_start if scope_start != -1 else 0
                 search_region = scope_text[max(0, rel_offset) :]
                 base_pos = (scope_start + max(0, rel_offset)) if scope_start != -1 else bm.end()
             else:
-                search_region = code[bm.end() :]
+                search_region = code_no_strings[bm.end() :]
                 base_pos = bm.end()
             for hm in re.finditer(
                 rf"\b{re.escape(bvar)}\s*[?!]?\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()",
                 search_region,
             ):
-                line_no = line_at_offset(code, base_pos + hm.start())
+                line_no = line_at_offset(code_no_strings, base_pos + hm.start())
                 if line_no in seen_chrome_lines:
                     continue
                 if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
@@ -2146,11 +2283,11 @@ def analyze_swift_with_meta(
                         )
                     )
 
-        _check_fake_traffic_lights(code, raw_lines, file_str, findings)
+        _check_fake_traffic_lights(code_no_strings, raw_lines, file_str, findings)
 
     # SDK-003: iOS grouped chrome / toolbarBackground override on macOS
-    for m in IOS_CHROME_ON_MACOS_RE.finditer(code) if macos else ():
-        line_no = line_at_offset(code, m.start())
+    for m in IOS_CHROME_ON_MACOS_RE.finditer(code_no_strings) if macos else ():
+        line_no = line_at_offset(code_no_strings, m.start())
         findings.append(
             make_finding(
                 "SDK-003",
@@ -2162,30 +2299,44 @@ def analyze_swift_with_meta(
         )
 
     # High-severity Apple HIG rules ported from audit_apple.py
-    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings, macos=macos, token_prefixes=token_prefixes)
+    _check_apple_hig_rules(
+        path,
+        code_no_strings,
+        raw_lines,
+        local_consts,
+        file_str,
+        findings,
+        macos=macos,
+        token_prefixes=token_prefixes,
+        scoped_consts=scoped_consts,
+        line_offsets=line_offsets,
+    )
 
     # TOK-001: Laundering containers (e.g. StudioMetrics)
-    _check_laundering_containers(code, file_str, findings, root=root, source_bytes=source_bytes, extra_token_prefixes=extra_token_prefixes)
+    _check_laundering_containers(code_no_strings, file_str, findings, root=root, source_bytes=source_bytes, extra_token_prefixes=extra_token_prefixes)
 
     # TOK-001: Multiline layout calls, constant folding, indirect local constants, token arithmetic
     if root is not None:
-        calls: List[CallExpr] = extract_calls_from_tree(root, source_bytes, SWIFT_LAYOUT_CALLEES, {"call_expression"})
+        calls: List[CallExpr] = extract_calls_from_tree(
+            root, source_bytes, SWIFT_LAYOUT_CALLEES, {"call_expression"}, language="swift"
+        )
         if not calls:
-            calls = extract_balanced_calls(code, SWIFT_LAYOUT_CALLEES)
+            calls = extract_balanced_calls(code_no_strings, SWIFT_LAYOUT_CALLEES)
     else:
-        calls = extract_balanced_calls(code, SWIFT_LAYOUT_CALLEES)
+        calls = extract_balanced_calls(code_no_strings, SWIFT_LAYOUT_CALLEES)
 
     for call in calls:
         args = split_top_level_args(call.args_text)
         if not args:
             continue
+        active_consts = _consts_for_line(call.start_line, code_no_strings, local_consts, scoped_consts, line_offsets)
         for arg in args:
             # Special case: .font(.system(size: 14))
             if call.callee == ".font":
                 m_sys = SYSTEM_FONT_SIZE_CALL_RE.search(arg.strip())
                 if m_sys:
                     size_expr = m_sys.group(1).strip()
-                    folded_sz = try_fold_numeric_expr(size_expr, local_consts)
+                    folded_sz = try_fold_numeric_expr(size_expr, active_consts)
                     font_issue = evaluate("swift-font", has_token_arithmetic(size_expr, token_prefixes),
                                           folded_sz is not None)
                     if font_issue == 1:
@@ -2228,12 +2379,17 @@ def analyze_swift_with_meta(
             if val_expr in {".infinity", "CGFloat.infinity", "nil"}:
                 continue
 
-            folded = try_fold_numeric_expr(val_expr, local_consts)
+            folded = try_fold_numeric_expr(val_expr, active_consts)
             is_extra_tok = any(p in val_expr for p in extra_token_prefixes if isinstance(p, str) and p.strip())
+            # Exempt exact `0` for axis offsets and flush SwiftUI stacks (`VStack/HStack/LazyVStack/LazyHStack(spacing: 0)`)
+            # via the existing `axis` flag so the formally-proved `token_source` postcondition remains intact.
+            zero_exempt_axis = label in {"x", "y"} or (
+                label == "spacing" and call.callee in {"VStack", "HStack", "LazyVStack", "LazyHStack"}
+            )
             issue = evaluate("token-source", has_token_arithmetic(val_expr, token_prefixes),
                              bool(LAUNDERING_CONTAINER_RE.search(val_expr)) and not is_extra_tok,
                              any(p in val_expr for p in token_prefixes), folded is not None,
-                             folded == 0, label in {"x", "y"})
+                             folded == 0, zero_exempt_axis)
             if issue == 1:
                 findings.append(
                     make_finding(
@@ -2271,10 +2427,15 @@ def analyze_swift_with_meta(
 
     # TOK-002: Raw hex colors (Color/NSColor/UIColor) & hardcoded blue focus rings
     if not is_token_definition_file(path, source):
-        for m in re.finditer(r'(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|"#[0-9a-fA-F]{3,8}"|0x[0-9a-fA-F]{6,8}\b', code):
-            if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
+        seen_hex_locs: Set[Tuple[int, str]] = set()
+        for m in re.finditer(r"(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|0x[0-9a-fA-F]{6,8}\b", code_no_strings):
+            if is_non_color_hex_literal(code_no_strings, m.start(), m.end(), m.group(0)):
                 continue
-            line_no = line_at_offset(code, m.start())
+            line_no = line_at_offset(code_no_strings, m.start())
+            key = (line_no, m.group(0))
+            if key in seen_hex_locs:
+                continue
+            seen_hex_locs.add(key)
             findings.append(
                 make_finding(
                     "TOK-002",
@@ -2284,8 +2445,25 @@ def analyze_swift_with_meta(
                     snippet=m.group(0),
                 )
             )
-    for m in re.finditer(r"\.overlay\s*\([^)]*Color\.blue|\.border\s*\(\s*Color\.blue", code):
-        line_no = line_at_offset(code, m.start())
+        for m in re.finditer(r'"#[0-9a-fA-F]{3,8}"', code):
+            if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
+                continue
+            line_no = line_at_offset(code, m.start())
+            key = (line_no, m.group(0))
+            if key in seen_hex_locs:
+                continue
+            seen_hex_locs.add(key)
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw hex color literal '{m.group(0)}' forbidden; use semantic DS color tokens.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+    for m in re.finditer(r"\.overlay\s*\([^)]*Color\.blue|\.border\s*\(\s*Color\.blue", code_no_strings):
+        line_no = line_at_offset(code_no_strings, m.start())
         findings.append(
             make_finding(
                 "TOK-002",
@@ -2296,11 +2474,11 @@ def analyze_swift_with_meta(
             )
         )
 
-    # TOK-003: Stray hairline dividers (exempt native menu separators inside SwiftUI menu containers)
-    for m in re.finditer(r"\bDivider\s*\(\s*\)|\bNSBox\s*\([^)]*\.separator", code):
-        if m.group(0).startswith("Divider") and _is_in_swiftui_menu_scope(code, m.start()):
+    # TOK-003: Stray hairline dividers (exempt native menu separators inside SwiftUI menu containers / Commands / case .divider:)
+    for m in re.finditer(r"\bDivider\s*\(\s*\)|\bNSBox\s*\([^)]*\.separator", code_no_strings):
+        if m.group(0).startswith("Divider") and _is_in_swiftui_menu_scope(code_no_strings, m.start(), brace_spans=brace_spans):
             continue
-        line_no = line_at_offset(code, m.start())
+        line_no = line_at_offset(code_no_strings, m.start())
         if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
             findings.append(
                 make_finding(
@@ -2313,7 +2491,7 @@ def analyze_swift_with_meta(
             )
 
     # TOK-004 & OPT-002
-    _check_icon_buttons_and_parity(code, file_str, findings)
+    _check_icon_buttons_and_parity(code_no_strings, file_str, findings)
 
     # OPT-003: Placeholder strings (use AST string literals when tree-sitter is active)
     if root is not None:
@@ -2372,11 +2550,11 @@ def analyze_swift_with_meta(
             )
 
     # STA-001 & STA-002
-    _check_ime_and_tray_state(code, file_str, findings)
+    _check_ime_and_tray_state(code_no_strings, file_str, findings)
 
     # Cross-struct SwiftUI layout & accessibility rules (Mochie countermeasures)
     _check_mochie_swiftui_rules(
-        code, raw_lines, file_str, platform.lower(), findings, module_views=module_views
+        code_no_strings, raw_lines, file_str, platform.lower(), findings, module_views=module_views
     )
 
     return findings, {"parser_backend": backend}

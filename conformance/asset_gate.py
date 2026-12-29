@@ -133,11 +133,28 @@ def _ico_frame(path: Path) -> "Image.Image":
             best = (area, offset, nbytes)
     assert best is not None
     blob = data[best[1] : best[1] + best[2]]
-    if not blob.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("ICO frame is not PNG-compressed")
     _require_pillow()
-    with Image.open(io.BytesIO(blob)) as image:
-        return image.convert("RGBA")
+    if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        with Image.open(io.BytesIO(blob)) as image:
+            return image.convert("RGBA")
+    # Support uncompressed BMP/DIB frames (BITMAPINFOHEADER, >= 40 bytes) inside Windows .ico.
+    if len(blob) >= 40:
+        header_size, dib_w, dib_h_double, _planes, bpp = struct.unpack_from("<IiiHH", blob, 0)
+        if header_size >= 40 and dib_w > 0 and dib_h_double > 0 and bpp in (1, 4, 8, 24, 32):
+            try:
+                with Image.open(io.BytesIO(data)) as image:
+                    return image.convert("RGBA")
+            except OSError:
+                # Construct standalone BMP header around the DIB payload with halved XOR mask height.
+                dib_h = dib_h_double // 2
+                colors_used = struct.unpack_from("<I", blob, 32)[0]
+                palette_bytes = (colors_used * 4) if (colors_used and bpp <= 8) else ((1 << bpp) * 4 if bpp <= 8 else 0)
+                pixel_offset = 14 + header_size + palette_bytes
+                bmp = bytearray(b"BM") + struct.pack("<IHHI", 14 + len(blob), 0, 0, pixel_offset) + bytearray(blob)
+                struct.pack_into("<i", bmp, 14 + 8, dib_h)
+                with Image.open(io.BytesIO(bytes(bmp))) as image:
+                    return image.convert("RGBA")
+    raise ValueError("ICO frame is neither valid PNG nor supported BMP/DIB")
 
 
 def _alpha(image: "Image.Image") -> str:
@@ -175,16 +192,32 @@ def corners_are_transparent(image: "Image.Image") -> bool:
 def svg_is_plated(text: str) -> bool:
     import re
 
-    view = re.search(r'viewBox=["\']\s*0(?:\.0)?\s+0(?:\.0)?\s+([\d.]+)\s+([\d.]+)', text)
+    # Ignore non-rendered container subtrees (`<defs>`, `<clipPath>`, `<mask>`).
+    visible_svg = re.sub(
+        r"<(defs|clipPath|mask)\b[^>]*>[\s\S]*?</\1\s*>",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    view = re.search(r'viewBox=["\']\s*0(?:\.0)?\s+0(?:\.0)?\s+([\d.]+)\s+([\d.]+)', visible_svg)
     canvas = float(view.group(1)) if view else 0.0
     if canvas <= 0:
-        sized = re.search(r'\bwidth=["\']([\d.]+)', text)
+        sized = re.search(r'\bwidth=["\']([\d.]+)', visible_svg)
         canvas = float(sized.group(1)) if sized else 100.0
-    for match in re.finditer(r"<rect\b([^>]*)>", text):
+    for match in re.finditer(r"<rect\b([^>]*)>", visible_svg, re.IGNORECASE):
         attrs = match.group(1)
+        # Skip transparent/unfilled rects (`fill="none"`, `fill-opacity="0"`, `opacity="0"`).
+        fill_m = re.search(r'\bfill=["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+        if fill_m and fill_m.group(1).strip().lower() in ("none", "transparent"):
+            continue
+        op_m = re.search(r'\b(?:fill-)?opacity=["\']([\d.]+)["\']', attrs, re.IGNORECASE)
+        if op_m and float(op_m.group(1)) == 0.0:
+            continue
+
         def number(name: str) -> float:
             found = re.search(rf'\b{name}=["\']([\d.]+)', attrs)
             return float(found.group(1)) if found else 0.0
+
         if evaluate("asset-plate", canvas, number("width"), number("height"), number("rx")):
             return True
     return False
@@ -730,12 +763,19 @@ def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platf
             _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=path, ok=False, detail="Bezel rim artwork is baked into the icon.")
 
 
-def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple[Optional[Path], float]:
-    """Resolve the frontmost non-background foreground asset and optional position.scale from icon.json."""
+def _resolve_icon_bundle_foreground(
+    icon_json: Path,
+    groups: List[Any],
+    *,
+    warnings: Optional[List[str]] = None,
+) -> Tuple[Optional[Path], float]:
+    """Resolve the frontmost visible non-background foreground asset and optional position.scale from icon.json."""
     bundle_dir = icon_json.parent
     excluded_bg_names: set[str] = set()
     for group in groups:
         if not isinstance(group, dict):
+            continue
+        if group.get("hidden") is True:
             continue
         group_name = str(group.get("name", ""))
         group_is_bg = _is_background_name(group_name)
@@ -744,6 +784,8 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
             continue
         for layer in layers:
             if not isinstance(layer, dict):
+                continue
+            if layer.get("hidden") is True:
                 continue
             layer_name = str(layer.get("name", ""))
             image_name = layer.get("image-name")
@@ -760,8 +802,19 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
                 if candidate.is_file():
                     scale = 1.0
                     pos = layer.get("position")
-                    if isinstance(pos, dict) and isinstance(pos.get("scale"), (int, float)):
-                        scale = float(pos["scale"])
+                    if isinstance(pos, dict):
+                        if isinstance(pos.get("scale"), (int, float)):
+                            scale = float(pos["scale"])
+                        trans = pos.get("translation-in-points") or pos.get("translation")
+                        if (
+                            warnings is not None
+                            and isinstance(trans, (list, tuple))
+                            and len(trans) >= 2
+                            and any(isinstance(v, (int, float)) and abs(float(v)) > 0.0 for v in trans[:2])
+                        ):
+                            warnings.append(
+                                f"foreground layer '{image_name}' has non-zero translation {list(trans[:2])}"
+                            )
                     return candidate, scale
     return _first_png(bundle_dir, excluded_names=excluded_bg_names), 1.0
 
@@ -825,9 +878,10 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     names = " ".join(str(group.get("name", "")) for group in groups if isinstance(group, dict)).lower()
     if "bezel" in names or "titanium bezel" in names:
         _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=icon_json, ok=False, detail="icon.json contains a bezel group.")
-    foreground, scale = _resolve_icon_bundle_foreground(icon_json, groups)
+    layer_warnings: List[str] = []
+    foreground, scale = _resolve_icon_bundle_foreground(icon_json, groups, warnings=layer_warnings)
     if foreground is None:
-        _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no foreground PNG.")
+        _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no visible foreground PNG.")
         return
     try:
         img = _rasterize_svg_to_rgba(foreground) if foreground.suffix.lower() == ".svg" else _open_rgba(foreground)
@@ -835,10 +889,11 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
         _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
         return
     ratio = evaluate("asset-scale", optical_ink_ratio(img), scale)
+    warn_suffix = f"; note: {'; '.join(layer_warnings)}" if layer_warnings else ""
     _check(
         checks, check_id=check_id, platform=platform, path=foreground,
         ok=_ink_ok(ratio), metric=ratio,
-        detail=f"optical ink {ratio:.3f} {'is inside' if _ink_ok(ratio) else 'is outside'} 0.72...0.86",
+        detail=f"optical ink {ratio:.3f} {'is inside' if _ink_ok(ratio) else 'is outside'} 0.72...0.86{warn_suffix}",
     )
 
 
@@ -914,6 +969,7 @@ def _audit_macos_sdk_compat(
             metric=float(f"{sdk_major}.{sdk_minor}"),
             detail=detail,
         )
+        checks[-1]["sdkVersion"] = [sdk_major, sdk_minor, sdk_patch]
 
 
 def _audit_tray(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:

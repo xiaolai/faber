@@ -574,6 +574,7 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
         rubric=False,
         critique=False,
         require_critique=True,
+        author_family="google",
     )
     assert req_only["critique"]["analyzePacket"]["totalPanels"] == 1
     # Without explicit somImagePath/annotatedImagePath, somAnnotated must be False honestly (R2 #6).
@@ -634,6 +635,8 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
             "--bundle",
             str(bundle),
             "--critique",
+            "--author-family",
+            "google",
             "--json",
         ],
         capture_output=True,
@@ -654,6 +657,8 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
             "--inspect-json",
             str(inspect_file),
             "--critique",
+            "--author-family",
+            "google",
             "--evidence-receipt",
             str(no_vis),
             "--json",
