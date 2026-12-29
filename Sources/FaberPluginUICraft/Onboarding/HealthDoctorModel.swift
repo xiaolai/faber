@@ -919,6 +919,8 @@ final class HealthDoctorModel {
         return presentation.summary
     }
 
+    static let environmentScanUnavailableMessage = "Environment scan unavailable from faberd; showing default size estimates."
+
     func refreshFast(projectDir: String? = nil) async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -938,9 +940,12 @@ final class HealthDoctorModel {
             doctorReport = report
             if let env {
                 environmentScan = env
+                if statusMessage == Self.environmentScanUnavailableMessage {
+                    statusMessage = nil
+                }
             } else {
                 environmentScan = nil
-                statusMessage = "Environment scan unavailable from faberd; showing default size estimates."
+                statusMessage = Self.environmentScanUnavailableMessage
             }
             if !isFixtureBacked {
                 reloadConfiguredRunners()

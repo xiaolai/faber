@@ -1098,4 +1098,58 @@ struct UniversalReviewModelTests {
         await model.selectPacket(pkt2)
         #expect(model.showAllFindings == false)
     }
+
+    @MainActor
+    @Test("Live refresh replaces stale local fallback map with daemon-authoritative source paths and bounds init load")
+    func liveRefreshReplacesStaleSourcePathsAndBoundsInit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("urv-replace-sp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Live refresh replaces stale local entry instead of merging it back in.
+        let staleStore = dir.appendingPathComponent("stale.json")
+        try JSONEncoder().encode(["stale_out": "/tmp/stale.md"]).write(to: staleStore)
+        final class AuthoritativeSourcePathBridge: FaberReviewV2Transport, @unchecked Sendable {
+            let authoritative: [String: String]
+            init(authoritative: [String: String]) { self.authoritative = authoritative }
+            var usesLiveDaemonSocket: Bool { true }
+            var controlSocketExists: Bool { true }
+            func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
+                switch request.op {
+                case .blades: ReviewV2Receipt(blades: [])
+                case .list: ReviewV2Receipt(packets: [])
+                default: ReviewV2Receipt()
+                }
+            }
+            func fetchArtifactData(digest: String) async throws -> Data? { nil }
+            func loadSourcePaths() async throws -> [String: String]? { authoritative }
+        }
+        let liveModel = UniversalReviewModel(
+            transport: AuthoritativeSourcePathBridge(authoritative: ["daemon_out": "/tmp/authoritative.md"]),
+            sourcePathsStoreURL: staleStore
+        )
+        #expect(liveModel.sourcePathsByOutputId["stale_out"] == "/tmp/stale.md")
+        await liveModel.refreshAll()
+        #expect(liveModel.sourcePathsByOutputId == ["daemon_out": "/tmp/authoritative.md"])
+        #expect(liveModel.sourcePathsByOutputId["stale_out"] == nil)
+
+        // 2. Oversized or invalid init store is rejected cleanly as [:].
+        let oversizeStore = dir.appendingPathComponent("oversize.json")
+        var tooMany: [String: String] = [:]
+        for i in 0..<1025 { tooMany["out_\(i)"] = "/tmp/item_\(i).md" }
+        try JSONEncoder().encode(tooMany).write(to: oversizeStore)
+        let boundedModel = UniversalReviewModel(
+            transport: MockReviewV2Bridge { _ in ReviewV2Receipt(packets: []) },
+            sourcePathsStoreURL: oversizeStore
+        )
+        #expect(boundedModel.sourcePathsByOutputId.isEmpty)
+
+        let badPathStore = dir.appendingPathComponent("bad-path.json")
+        try JSONEncoder().encode(["bad": "/tmp/../escape.md"]).write(to: badPathStore)
+        let badModel = UniversalReviewModel(
+            transport: MockReviewV2Bridge { _ in ReviewV2Receipt(packets: []) },
+            sourcePathsStoreURL: badPathStore
+        )
+        #expect(badModel.sourcePathsByOutputId.isEmpty)
+    }
 }

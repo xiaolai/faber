@@ -57,7 +57,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewModel.swift": {
     "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; delegates review-source-paths.json persistence and bundle digest verification to faberd/core (Wave D, #3621).",
-    "sha256": "c72e3b7aef53337070305ac79b433fa14225adef9253817053bc2debc5c7af53"
+    "sha256": "4e19c78b569870338390af8629425be17a5ae40f5ad462bd2995200ac66a5d05"
   },
   "Sources/FaberApp/Workbench/UniversalReviewSheets.swift": {
     "role": "presentation",
@@ -1202,7 +1202,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Doctor UI model keeping fast checks safe during live faberd lock (#3182).",
     "role": "presentation",
-    "sha256": "662b4f34aca5cc5585311e78616cd61522e79b7b98216c6440d3f9eb25cefd88"
+    "sha256": "a094a29921e2ffb2c1ee485918d9cd2a6fe6448a7fcb73e08b7fab0916ff72ef"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Adds .help() tooltips to dismiss icon buttons (#3546).",

@@ -161,6 +161,7 @@ final class UniversalReviewModel {
     /// Persisted map of `outputId -> absolute source URL path` so Patch Preview & CAS commit survive restart.
     private(set) var sourcePathsByOutputId: [String: String] = [:]
     private var sourcePathPersistGenerations: [String: UInt64] = [:]
+    private var sourcePathPersistInFlight: Set<String> = []
     private let sourcePathsStoreURL: URL
     private let hasExplicitSourcePathsStoreURL: Bool
     private let errorStateStore: (any FaberGUIErrorMirroring)?
@@ -195,6 +196,14 @@ final class UniversalReviewModel {
         )
     }
 
+    private static func validatedSourcePathsMap(_ candidate: [String: String]) -> [String: String]? {
+        guard candidate.count <= maxSourcePathEntries else { return nil }
+        guard candidate.allSatisfy({ isValidSourcePathEntry(outputId: $0.key, path: $0.value) }) else {
+            return nil
+        }
+        return candidate
+    }
+
     private static func loadSourcePaths(from url: URL, fallbackProvider: (any FaberReviewFallbackProviding)?) -> [String: String] {
         let store = AtomicLockedJSONStore<[String: String]>(
             fileURL: url,
@@ -203,12 +212,23 @@ final class UniversalReviewModel {
             withoutEscapingSlashes: true
         )
         if let stored = try? store.withLock(exclusive: false, {
-            guard let data = try store.readDataUnlocked() else { return [String: String]?.none }
-            return try JSONDecoder().decode([String: String].self, from: data)
+            guard let data = try store.readDataUnlocked(maxBytes: maxSourcePathsStoreBytes) else {
+                return [String: String]?.none
+            }
+            let decoded = try JSONDecoder().decode([String: String].self, from: data)
+            guard let valid = validatedSourcePathsMap(decoded) else { return [String: String]?.some([:]) }
+            return valid
         }) {
             return stored
         }
-        return fallbackProvider?.loadSourcePaths() ?? [:]
+        if FileManager.default.fileExists(atPath: url.path) {
+            return [:]
+        }
+        guard let fallback = fallbackProvider?.loadSourcePaths(),
+              let valid = validatedSourcePathsMap(fallback) else {
+            return [:]
+        }
+        return valid
     }
 
     private static let maxSourcePathEntries = 1024
@@ -227,17 +247,25 @@ final class UniversalReviewModel {
     private func persistSourcePath(outputId: String, path: String) async {
         let nextGen = (sourcePathPersistGenerations[outputId] ?? 0) &+ 1
         sourcePathPersistGenerations[outputId] = nextGen
+        sourcePathPersistInFlight.insert(outputId)
+        defer {
+            if sourcePathPersistGenerations[outputId] == nextGen {
+                sourcePathPersistInFlight.remove(outputId)
+            }
+        }
 
         // 1. Daemon-authoritative path: write via faberd RPC first; never pre-write ahead of faberd.
         if transport.usesLiveDaemonSocket && transport.controlSocketExists {
             do {
                 if let remoteMap = try await transport.persistSourcePath(outputId: outputId, path: path) {
                     guard self.sourcePathPersistGenerations[outputId] == nextGen else { return }
-                    var merged = self.sourcePathsByOutputId
-                    for (key, value) in remoteMap where self.sourcePathPersistGenerations[key] == nil || (key == outputId && self.sourcePathPersistGenerations[key] == nextGen) {
-                        merged[key] = value
+                    var replaced = remoteMap
+                    for key in self.sourcePathPersistInFlight where key != outputId {
+                        if let inFlightValue = self.sourcePathsByOutputId[key] {
+                            replaced[key] = inFlightValue
+                        }
                     }
-                    self.sourcePathsByOutputId = merged
+                    self.sourcePathsByOutputId = replaced
                     return
                 }
             } catch {
@@ -808,11 +836,14 @@ final class UniversalReviewModel {
             if listReceipt.ok {
                 if transport.usesLiveDaemonSocket && transport.controlSocketExists,
                    let remoteMap = try? await transport.loadSourcePaths() {
-                    var merged = sourcePathsByOutputId
-                    for (key, value) in remoteMap where sourcePathPersistGenerations[key] == nil {
-                        merged[key] = value
+                    // Replace with daemon-authoritative map; only preserve actively in-flight local writes.
+                    var replaced = remoteMap
+                    for key in sourcePathPersistInFlight {
+                        if let inFlightValue = sourcePathsByOutputId[key] {
+                            replaced[key] = inFlightValue
+                        }
                     }
-                    sourcePathsByOutputId = merged
+                    sourcePathsByOutputId = replaced
                 }
                 packets = listReceipt.packets
                 await refreshAttention()

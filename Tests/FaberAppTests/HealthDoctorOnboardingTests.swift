@@ -387,4 +387,42 @@ struct HealthDoctorOnboardingTests {
         #expect(!err.contains("couldn't be completed"))
         #expect(err.contains("faberd"))
     }
+
+    @Test("Transient environment.scan failure banner clears on subsequent successful refresh without clobbering unrelated messages")
+    func transientEnvironmentScanFailureClearsOnRetry() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        final class ToggleBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _shouldFail = true
+            var shouldFail: Bool {
+                get { lock.withLock { _shouldFail } }
+                set { lock.withLock { _shouldFail = newValue } }
+            }
+        }
+        let toggle = ToggleBox()
+        let model = HealthDoctorModel(
+            daemonPaths: DaemonPaths(rootURL: dir),
+            doctorRunner: { _ in Self.sampleReport(tier: .t1WebFast, linuxStatus: AttestationStatus.needsSetup.rawValue, quarantined: []) },
+            environmentRunner: { toggle.shouldFail ? nil : Self.emptyScanReport() },
+            isFixtureBacked: true
+        )
+
+        // First refresh fails environment.scan -> sets unavailable banner & keeps environmentScan nil.
+        await model.refreshFast()
+        #expect(model.environmentScan == nil)
+        #expect(model.statusMessage == HealthDoctorModel.environmentScanUnavailableMessage)
+
+        // Subsequent successful refresh clears the stale unavailable banner and populates environmentScan.
+        toggle.shouldFail = false
+        await model.refreshFast()
+        #expect(model.environmentScan != nil)
+        #expect(model.statusMessage == nil)
+
+        // Unrelated status message stays intact across successful environment.scan refresh.
+        model.statusMessage = "Unrelated operator note."
+        await model.refreshFast()
+        #expect(model.statusMessage == "Unrelated operator note.")
+    }
 }
