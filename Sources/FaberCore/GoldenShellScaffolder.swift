@@ -374,6 +374,12 @@ public enum GoldenShellScaffolder {
         4. No raw `Color(hex:)`, `#RRGGBB`, or magic numeric layout literals outside token definition files (`DesignTokens.swift`, `web/tokens.css`).
         5. No overlapping media-stage controls; keep transport bars in a dedicated bottom dock outside the stage.
         6. No untranslated English keys in `zh-Hans` (`Localizable.xcstrings` and web locale tables must ship complete `en` + `zh-Hans` entries).
+        7. Never omit macOS `minHeight`/`idealHeight` on `.sheet` views (including child `View` structs wrapping `ScrollView`).
+        8. Never wrap `Form(.grouped)` in an outer `ScrollView` on macOS.
+        9. Never render a conditional `< 2`-item `Picker(.segmented)`.
+        10. Never leave macOS icon-only `Button` without `.help()` and `.accessibilityLabel()`.
+        11. Never render vertically floating sidebars in empty split sheets, jumping `Done`/`Close` buttons, or duplicate side-by-side empty states.
+        12. Every sheet/popover/workspace route must have both `empty` and `populated` fixtures in `faber.yaml`.
 
         ## Verification Contract
 

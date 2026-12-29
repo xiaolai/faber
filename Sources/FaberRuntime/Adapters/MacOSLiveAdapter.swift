@@ -722,16 +722,40 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         let effectiveTargetHost = try resolveIsolatedTargetHost(session: session, allowHostWindow: allowHostWindow)
+        let shouldReconcileTap: Bool
+        if case .tap = action, effectiveTargetHost != nil, session?.metadata["reconcileTap"] != "0" {
+            shouldReconcileTap = true
+        } else {
+            shouldReconcileTap = false
+        }
+        let beforeTree: LiveAXNode? = shouldReconcileTap
+            ? (try? axTree(allowHostWindow: allowHostWindow, session: session))?.tree
+            : nil
+
         let spec = try buildInputCommand(action: action, host: effectiveTargetHost)
         try executor.executeChecked(spec)
+
+        var effectOutcome: String?
+        var detail = "Executed macOS '\(action.actionName)' input on '\(effectiveTargetHost ?? "local")'."
+        if let beforeTree {
+            let reconciled = PostActionReconciler.reconcile(
+                before: beforeTree,
+                observeAfter: {
+                    try self.axTree(allowHostWindow: allowHostWindow, session: session).tree
+                }
+            )
+            effectOutcome = reconciled.outcome.rawValue
+            detail += " [\(reconciled.outcome.rawValue): \(reconciled.detail)]"
+        }
 
         return LiveActionReceipt(
             ok: true,
             platform: .macos,
             sessionId: session?.sessionId,
             action: action.actionName,
-            detail: "Executed macOS '\(action.actionName)' input on '\(effectiveTargetHost ?? "local")'.",
-            commands: [spec.displayString]
+            detail: detail,
+            commands: [spec.displayString],
+            effectOutcome: effectOutcome
         )
     }
 

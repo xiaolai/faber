@@ -294,6 +294,7 @@ public struct LiveActionReceipt: Codable, Equatable, Hashable, Sendable {
     public let detail: String
     public let commands: [String]
     public let artifactPath: String?
+    public let effectOutcome: String?
 
     public init(
         ok: Bool,
@@ -302,7 +303,8 @@ public struct LiveActionReceipt: Codable, Equatable, Hashable, Sendable {
         action: String,
         detail: String,
         commands: [String] = [],
-        artifactPath: String? = nil
+        artifactPath: String? = nil,
+        effectOutcome: String? = nil
     ) {
         self.ok = ok
         self.platform = platform
@@ -311,6 +313,7 @@ public struct LiveActionReceipt: Codable, Equatable, Hashable, Sendable {
         self.detail = detail
         self.commands = commands
         self.artifactPath = artifactPath
+        self.effectOutcome = effectOutcome
     }
 }
 

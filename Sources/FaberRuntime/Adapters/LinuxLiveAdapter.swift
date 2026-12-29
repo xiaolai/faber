@@ -408,19 +408,53 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             )
         }
         if let host = sessionHost(session), Self.isBareMetalSSH(metadata: session?.metadata ?? [:]) {
+            let shouldReconcileTap: Bool
+            if case .tap = action, session?.metadata["reconcileTap"] != "0" {
+                shouldReconcileTap = true
+            } else {
+                shouldReconcileTap = false
+            }
+            let beforeTree: LiveAXNode? = shouldReconcileTap
+                ? (try? axTree(session: session))?.tree
+                : nil
+
             let spec = try buildBareMetalInputCommand(action: action, host: host)
             try executor.executeChecked(spec)
+
+            var effectOutcome: String?
+            var detail = "Executed Linux '\(action.actionName)' input on bare-metal SSH host '\(host)'."
+            if let beforeTree {
+                let reconciled = PostActionReconciler.reconcile(
+                    before: beforeTree,
+                    observeAfter: {
+                        try self.axTree(session: session).tree
+                    }
+                )
+                effectOutcome = reconciled.outcome.rawValue
+                detail += " [\(reconciled.outcome.rawValue): \(reconciled.detail)]"
+            }
+
             return LiveActionReceipt(
                 ok: true,
                 platform: .linux,
                 sessionId: session?.sessionId,
                 action: action.actionName,
-                detail: "Executed Linux '\(action.actionName)' input on bare-metal SSH host '\(host)'.",
-                commands: [spec.displayString]
+                detail: detail,
+                commands: [spec.displayString],
+                effectOutcome: effectOutcome
             )
         }
         let instance = try resolveInstance(session)
         let host = sessionHost(session)
+        let shouldReconcileRemoteTap: Bool
+        if case .tap = action, host != nil, session?.metadata["reconcileTap"] != "0" {
+            shouldReconcileRemoteTap = true
+        } else {
+            shouldReconcileRemoteTap = false
+        }
+        let beforeTree: LiveAXNode? = shouldReconcileRemoteTap
+            ? (try? axTree(session: session))?.tree
+            : nil
 
         let spec = try buildInputCommand(instance: instance, action: action, host: host)
         let out = try executor.execute(spec)
@@ -440,13 +474,27 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
+        var effectOutcome: String?
+        var detail = "Executed Linux '\(action.actionName)' input on instance '\(instance)'."
+        if let beforeTree {
+            let reconciled = PostActionReconciler.reconcile(
+                before: beforeTree,
+                observeAfter: {
+                    try self.axTree(session: session).tree
+                }
+            )
+            effectOutcome = reconciled.outcome.rawValue
+            detail += " [\(reconciled.outcome.rawValue): \(reconciled.detail)]"
+        }
+
         return LiveActionReceipt(
             ok: true,
             platform: .linux,
             sessionId: session?.sessionId,
             action: action.actionName,
-            detail: "Executed Linux '\(action.actionName)' input on instance '\(instance)'.",
-            commands: [spec.displayString]
+            detail: detail,
+            commands: [spec.displayString],
+            effectOutcome: effectOutcome
         )
     }
 

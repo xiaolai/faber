@@ -302,18 +302,40 @@ final class NativeObservations: Sendable {
         _ second: Data,
         px: [Int],
         scale: Double = 1.0,
-        tickingNodes: [RawAccessibilityNode]? = nil
-    ) throws -> Bool {
-        if first == second { return true }
+        tickingNodes: [RawAccessibilityNode]? = nil,
+        extraIgnoreRegions: [SettleIgnoreRegion] = [],
+        structuralStable: Bool = false
+    ) throws -> (stable: Bool, usedTickFallback: Bool) {
+        if first == second { return (true, false) }
         let a = try RasterImageCodec.cgImage(from: first)
         let b = try RasterImageCodec.cgImage(from: second)
         let w = px[0], h = px[1]
         let lhs = try VisualDiffEngine.renderRGBA(image: a, canvasWidth: w, canvasHeight: h)
         let rhs = try VisualDiffEngine.renderRGBA(image: b, canvasWidth: w, canvasHeight: h)
-        guard let tickingNodes else {
-            return VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h) >= 0.995
+        let combinedIgnores: [IgnoreRegion] = {
+            var regions = tickingNodes.map { Self.tickIgnoreRegions(for: $0, scale: scale, width: w, height: h) } ?? []
+            regions.append(contentsOf: extraIgnoreRegions.map { IgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+            return regions
+        }()
+        let settleIgnores = combinedIgnores.map { SettleIgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        if !settleIgnores.isEmpty || structuralStable {
+            let verdict = SettleStabilityEvaluator.evaluateRGBA(
+                beforeRGBA: lhs,
+                afterRGBA: rhs,
+                width: w,
+                height: h,
+                ignoreRegions: settleIgnores,
+                structuralStable: structuralStable
+            )
+            if verdict.isStable {
+                return (true, verdict.usedTickFallback)
+            }
         }
-        let tickRegions = Self.tickIgnoreRegions(for: tickingNodes, scale: scale, width: w, height: h)
+        guard let tickingNodes else {
+            let ok = VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h, ignoreRegions: combinedIgnores) >= 0.995
+            return (ok, !combinedIgnores.isEmpty && ok)
+        }
+        let tickRegions = Self.tickIgnoreRegions(for: tickingNodes, scale: scale, width: w, height: h) + extraIgnoreRegions.map { IgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
         let tolerance = Int(VisualDiffEngine.defaultChannelTolerance)
         var evaluatedOutside = 0
         for y in 0..<h {
@@ -328,18 +350,19 @@ final class NativeObservations: Sendable {
                     || abs(Int(lhs[offset + 1]) - Int(rhs[offset + 1])) > tolerance
                     || abs(Int(lhs[offset + 2]) - Int(rhs[offset + 2])) > tolerance
                     || abs(Int(lhs[offset + 3]) - Int(rhs[offset + 3])) > tolerance {
-                    return false
+                    return (false, false)
                 }
             }
         }
-        guard evaluatedOutside > 0 else { return false }
-        return VisualDiffEngine.computeSSIM(
+        guard evaluatedOutside > 0 else { return (false, false) }
+        let ok = VisualDiffEngine.computeSSIM(
             beforeRGBA: lhs,
             afterRGBA: rhs,
             width: w,
             height: h,
             ignoreRegions: tickRegions
         ) >= 0.995
+        return (ok, ok)
     }
 
     static func isDynamicTickText(_ oldText: String, _ newText: String) -> Bool {
@@ -453,6 +476,7 @@ final class NativeObservations: Sendable {
                           routeObserved: routeObserved, evidence: nil)
         }
         let clock = ContinuousClock()
+        let configuredIgnores = SettleStabilityEvaluator.parseIgnoreRegions(from: live.metadata["settleIgnoreRegions"])
         var began = DispatchTime.now().uptimeNanoseconds
         var first = try source.inspectionFrame(live)
         var firstSize = try dimensions(first)
@@ -467,15 +491,25 @@ final class NativeObservations: Sendable {
             let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)
             let exactSemantic = tree == next
             let tickNodes = exactSemantic ? nil : Self.dynamicTickBounds(tree, next)
-            let semantic = exactSemantic || tickNodes != nil
+            let structuralStable = exactSemantic || tickNodes != nil || SettleStabilityEvaluator.isStructurallyEquivalent(tree, next)
+            let semantic = exactSemantic || tickNodes != nil || (!configuredIgnores.isEmpty && structuralStable)
             let exact = sameGeometry && exactSemantic && first.png == last.png
-            let pixels = sameGeometry && semantic
-                ? try similar(first.png, last.png, px: px, scale: last.scale, tickingNodes: tickNodes)
-                : false
+            let similarity: (stable: Bool, usedTickFallback: Bool) = sameGeometry && structuralStable
+                ? try similar(
+                    first.png,
+                    last.png,
+                    px: px,
+                    scale: last.scale,
+                    tickingNodes: tickNodes,
+                    extraIgnoreRegions: configuredIgnores,
+                    structuralStable: structuralStable
+                )
+                : (false, false)
+            let pixels = similarity.stable
             let now = clock.now
-            let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
+            let stable = faber_observe_sample_stable_v1(sameGeometry, semantic || similarity.usedTickFallback, pixels, now <= deadline)
             let settled = faber_observe_scene_frame_v1(stable, !exact)
-            let tickingOnly = semantic && !exactSemantic && pixels
+            let tickingOnly = pixels && (!exactSemantic || similarity.usedTickFallback)
             if faber_observe_sample_finish_v1(retry, (live.platform == .linux && !tickingOnly) ? settled : stable, now >= deadline) {
                 let normalizedNodes = try AXNormalizer.normalize(next)
                 let rawEvidence: NativeObservationMetadata?
