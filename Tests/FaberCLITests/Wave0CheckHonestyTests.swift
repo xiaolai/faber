@@ -208,6 +208,8 @@ struct Wave0CheckHonestyTests {
             reason: "OK",
             exitCode: 0,
             detail: "1 cell",
+            axeStatus: "MEASURED",
+            detectorsStatus: "MEASURED",
             findings: [warningFinding],
             cellsMeasured: 1
         )
@@ -233,6 +235,24 @@ struct Wave0CheckHonestyTests {
         #expect(zeroFold.hadFail == true)
         #expect(zeroFold.nativeAllMeasured == false)
         #expect(zeroFold.coverageStatus != "FULL")
+
+        let partialAxeWeb = NativeAuditResult(
+            platform: "web",
+            status: "FAIL",
+            reason: "FINDINGS",
+            exitCode: 1,
+            detail: "1 cell without axe",
+            axeStatus: "UNMEASURED",
+            detectorsStatus: "MEASURED",
+            cellsMeasured: 1
+        )
+        let partialAxeFold = CheckCommands.foldNativeResults([partialAxeWeb], strict: false, staticExecuted: true, assetsMeasured: true)
+        #expect(partialAxeFold.nativeAllMeasured == false)
+        #expect(partialAxeFold.coverageStatus != "FULL")
+
+        // Verify `--observations` flag parses cleanly on `faber smoke --behavioral-parity`
+        let parsedSmoke = try CLIParser.parse(["smoke", "--behavioral-parity", "--observations", "/tmp/obs.json", "--json"])
+        #expect(parsedSmoke == .target(.smokeMatrix(parity: false, faultMatrix: false, behavioralParity: true, observationsPath: "/tmp/obs.json")))
     }
 
     @Test("CLIParser parses faber audit --max-suppressions and --require-full")

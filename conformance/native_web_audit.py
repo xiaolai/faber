@@ -262,6 +262,7 @@ def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]]
         if isinstance(doc, dict):
             targets = doc.get("targets") or {}
             web_target: Optional[Dict[str, Any]] = None
+            web_target_id: Optional[str] = None
             if isinstance(targets, dict):
                 for tkey, tval in targets.items():
                     if not isinstance(tval, dict):
@@ -269,9 +270,11 @@ def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]]
                     tplat = str(tval.get("platform") or "").strip().lower()
                     if tplat == "web":
                         web_target = tval
+                        web_target_id = str(tkey)
                         break
                 if web_target is None and isinstance(targets.get("web"), dict):
                     web_target = targets["web"]
+                    web_target_id = "web"
             if isinstance(web_target, dict):
                 serve = web_target.get("serve") or {}
                 argv = serve.get("argv") if isinstance(serve, dict) else None
@@ -284,7 +287,10 @@ def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]]
                 for rname, rval in raw_routes.items():
                     if not isinstance(rval, dict):
                         continue
-                    web_cfg = rval.get("web")
+                    # Resolve route config by matched web target ID first, then fallback to "web".
+                    web_cfg = rval.get(web_target_id) if web_target_id else None
+                    if not isinstance(web_cfg, dict):
+                        web_cfg = rval.get("web")
                     if isinstance(web_cfg, dict):
                         if web_cfg.get("open"):
                             route_paths[str(rname)] = str(web_cfg["open"])
@@ -678,6 +684,9 @@ def run_web_native_audit(
                     "message": f"Navigation to {cell.get('url')} returned HTTP {nav_http_status}.",
                     "metrics": {"httpStatus": nav_http_status},
                 })
+                any_detector_unmeasured = True
+                if "NAV_HTTP_ERROR" not in det_unmeasured_reasons:
+                    det_unmeasured_reasons.append("NAV_HTTP_ERROR")
                 cell_summaries.append({
                     "cellId": cell_id,
                     "route": route,
@@ -807,11 +816,16 @@ def run_web_native_audit(
                 fixture_state=fixture,
             )
             blank_meta = det_meta.get("blankTile") or {}
+            icon_meta = det_meta.get("iconGeometry") or {}
             if blank_meta.get("status") == "UNMEASURED":
                 any_detector_unmeasured = True
                 r = str(blank_meta.get("reason") or "BLANK_TILE_UNMEASURED")
                 if r not in det_unmeasured_reasons:
                     det_unmeasured_reasons.append(r)
+            if fixture == "populated" and icon_meta.get("status") == "UNMEASURED":
+                any_detector_unmeasured = True
+                if "ICON_GEOMETRY_UNMEASURED" not in det_unmeasured_reasons:
+                    det_unmeasured_reasons.append("ICON_GEOMETRY_UNMEASURED")
             for df in det_findings:
                 findings.append({
                     "ruleId": df.code,

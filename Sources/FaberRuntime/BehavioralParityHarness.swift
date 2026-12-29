@@ -277,6 +277,7 @@ public struct RealContractObservationRecord: Codable, Equatable, Sendable {
     public let observation: BehavioralParityObservation
     public let beforeValue: String?
     public let afterValue: String?
+    public let transitionKind: String?
     public let transitionSteps: Int
 
     public init(
@@ -287,6 +288,7 @@ public struct RealContractObservationRecord: Codable, Equatable, Sendable {
         observation: BehavioralParityObservation,
         beforeValue: String? = nil,
         afterValue: String? = nil,
+        transitionKind: String? = nil,
         transitionSteps: Int = 0
     ) {
         self.contractId = contractId
@@ -296,6 +298,7 @@ public struct RealContractObservationRecord: Codable, Equatable, Sendable {
         self.observation = observation
         self.beforeValue = beforeValue
         self.afterValue = afterValue
+        self.transitionKind = transitionKind
         self.transitionSteps = transitionSteps
     }
 
@@ -315,6 +318,7 @@ public struct RealContractEvaluationEntry: Codable, Equatable, Sendable {
     public let sharedInvariants: [String]
     public let oracleClassMatched: Bool
     public let hasStateTransition: Bool
+    public let invariantMatched: Bool
     public let verdict: BehavioralParityVerdict
     public let trace: BehavioralParityEvalTrace
 }
@@ -322,7 +326,10 @@ public struct RealContractEvaluationEntry: Codable, Equatable, Sendable {
 public struct RealContractEvaluationReport: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public let mode: String
+    public let coverageStatus: String
     public let verifiedForProduction: Bool
+    public let requiredContractCount: Int
+    public let coveredContractCount: Int
     public let evaluatedCount: Int
     public let passedCount: Int
     public let failedCount: Int
@@ -870,19 +877,72 @@ public enum BehavioralParityHarness {
         }
     }
 
+    private static func matchesContractInvariant(_ record: RealContractObservationRecord) -> (ok: Bool, reason: String) {
+        let kind = (record.transitionKind ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let before = (record.beforeValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let after = (record.afterValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch record.contractId {
+        case "selection-preservation":
+            let allowedKinds: Set<String> = ["filter", "sort", "update", "reorder", "live_update"]
+            guard allowedKinds.contains(kind), !before.isEmpty, !before.hasSuffix(":none"), !after.isEmpty, before == after else {
+                return (false, "selection-preservation requires a non-empty selection surviving a filter/sort/update/reorder transition (beforeValue == afterValue != none).")
+            }
+            return (true, "")
+        case "reopening-persisted-state":
+            let allowedKinds: Set<String> = ["reopen", "relaunch", "restart"]
+            guard allowedKinds.contains(kind), !before.isEmpty, before == after, record.observation.sourceClass == .durableReadback || record.observation.independentSourceClass == .durableReadback else {
+                return (false, "reopening-persisted-state requires matching durable readback across a reopen/relaunch/restart transition.")
+            }
+            return (true, "")
+        case "destructive-action-cancellation":
+            let allowedKinds: Set<String> = ["cancel", "dismiss", "escape"]
+            guard allowedKinds.contains(kind), !before.isEmpty, before == after else {
+                return (false, "destructive-action-cancellation requires beforeValue == afterValue across a cancel/dismiss/escape transition.")
+            }
+            return (true, "")
+        case "undo-and-redo":
+            guard ["undo_redo", "edit_undo_redo"].contains(kind), !before.isEmpty, before == after else {
+                return (false, "undo-and-redo requires matching content digest across an undo_redo transition.")
+            }
+            return (true, "")
+        case "back-navigation-restores-context":
+            guard ["back", "pop"].contains(kind), !before.isEmpty, before == after else {
+                return (false, "back-navigation-restores-context requires restored prior context across a back/pop transition.")
+            }
+            return (true, "")
+        case "draft-preservation":
+            guard ["switch_route", "navigate_return", "ime_compose"].contains(kind), !before.isEmpty, before == after else {
+                return (false, "draft-preservation requires unchanged draft text across switch_route/navigate_return/ime_compose.")
+            }
+            return (true, "")
+        default:
+            if !kind.isEmpty && record.hasStateTransition {
+                return (true, "")
+            }
+            if record.hasStateTransition {
+                return (true, "")
+            }
+            return (false, "Observation lacks a verified contract transition.")
+        }
+    }
+
     /// Evaluates real-app journey observations (from live `inspect`/`act` or native audit transcripts)
     /// against parsed `guidelines/crosswalk.yaml` `BehavioralContract` invariants.
-    /// Production certification requires oracle-class match, verified state transitions, and >= 2 platforms.
+    /// Requires oracle-class match, contract-specific invariant transition, distinct >= 2 platforms per contract,
+    /// and (when `requireAllContracts == true`) full coverage of all crosswalk contracts.
     public static func evaluateRealContractObservations(
         contracts: [BehavioralContract],
         observations: [RealContractObservationRecord],
-        nowTs: UInt64
+        nowTs: UInt64,
+        requireAllContracts: Bool = false
     ) -> RealContractEvaluationReport {
         let byID = Dictionary(uniqueKeysWithValues: contracts.map { ($0.id, $0) })
         var entries: [RealContractEvaluationEntry] = []
         var unknownIDs: Set<String> = []
         var missingRequirements: Set<String> = []
         var platformsCovered: Set<String> = []
+        var platformsByContract: [String: Set<String>] = [:]
+        var distinctSeqByContractPlatform: [String: Set<String>] = [:]
         var passed = 0
         var failed = 0
         var inconclusive = 0
@@ -901,6 +961,7 @@ public enum BehavioralParityHarness {
                     sharedInvariants: [],
                     oracleClassMatched: false,
                     hasStateTransition: record.hasStateTransition,
+                    invariantMatched: false,
                     verdict: .inconclusive,
                     trace: BehavioralParityEvalTrace(
                         primaryAcceptCode: 0,
@@ -922,7 +983,14 @@ public enum BehavioralParityHarness {
                 sourceClass: record.observation.sourceClass,
                 independentSourceClass: record.observation.independentSourceClass
             )
-            let transitioned = record.hasStateTransition
+            let invCheck = matchesContractInvariant(record)
+            let transitioned = record.hasStateTransition || invCheck.ok
+
+            // Detect duplicated observation payloads across platforms (same seq+actionFence+value cannot impersonate distinct captures)
+            let dupKey = "\(record.contractId)|\(record.observation.seq)|\(record.observation.actionFence)|\(record.observation.observedValue ?? "")"
+            let seenPlats = distinctSeqByContractPlatform[dupKey, default: []]
+            let isDuplicatedAcrossPlatforms = !seenPlats.isEmpty && !seenPlats.contains(record.platform.rawValue)
+            distinctSeqByContractPlatform[dupKey, default: []].insert(record.platform.rawValue)
 
             var (verdict, trace) = evaluateObservation(
                 record.observation,
@@ -932,7 +1000,21 @@ public enum BehavioralParityHarness {
                 nowTs: nowTs
             )
 
-            if !oracleMatched {
+            if isDuplicatedAcrossPlatforms {
+                verdict = .inconclusive
+                missingRequirements.insert("DUPLICATED_OBSERVATION")
+                trace = BehavioralParityEvalTrace(
+                    primaryAcceptCode: trace.primaryAcceptCode,
+                    independentAcceptCode: trace.independentAcceptCode,
+                    freshnessCode: trace.freshnessCode,
+                    reconcileCode: trace.reconcileCode,
+                    retryVerdictCode: trace.retryVerdictCode,
+                    untrustedPostureEchoRejected: trace.untrustedPostureEchoRejected,
+                    liveFlowLayoutCheckPassed: trace.liveFlowLayoutCheckPassed,
+                    observerDisagreement: trace.observerDisagreement,
+                    reason: "Duplicated observation (identical seq/actionFence/value) reused across platforms; supply distinct per-platform captures."
+                )
+            } else if !oracleMatched {
                 verdict = .inconclusive
                 missingRequirements.insert("ORACLE_CLASS_MISMATCH")
                 trace = BehavioralParityEvalTrace(
@@ -946,9 +1028,9 @@ public enum BehavioralParityHarness {
                     observerDisagreement: trace.observerDisagreement,
                     reason: "Observation source classes (\(record.observation.sourceClass.rawValue), \(record.observation.independentSourceClass.rawValue)) do not satisfy contract oracle '\(contract.oracleVerification)'."
                 )
-            } else if !transitioned {
+            } else if !invCheck.ok {
                 verdict = .inconclusive
-                missingRequirements.insert("MISSING_STATE_TRANSITION")
+                missingRequirements.insert("INVARIANT_EVIDENCE_MISSING")
                 trace = BehavioralParityEvalTrace(
                     primaryAcceptCode: trace.primaryAcceptCode,
                     independentAcceptCode: trace.independentAcceptCode,
@@ -958,8 +1040,12 @@ public enum BehavioralParityHarness {
                     untrustedPostureEchoRejected: trace.untrustedPostureEchoRejected,
                     liveFlowLayoutCheckPassed: trace.liveFlowLayoutCheckPassed,
                     observerDisagreement: trace.observerDisagreement,
-                    reason: "Observation lacks a verified state transition (supply distinct beforeValue/afterValue or transitionSteps >= 2)."
+                    reason: invCheck.reason
                 )
+            }
+
+            if verdict == .pass {
+                platformsByContract[contract.id, default: []].insert(record.platform.rawValue)
             }
 
             switch verdict {
@@ -975,6 +1061,7 @@ public enum BehavioralParityHarness {
                 sharedInvariants: contract.sharedInvariants,
                 oracleClassMatched: oracleMatched,
                 hasStateTransition: transitioned,
+                invariantMatched: invCheck.ok,
                 verdict: verdict,
                 trace: trace
             ))
@@ -985,6 +1072,21 @@ public enum BehavioralParityHarness {
         }
         if platformsCovered.count < 2 {
             missingRequirements.insert("SINGLE_PLATFORM_ONLY")
+        }
+        let coveredContractIDs = Set(entries.map(\.contractId)).intersection(Set(byID.keys))
+        for cid in coveredContractIDs where (platformsByContract[cid]?.count ?? 0) < 2 {
+            missingRequirements.insert("SINGLE_PLATFORM_ONLY")
+        }
+        let coverageStatus: String
+        if !contracts.isEmpty && coveredContractIDs.count == contracts.count {
+            coverageStatus = "FULL"
+        } else if !coveredContractIDs.isEmpty {
+            coverageStatus = "PARTIAL"
+        } else {
+            coverageStatus = "UNVERIFIED"
+        }
+        if requireAllContracts && coverageStatus != "FULL" {
+            missingRequirements.insert("PARTIAL_CONTRACT_COVERAGE")
         }
 
         let verified = !contracts.isEmpty
@@ -999,7 +1101,10 @@ public enum BehavioralParityHarness {
         return RealContractEvaluationReport(
             schemaVersion: 1,
             mode: "REAL_OBSERVATION",
+            coverageStatus: coverageStatus,
             verifiedForProduction: verified,
+            requiredContractCount: contracts.count,
+            coveredContractCount: coveredContractIDs.count,
             evaluatedCount: entries.count,
             passedCount: passed,
             failedCount: failed,
@@ -1008,6 +1113,25 @@ public enum BehavioralParityHarness {
             missingRequirements: missingRequirements.sorted(),
             unknownContractIds: unknownIDs.sorted(),
             entries: entries
+        )
+    }
+
+    public static func evaluateRealObservationsFile(
+        at url: URL,
+        contracts: [BehavioralContract],
+        requireAllContracts: Bool = false
+    ) throws -> RealContractEvaluationReport {
+        struct Envelope: Decodable {
+            let nowTs: UInt64
+            let observations: [RealContractObservationRecord]
+        }
+        let data = try Data(contentsOf: url)
+        let decoded = try JSONDecoder().decode(Envelope.self, from: data)
+        return evaluateRealContractObservations(
+            contracts: contracts,
+            observations: decoded.observations,
+            nowTs: decoded.nowTs,
+            requireAllContracts: requireAllContracts
         )
     }
 }

@@ -43,15 +43,16 @@ LABEL_ROLES = frozenset({
 })
 
 SIDEBAR_CONTAINER_ROLES = frozenset({
-    "sidebar", "navigation", "nav", "list", "tree", "outline", "complementary",
-    "aside", "pane", "region", "axoutline", "axlist", "axscrollarea", "axgroup",
+    "sidebar", "navigation", "nav", "list", "tree", "outline", "axoutline", "axlist",
 })
 
 EMPTY_STATE_KEYWORDS = (
     "no items", "no results", "nothing here", "nothing selected",
     "no selection", "no tracks", "no files", "no notes", "no matches",
-    "暂无", "无内容", "未选择", "没有内容", "没有结果", "为空",
+    "暂无", "无内容", "未选择", "没有内容", "没有结果",
 )
+EMPTY_STATE_ID_TOKEN_RE = re.compile(r"(?:^|[._-])(?:empty[-_]?state|contentunavailable|empty)$", re.IGNORECASE)
+NOT_EMPTY_GUARD_RE = re.compile(r"不能为空|不得为空|不可为空|non[-_]?empty|not\s+empty", re.IGNORECASE)
 
 DISMISS_PRIMARY_LABELS = frozenset({
     "done", "close", "cancel", "finish", "ok", "save", "apply",
@@ -281,22 +282,23 @@ def _filter_visible_nodes(
     for item, item_id, _ in all_items:
         by_id.setdefault(item_id, item)
 
-    # Propagate hidden status across flat parentRef links independent of order.
-    for item, item_id, _ in all_items:
-        cur_pref = str(item.get("parentRef") or item.get("parent_ref") or item.get("parentId") or "").strip()
-        seen = {item_id}
-        while cur_pref and cur_pref not in seen:
-            seen.add(cur_pref)
-            parent = by_id.get(cur_pref)
-            if cur_pref in hidden or (parent and (parent.get("visible") is False or parent.get("hidden") is True)):
-                hidden.add(item_id)
-                break
-            cur_pref = str(
-                (parent or {}).get("parentRef")
-                or (parent or {}).get("parent_ref")
-                or (parent or {}).get("parentId")
-                or ""
+    # Propagate hidden status across flat parentRef/containerId/rowGroup links to a fixed point.
+    changed = True
+    while changed:
+        changed = False
+        for item, item_id, resolved_parent in all_items:
+            if item_id in hidden:
+                continue
+            parent_ref = str(
+                item.get("parentRef") or item.get("parent_ref")
+                or item.get("parentId") or item.get("containerId")
+                or item.get("rowGroup") or item.get("row_group")
+                or resolved_parent or ""
             ).strip()
+            parent = by_id.get(parent_ref)
+            if parent_ref in hidden or (parent and (parent.get("visible") is False or parent.get("hidden") is True)):
+                hidden.add(item_id)
+                changed = True
 
     visible: List[Dict[str, Any]] = []
     for item, item_id, resolved_parent in all_items:
@@ -460,7 +462,7 @@ def detect_floating_sidebar(
         nid = node["_faber_id"]
         is_sidebar_like = (
             role in SIDEBAR_CONTAINER_ROLES
-            or any(tok in nid.lower() for tok in ("sidebar", "pane", "workspace"))
+            or "sidebar" in nid.lower()
         )
         if not is_sidebar_like:
             continue
@@ -507,17 +509,20 @@ def detect_floating_sidebar(
 
 def _is_empty_state_node(node: Dict[str, Any]) -> bool:
     role = str(node.get("role") or node.get("tag") or "").strip().lower()
-    nid = str(node.get("_faber_id") or "").lower()
-    if any(tok in nid for tok in ("empty-state", "emptystate", "contentunavailable", ".empty")):
+    nid = str(node.get("_faber_id") or "").strip()
+    if EMPTY_STATE_ID_TOKEN_RE.search(nid):
         return True
     if role in ("contentunavailableview", "empty-state"):
         return True
     combined = " ".join(
         str(node.get(k) or "") for k in ("name", "title", "label", "text", "description")
-    ).strip().lower()
-    if not combined:
+    ).strip()
+    if not combined or NOT_EMPTY_GUARD_RE.search(combined):
         return False
-    return any(kw in combined for kw in EMPTY_STATE_KEYWORDS)
+    lowered = combined.lower()
+    if "为空" in lowered:
+        return True
+    return any(kw in lowered for kw in EMPTY_STATE_KEYWORDS)
 
 
 def detect_duplicate_empty_state(
@@ -533,19 +538,27 @@ def detect_duplicate_empty_state(
     def _pane_ancestor(node: Dict[str, Any]) -> str:
         cur = node
         seen: Set[str] = set()
-        pane_id = node["_faber_id"]
         while cur and cur["_faber_id"] not in seen:
             seen.add(cur["_faber_id"])
             pref = cur["_faber_parent"]
             if pref in ("__root__", "") or pref not in by_id:
-                return pane_id
+                return cur["_faber_id"]
             parent = by_id[pref]
             prole = str(parent.get("role") or parent.get("tag") or "").lower()
-            if prole in ("window", "axwindow", "axsplitgroup", "splitview", "application", "main", "body", "document"):
-                return cur["_faber_id"]
-            pane_id = parent["_faber_id"]
+            if prole in ("window", "axwindow", "axsplitgroup", "splitview", "application", "body", "document"):
+                # Collapse sibling heading/paragraph nodes sitting directly under the window/document
+                # unless `cur` is itself a pane/group container.
+                crole = str(cur.get("role") or cur.get("tag") or "").lower()
+                if crole in ("group", "axgroup", "region", "complementary", "aside", "sidebar", "main", "section", "pane", "axscrollarea"):
+                    return cur["_faber_id"]
+                return parent["_faber_id"]
+            if prole == "main":
+                crole = str(cur.get("role") or cur.get("tag") or "").lower()
+                if crole in ("group", "axgroup", "region", "section", "pane", "complementary", "aside"):
+                    return cur["_faber_id"]
+                return parent["_faber_id"]
             cur = parent
-        return pane_id
+        return node["_faber_id"]
 
     empty_by_pane: Dict[str, List[Dict[str, Any]]] = {}
     for node in visible:
@@ -576,11 +589,17 @@ def detect_duplicate_empty_state(
     }
 
 
-def _collect_dismiss_actions(payload: Dict[str, Any], viewport_width: float) -> Dict[str, Tuple[str, float]]:
-    actions: Dict[str, Tuple[str, float]] = {}
+def _collect_dismiss_actions(
+    payload: Dict[str, Any],
+    viewport_width: float,
+    *,
+    hidden_ids: Optional[Set[str]] = None,
+) -> Tuple[Dict[str, Tuple[str, str, float]], Dict[str, List[Tuple[str, float]]]]:
+    by_id: Dict[str, Tuple[str, str, float]] = {}
+    by_label: Dict[str, List[Tuple[str, float]]] = {}
     if viewport_width <= 0:
-        return actions
-    for node in _filter_visible_nodes(payload):
+        return by_id, by_label
+    for node in _filter_visible_nodes(payload, hidden_ids=hidden_ids):
         role = str(node.get("role") or node.get("tag") or "").strip().lower()
         if role not in ("button", "axbutton", "link", "axlink"):
             continue
@@ -594,8 +613,11 @@ def _collect_dismiss_actions(payload: Dict[str, Any], viewport_width: float) -> 
         if rect is None:
             continue
         norm_x = rect.mid_x / viewport_width
-        actions[label] = (node["_faber_id"], norm_x)
-    return actions
+        elem_id = node["_faber_id"]
+        if elem_id and not re.fullmatch(r"(?:__root__/\d+|@?(?:e|ref|ax)[-_]?\d+)", elem_id, re.IGNORECASE):
+            by_id[elem_id] = (elem_id, label, norm_x)
+        by_label.setdefault(label, []).append((elem_id, norm_x))
+    return by_id, by_label
 
 
 def detect_jumping_action(
@@ -605,6 +627,8 @@ def detect_jumping_action(
     cell_id: str = "",
     left_threshold: float = 0.35,
     right_threshold: float = 0.65,
+    empty_hidden_ids: Optional[Set[str]] = None,
+    populated_hidden_ids: Optional[Set[str]] = None,
 ) -> Tuple[List[GraderFinding], Dict[str, Any]]:
     """Flag dismiss/primary action buttons teleporting between opposite horizontal regions (empty vs populated)."""
     def _vp_width(doc: Dict[str, Any]) -> float:
@@ -618,13 +642,27 @@ def detect_jumping_action(
     if empty_w <= 0 or pop_w <= 0:
         return [], {"status": "UNMEASURED", "reason": "VIEWPORT_MISSING", "actionsChecked": 0}
 
-    empty_actions = _collect_dismiss_actions(empty_payload, empty_w)
-    pop_actions = _collect_dismiss_actions(populated_payload, pop_w)
-    shared = sorted(set(empty_actions) & set(pop_actions))
+    empty_by_id, empty_by_label = _collect_dismiss_actions(empty_payload, empty_w, hidden_ids=empty_hidden_ids)
+    pop_by_id, pop_by_label = _collect_dismiss_actions(populated_payload, pop_w, hidden_ids=populated_hidden_ids)
+
+    pairs: List[Tuple[str, str, float, str, float]] = []
+    paired_labels: Set[str] = set()
+    # Pair by stable element ID first
+    for eid in sorted(set(empty_by_id) & set(pop_by_id)):
+        _, label, ex = empty_by_id[eid]
+        _, _, px = pop_by_id[eid]
+        pairs.append((label, eid, ex, eid, px))
+        paired_labels.add(label)
+
+    # Fall back to label ONLY when unique in both states
+    for label in sorted((set(empty_by_label) & set(pop_by_label)) - paired_labels):
+        if len(empty_by_label[label]) == 1 and len(pop_by_label[label]) == 1:
+            e_id, ex = empty_by_label[label][0]
+            p_id, px = pop_by_label[label][0]
+            pairs.append((label, e_id, ex, p_id, px))
+
     findings: List[GraderFinding] = []
-    for label in shared:
-        empty_id, ex = empty_actions[label]
-        pop_id, px = pop_actions[label]
+    for label, empty_id, ex, pop_id, px in pairs:
         jumped = (ex < left_threshold and px > right_threshold) or (ex > right_threshold and px < left_threshold)
         if jumped:
             findings.append(GraderFinding(
@@ -648,8 +686,8 @@ def detect_jumping_action(
             ))
 
     return findings, {
-        "status": "FAIL" if findings else ("PASS" if shared else "SKIPPED"),
-        "actionsChecked": len(shared),
+        "status": "FAIL" if findings else ("PASS" if pairs else "SKIPPED"),
+        "actionsChecked": len(pairs),
     }
 
 

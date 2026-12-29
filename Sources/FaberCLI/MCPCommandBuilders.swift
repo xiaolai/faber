@@ -56,7 +56,12 @@ extension MCPServer {
                         hint: "Omit id/target and manifest for global smoke gates, or omit those flags to smoke a specific target."
                     )
                 }
-                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity))
+                return .target(.smokeMatrix(
+                    parity: parity,
+                    faultMatrix: faultMatrix,
+                    behavioralParity: behavioralParity,
+                    observationsPath: MCPTransport.nonEmptyString(arguments["observations"])
+                ))
             }
             guard let target = suppliedTarget, let path = suppliedManifest else {
                 throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest, or set parity/faultMatrix/behavioralParity to true.")

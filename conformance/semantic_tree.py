@@ -25,7 +25,7 @@ else:
     from .yaml_compat import loads_yaml
 
 SCHEMA_VERSION = "1.0"
-CANONICAL_STATES = ("selected", "disabled", "expanded", "checked")
+CANONICAL_STATES = ("selected", "disabled", "expanded", "checked", "unknown")
 
 ROLE_ALIASES: Dict[str, str] = {
     "axapplication": "application",
@@ -169,6 +169,8 @@ def _extract_state(node: Dict[str, Any]) -> List[str]:
     toggle_val = str(node.get("toggleState") if node.get("toggleState") is not None else node.get("toggle_state") or "").strip().lower()
     if toggle_val in ("on", "true", "1", "mixed"):
         states.add("checked")
+    elif toggle_val == "unknown":
+        states.add("unknown")
 
     return [s for s in CANONICAL_STATES if s in states]
 

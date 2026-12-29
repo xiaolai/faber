@@ -37,7 +37,10 @@ public struct NativeAuditResult: Codable, Equatable, Sendable {
     public let cellsMeasured: Int
 
     public var isMeasured: Bool {
-        (status == "PASS" || status == "FAIL") && cellsMeasured > 0
+        (status == "PASS" || status == "FAIL")
+            && cellsMeasured > 0
+            && axeStatus == "MEASURED"
+            && detectorsStatus == "MEASURED"
     }
 
     public init(

@@ -10,7 +10,7 @@ enum TargetVerb: Equatable, Sendable {
     case overlay(ConsoleOperation, ConsoleOverlayRequest)
     case input(PreviewInputRequest)
     case smoke(id: String, manifest: String)
-    case smokeMatrix(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false)
+    case smokeMatrix(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false, observationsPath: String? = nil)
     case list(json: Bool)
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
             device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
@@ -36,8 +36,8 @@ extension OrthogonalCommands {
             }
         case .smoke(let id, let path):
             return try WorkbenchSmoke.live.output(id: id, path: path)
-        case .smokeMatrix(let parity, let faultMatrix, let behavioralParity):
-            return try SmokeFaultMatrix.output(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity)
+        case .smokeMatrix(let parity, let faultMatrix, let behavioralParity, let observationsPath):
+            return try SmokeFaultMatrix.output(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity, observationsPath: observationsPath)
         case .list(let json):
             if FaberDaemonClient.controlMode() == "daemon" {
                 let result = try daemonCallResult(method: "session.list", params: [:])
@@ -279,6 +279,7 @@ extension CLIParser {
         var parity = false
         var faultMatrix = false
         var behavioralParity = false
+        var observationsPath: String?
         var i = 1
         while i < args.count {
             let arg = args[i]
@@ -291,6 +292,8 @@ extension CLIParser {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'target'.")
             }
             switch flag {
+            case "--observations" where verb == "smoke":
+                observationsPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--device" where verb == "up":
                 device = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--bundle-id" where verb == "up":
@@ -335,9 +338,9 @@ extension CLIParser {
         case "smoke":
             if parity || faultMatrix || behavioralParity {
                 guard id == nil, manifestPath == nil, url == nil, width == nil, height == nil, theme == nil, route == nil else {
-                    throw CLIError.usage("Usage: faber smoke [--parity] [--fault-matrix] [--behavioral-parity] --json")
+                    throw CLIError.usage("Usage: faber smoke [--parity] [--fault-matrix] [--behavioral-parity] [--observations <file.json>] --json")
                 }
-                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity))
+                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity, observationsPath: observationsPath))
             }
             guard let id, let manifestPath, url == nil, width == nil, height == nil, theme == nil, route == nil else {
                 throw CLIError.usage("Usage: faber target smoke --id <target> --manifest <faber.yaml> --json")

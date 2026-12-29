@@ -768,3 +768,216 @@ struct HostView: View {
     )
     assert not any(f.rule_id == "SWIFT-SHEET-FRAME" for f in ios_findings)
     assert not any(f.rule_id == "SWIFT-ICON-BUTTON-HELP" for f in ios_findings)
+
+
+def test_round2_codex_and_octavian_regressions(tmp_path: Path) -> None:
+    from conformance.analyzers.swift_ast import analyze_swift, extract_swift_view_structs
+
+    # 1. toggleState "unknown" MUST survive normalization and diff against "off"
+    off_tree = semantic_tree.normalize_semantic_tree(
+        {"nodes": [{"role": "AXCheckBox", "nativeId": "cb1", "toggleState": "off"}]},
+        platform="macos",
+    )
+    unk_tree = semantic_tree.normalize_semantic_tree(
+        {"nodes": [{"role": "AXCheckBox", "nativeId": "cb1", "toggleState": "unknown"}]},
+        platform="macos",
+    )
+    assert unk_tree["children"][0]["state"] == ["unknown"]
+    assert not semantic_tree.diff_semantic_trees(off_tree, unk_tree)["matched"]
+
+    # 2. webDesktop route config resolves `/inbox` and ready selector from matched web target ID
+    web_dir = tmp_path / "app-web"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<html><body><main>ok</main></body></html>", encoding="utf-8")
+    (tmp_path / "faber.yaml").write_text(
+        """
+version: 1
+targets:
+  webDesktop:
+    platform: web
+    serve:
+      argv: ["__faber_static__", "app-web"]
+routes:
+  inbox:
+    webDesktop:
+      open: "/inbox"
+      ready: "#inbox-ready"
+""",
+        encoding="utf-8",
+    )
+    cfg = native_web_audit._load_web_config(tmp_path)
+    assert cfg["routePaths"]["inbox"] == "/inbox"
+    assert cfg["readySelectors"]["inbox"] == "#inbox-ready"
+
+    # 3. HTTP 404 sets detectorsStatus="UNMEASURED"; populated icon UNMEASURED prevents overall PASS
+    ready_caps = {
+        "nodeAvailable": True, "playwrightModule": "playwright",
+        "chromiumExecutable": "/fake/chromium", "axeMode": "axe-core",
+        "axePath": "/fake/axe.min.js", "status": "READY", "reason": None, "remediation": None,
+    }
+
+    def _fake_node_write(raw_cells: list[dict[str, object]]):
+        def _fake_run(cmd, env=None, capture_output=True, text=True, timeout=120, check=False):
+            cfg_obj = json.loads(Path(cmd[2]).read_text(encoding="utf-8"))
+            Path(cfg_obj["resultPath"]).write_text(json.dumps({"cells": raw_cells}), encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        return _fake_run
+
+    with mock.patch.object(native_web_audit, "probe_node_playwright_capabilities", return_value=ready_caps), \
+         mock.patch.object(native_web_audit.subprocess, "run", side_effect=_fake_node_write([{
+             "cellId": "inbox-populated-light-en", "route": "inbox", "fixture": "populated",
+             "theme": "light", "locale": "en", "url": "http://127.0.0.1:1/inbox",
+             "navHttpStatus": 404, "navError": "HTTP 404", "ariaSnapshot": None, "ariaError": None,
+             "screenshotPath": None, "dom": None, "axeStatus": "UNMEASURED", "axeViolations": [], "pageErrors": [],
+         }])):
+        r404 = native_web_audit.run_web_native_audit(tmp_path, fixtures=["populated"], themes=["light"], locales=["en"])
+    assert r404["detectorsStatus"] == "UNMEASURED"
+
+    tex = _make_textured_png(tmp_path / "tex2.png")
+    with mock.patch.object(native_web_audit, "probe_node_playwright_capabilities", return_value=ready_caps), \
+         mock.patch.object(native_web_audit.subprocess, "run", side_effect=_fake_node_write([{
+             "cellId": "inbox-populated-light-en", "route": "inbox", "fixture": "populated",
+             "theme": "light", "locale": "en", "url": "http://127.0.0.1:1/inbox",
+             "navHttpStatus": 200, "ariaSnapshot": "- main:\n  - heading \"Inbox\"", "ariaError": None,
+             "screenshotPath": str(tex),
+             "dom": {
+                 "elements": [{"id": "solo", "role": "img", "rect": {"x": 0, "y": 0, "width": 24, "height": 24}}],
+                 "contentRegions": [], "viewport": {"x": 0, "y": 0, "width": 800, "height": 600}, "devicePixelRatio": 1,
+             },
+             "axeStatus": "MEASURED", "axeViolations": [], "pageErrors": [],
+         }])):
+        r_ico = native_web_audit.run_web_native_audit(tmp_path, fixtures=["populated"], themes=["light"], locales=["en"], update_snapshots=True)
+    assert r_ico["detectorsStatus"] == "UNMEASURED"
+    assert r_ico["status"] == "UNMEASURED"
+
+    # 4. Octavian live detector refinements
+    # 4a. Centered ContentUnavailableView AXGroup is NOT flagged as VIS-FLOATING-SIDEBAR
+    centered_empty_group = {
+        "elements": [{
+            "id": "welcome-pane", "role": "AXGroup", "rect": {"x": 0, "y": 0, "width": 600, "height": 700},
+            "children": [{"id": "msg", "role": "text", "rect": {"x": 150, "y": 320, "width": 300, "height": 40}}],
+        }]
+    }
+    assert live_visual_detectors.detect_floating_sidebar(centered_empty_group)[1]["status"] == "SKIPPED"
+
+    # 4b. Heading + paragraph under single <main> collapses to 1 pane; btn.emptyTrash and 不能为空 excluded
+    single_main_empty = {
+        "elements": [{
+            "id": "main", "role": "main",
+            "children": [
+                {"id": "h", "role": "h2", "name": "No results"},
+                {"id": "p", "role": "p", "name": "Nothing here yet"},
+                {"id": "btn.emptyTrash", "role": "button", "name": "清空废纸篓"},
+                {"id": "err", "role": "text", "name": "名称不能为空"},
+            ],
+        }]
+    }
+    _, dm = live_visual_detectors.detect_duplicate_empty_state(single_main_empty)
+    assert dm["status"] == "PASS"
+    assert dm["emptyPaneCount"] == 1
+
+    # 4c. VIS-JUMPING-ACTION pairs by stable element_id and ignores hidden grandchildren
+    empty_pair = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [
+            {"id": "sheet-done", "role": "button", "name": "Done", "rect": {"x": 40, "y": 20, "width": 80, "height": 32}},
+            {"id": "other-cancel", "role": "button", "name": "Done", "rect": {"x": 850, "y": 20, "width": 80, "height": 32}},
+        ],
+    }
+    pop_pair = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [
+            {"id": "sheet-done", "role": "button", "name": "Done", "rect": {"x": 860, "y": 20, "width": 80, "height": 32}},
+            {"id": "hidden-root", "role": "group", "visible": False, "children": [
+                {"id": "hidden-mid", "role": "group", "children": [
+                    {"id": "hidden-leaf", "role": "button", "name": "Settings", "rect": {"x": 10, "y": 10, "width": 60, "height": 30}}
+                ]}
+            ]},
+        ],
+    }
+    jf, _ = live_visual_detectors.detect_jumping_action(empty_pair, pop_pair)
+    assert len(jf) == 1 and jf[0].element_id == "sheet-done"
+    zh_f, _ = live_visual_detectors.detect_untranslated_zh(pop_pair, locale="zh-Hans")
+    assert {f.metrics["text"] for f in zh_f} == {"Done"}  # visible Done caught; hidden grandchild Settings excluded
+
+    # 5. Octavian SwiftUI AST refinements
+    child_src = """
+import SwiftUI
+struct SubElementOnlySheet: View {
+    var body: some View {
+        VStack {
+            Image(systemName: "gear").frame(width: 24, height: 24)
+            ScrollView { Text("Body") }
+        }
+    }
+}
+struct GroupedChildSection: View {
+    var body: some View {
+        Form { Text("Row") }.formStyle(.grouped)
+    }
+}
+"""
+    mviews = extract_swift_view_structs(child_src, platform="macos")
+    host_src = """
+import SwiftUI
+struct HostA: View {
+    @State var show = false
+    @State var mode = 0
+    @State var items: [String] = []
+    var body: some View {
+        VStack {
+            ScrollView {
+                GroupedChildSection()
+            }
+            .sheet(isPresented: $show) {
+                GroupedChildSection()
+            }
+            Picker("Mode", selection: $mode) {
+                Text("Only if urgent").tag(0)
+                Text("Normal").tag(1)
+            }
+            .pickerStyle(.segmented)
+            if items.count >= 2 {
+                let _ = 1
+            }
+            Picker("Unguarded", selection: $mode) {
+                Text("A").tag(0)
+                if show { Text("B").tag(1) }
+            }
+            .pickerStyle(.segmented)
+            Button(role: .destructive) {
+                Image(systemName: "trash")
+            } label: {
+                Text("Delete")
+            }
+            Button {
+            } label: {
+                Image(systemName: "star")
+            }
+            .overlay {
+                Color.clear
+            }
+            #if os(macOS)
+            .help("Favorite")
+            #endif
+        }
+        .sheet(isPresented: $show) {
+            SubElementOnlySheet()
+        }
+        .frame(minHeight: 500)
+    }
+}
+"""
+    swift_f = analyze_swift(tmp_path / "HostA.swift", host_src, platform="macos", mask_platform_branches=True, module_views=mviews)
+    # .frame(minHeight: 500) on HOST must NOT mask SubElementOnlySheet; sub-element Image .frame(width:24,height:24) must NOT mask it either
+    sheet_hits = [f for f in swift_f if f.rule_id == "SWIFT-SHEET-FRAME"]
+    assert any("SubElementOnlySheet" in f.message for f in sheet_hits)
+    # ScrollView { GroupedChildSection() } MUST fire; modal .sheet { GroupedChildSection() } inside ScrollView MUST NOT double-fire
+    nest_hits = [f for f in swift_f if f.rule_id == "SWIFT-NESTED-SCROLL-FORM"]
+    assert len(nest_hits) == 1 and "GroupedChildSection" in nest_hits[0].message
+    # "Only if urgent" string literal must NOT fire; unguarded Picker after closed `if items.count >= 2 {}` MUST fire
+    seg_hits = [f for f in swift_f if f.rule_id == "SWIFT-SEGMENTED-CONDITIONAL"]
+    assert len(seg_hits) == 1
+    # Button(role: .destructive) with Text("Delete") label and Button with .overlay{}.help("Favorite") MUST NOT fire
+    help_hits = [f for f in swift_f if f.rule_id == "SWIFT-ICON-BUTTON-HELP"]
+    assert help_hits == []

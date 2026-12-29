@@ -76,21 +76,84 @@ public enum AppleNativeAuditDriver {
     }
 
     public static func countExecutedTests(in xcodebuildOutput: String) -> Int {
-        if xcodebuildOutput.range(of: #"Test Case '.*testAccessibilityAudit(?:\(\))?\]?' (?:passed|failed)"#, options: .regularExpression) != nil {
-            return max(1, xcodebuildOutput.components(separatedBy: "testAccessibilityAudit").count - 1)
-        }
-        var maxExecuted = 0
+        // Strictly require `testAccessibilityAudit` itself to have executed; never count unrelated XCTests.
         let ns = xcodebuildOutput as NSString
-        guard let re = try? NSRegularExpression(pattern: #"Executed (\d+) tests?"#) else {
+        guard let re = try? NSRegularExpression(pattern: #"Test Case '.*testAccessibilityAudit(?:\(\))?\]?' (?:passed|failed)"#) else {
             return 0
         }
-        let matches = re.matches(in: xcodebuildOutput, range: NSRange(location: 0, length: ns.length))
-        for m in matches {
-            if let num = Int(ns.substring(with: m.range(at: 1))) {
-                maxExecuted = max(maxExecuted, num)
+        return re.numberOfMatches(in: xcodebuildOutput, range: NSRange(location: 0, length: ns.length))
+    }
+
+    public static func onlyTestingSpecifier(projectRoot: URL, uiTestFiles: [String]) -> String {
+        for rel in uiTestFiles {
+            let full = projectRoot.appendingPathComponent(rel)
+            if let src = try? String(contentsOf: full, encoding: .utf8),
+               src.contains("func testAccessibilityAudit") {
+                return "FaberAuditUITests/FaberAuditUITests/testAccessibilityAudit"
             }
         }
-        return maxExecuted
+        return "FaberAuditUITests"
+    }
+
+    public static func reconcileSnapshots(
+        _ axAttachments: [SemanticTreeDocument],
+        projectRoot: URL,
+        platform: String,
+        updateSnapshots: Bool
+    ) -> (records: [NativeAuditSnapshotRecord], updated: Bool, missingBaseline: Bool, writeError: String?, diffFindings: [UnifiedAuditFinding]) {
+        var records: [NativeAuditSnapshotRecord] = []
+        var anyUpdated = false
+        var anyMissing = false
+        var diffFindings: [UnifiedAuditFinding] = []
+        for doc in axAttachments {
+            let route = doc.route ?? "home"
+            let state = doc.state ?? "default"
+            let cellId = "\(route)-\(state)"
+            let snapURL = SemanticTreeSnapshot.snapshotURL(
+                projectRoot: projectRoot,
+                platform: platform,
+                route: route,
+                state: state
+            )
+            let yaml = SemanticTreeSnapshot.emitYAML(doc)
+            if updateSnapshots {
+                do {
+                    try FileManager.default.createDirectory(at: snapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try yaml.write(to: snapURL, atomically: true, encoding: .utf8)
+                } catch {
+                    return (records, false, anyMissing, "Failed to write snapshot '\(snapURL.path)': \(error.localizedDescription)", diffFindings)
+                }
+                anyUpdated = true
+                records.append(NativeAuditSnapshotRecord(
+                    cellId: cellId, route: route, state: state, status: "UPDATED", updated: true, path: snapURL.path
+                ))
+            } else if !FileManager.default.fileExists(atPath: snapURL.path) {
+                anyMissing = true
+                records.append(NativeAuditSnapshotRecord(
+                    cellId: cellId, route: route, state: state, status: "MISSING_BASELINE", updated: false, path: snapURL.path
+                ))
+            } else {
+                do {
+                    let baseline = try SemanticTreeSnapshot.loadYAML(from: snapURL)
+                    let diff = SemanticTreeSnapshot.diff(expected: baseline, actual: doc, ignoreBounds: true)
+                    if diff.matched {
+                        records.append(NativeAuditSnapshotRecord(
+                            cellId: cellId, route: route, state: state, status: "PASS", updated: false, path: snapURL.path
+                        ))
+                    } else {
+                        diffFindings.append(contentsOf: SemanticTreeSnapshot.toFindings(
+                            diff, cellId: cellId, snapshotPath: snapURL, source: "native-apple"
+                        ))
+                        records.append(NativeAuditSnapshotRecord(
+                            cellId: cellId, route: route, state: state, status: "FAIL", updated: false, path: snapURL.path
+                        ))
+                    }
+                } catch {
+                    return (records, anyUpdated, anyMissing, "Failed to load/diff baseline '\(snapURL.path)': \(error.localizedDescription)", diffFindings)
+                }
+            }
+        }
+        return (records, anyUpdated, anyMissing, nil, diffFindings)
     }
 
     public static func extractAXSnapshotAttachments(from output: String) -> [SemanticTreeDocument] {
@@ -382,9 +445,10 @@ public enum AppleNativeAuditDriver {
             }
             destination = "id=\(udid)"
         }
+        let onlyTesting = onlyTestingSpecifier(projectRoot: root, uiTestFiles: discovered.uiTestFiles)
         let cmd = [
             "cd \(shellQuote(remoteDir))",
-            "xcodebuild test \(containerFlag) \(shellQuote(containerName)) -scheme \(shellQuote(scheme)) -destination \(shellQuote(destination)) -only-testing:FaberAuditUITests -resultBundlePath \(shellQuote(remoteDir + "/audit.xcresult"))",
+            "xcodebuild test \(containerFlag) \(shellQuote(containerName)) -scheme \(shellQuote(scheme)) -destination \(shellQuote(destination)) -only-testing:\(shellQuote(onlyTesting)) -resultBundlePath \(shellQuote(remoteDir + "/audit.xcresult"))",
         ].joined(separator: " && ")
 
         let testRun = runRemoteCommand(host: remoteHost, command: cmd, timeout: 300)
@@ -430,8 +494,50 @@ public enum AppleNativeAuditDriver {
         }
 
         let axAttachments = extractAXSnapshotAttachments(from: combined)
-        var snapshotRecords: [NativeAuditSnapshotRecord] = []
-        var anySnapshotUpdated = false
+        var allFindings = parsedFindings
+        let preSnapshotFailure = testRun.exitCode != 0 || !parsedFindings.isEmpty
+
+        let snapReconciled = reconcileSnapshots(
+            axAttachments,
+            projectRoot: root,
+            platform: normalizedPlatform,
+            updateSnapshots: updateSnapshots
+        )
+        if let writeError = snapReconciled.writeError {
+            return NativeAuditResult(
+                platform: normalizedPlatform,
+                status: "INFRA_ERROR",
+                reason: "SNAPSHOT_WRITE_FAILED",
+                exitCode: 3,
+                detail: writeError,
+                remediation: "Check directory permissions and existing `.tree.yaml` snapshot syntax under `.faber/snapshots/\(normalizedPlatform)/`.",
+                runnerHost: remoteHost,
+                snapshots: snapReconciled.records,
+                findings: allFindings,
+                cellsMeasured: executedTests
+            )
+        }
+        allFindings.append(contentsOf: snapReconciled.diffFindings)
+
+        let hasFailure = preSnapshotFailure || !allFindings.isEmpty
+        if hasFailure {
+            return NativeAuditResult(
+                platform: normalizedPlatform,
+                status: "FAIL",
+                reason: "FINDINGS",
+                exitCode: 1,
+                detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=\(allFindings.count), snapshotsUpdated=\(snapReconciled.updated).",
+                remediation: "Resolve the measured native-apple accessibility audit or SEM-TREE-DIFF findings above.",
+                axeStatus: "MEASURED",
+                detectorsStatus: "MEASURED",
+                runnerHost: remoteHost,
+                snapshotUpdated: snapReconciled.updated,
+                snapshots: snapReconciled.records,
+                findings: allFindings,
+                cellsMeasured: executedTests
+            )
+        }
+
         if updateSnapshots && axAttachments.isEmpty {
             return NativeAuditResult(
                 platform: normalizedPlatform,
@@ -440,57 +546,43 @@ public enum AppleNativeAuditDriver {
                 exitCode: 0,
                 detail: "xcodebuild executed \(executedTests) test(s) on \(remoteHost), but emitted no FABER_AX_SNAPSHOT_JSON attachments to update snapshots.",
                 remediation: "Emit `FABER_AX_SNAPSHOT_JSON:<json>` from FaberAuditUITests to record `.faber/snapshots/\(normalizedPlatform)/**/*.tree.yaml`.",
+                axeStatus: "MEASURED",
+                detectorsStatus: "UNMEASURED",
                 runnerHost: remoteHost,
-                findings: parsedFindings,
+                findings: allFindings,
                 cellsMeasured: executedTests
             )
         }
-        for doc in axAttachments {
-            let route = doc.route ?? "home"
-            let state = doc.state ?? "default"
-            let snapURL = SemanticTreeSnapshot.snapshotURL(
-                projectRoot: root,
+
+        if snapReconciled.missingBaseline {
+            return NativeAuditResult(
                 platform: normalizedPlatform,
-                route: route,
-                state: state
+                status: "UNMEASURED",
+                reason: "SNAPSHOT_BASELINE_MISSING",
+                exitCode: 0,
+                detail: "Executed \(executedTests) remote xcodebuild test(s) on \(remoteHost), but one or more `.tree.yaml` baselines are missing.",
+                remediation: "Re-run with `--update-snapshots` to record initial `.faber/snapshots/\(normalizedPlatform)/**/*.tree.yaml` baselines.",
+                axeStatus: "MEASURED",
+                detectorsStatus: "UNMEASURED",
+                runnerHost: remoteHost,
+                snapshots: snapReconciled.records,
+                findings: allFindings,
+                cellsMeasured: executedTests
             )
-            let yaml = SemanticTreeSnapshot.emitYAML(doc)
-            if updateSnapshots {
-                try? FileManager.default.createDirectory(at: snapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? yaml.write(to: snapURL, atomically: true, encoding: .utf8)
-                anySnapshotUpdated = true
-                snapshotRecords.append(NativeAuditSnapshotRecord(
-                    cellId: "\(route)-\(state)",
-                    route: route,
-                    state: state,
-                    status: "UPDATED",
-                    updated: true,
-                    path: snapURL.path
-                ))
-            } else {
-                snapshotRecords.append(NativeAuditSnapshotRecord(
-                    cellId: "\(route)-\(state)",
-                    route: route,
-                    state: state,
-                    status: FileManager.default.fileExists(atPath: snapURL.path) ? "PASS" : "MISSING_BASELINE",
-                    updated: false,
-                    path: snapURL.path
-                ))
-            }
         }
 
-        let hasFailure = testRun.exitCode != 0 || !parsedFindings.isEmpty
         return NativeAuditResult(
             platform: normalizedPlatform,
-            status: hasFailure ? "FAIL" : "PASS",
-            reason: hasFailure ? "FINDINGS" : "OK",
-            exitCode: hasFailure ? 1 : 0,
-            detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=\(parsedFindings.count), snapshotsUpdated=\(anySnapshotUpdated).",
-            remediation: hasFailure ? "Resolve the measured native-apple accessibility audit findings above." : "",
+            status: "PASS",
+            reason: "OK",
+            exitCode: 0,
+            detail: "Executed \(executedTests) remote xcodebuild accessibility audit test(s) on \(remoteHost) (\(probeResult.summary)); findings=0, snapshotsUpdated=\(snapReconciled.updated).",
+            axeStatus: "MEASURED",
+            detectorsStatus: "MEASURED",
             runnerHost: remoteHost,
-            snapshotUpdated: anySnapshotUpdated,
-            snapshots: snapshotRecords,
-            findings: parsedFindings,
+            snapshotUpdated: snapReconciled.updated,
+            snapshots: snapReconciled.records,
+            findings: allFindings,
             cellsMeasured: executedTests
         )
     }

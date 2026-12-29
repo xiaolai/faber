@@ -594,7 +594,7 @@ def run_gate(
         if norm_platform is not None and not is_swift_file_for_platform(fpath, src, norm_platform, root=root):
             continue
         cached_swift[fpath] = src
-        swift_module_views.update(extract_swift_view_structs(src))
+        swift_module_views.update(extract_swift_view_structs(src, platform=norm_platform))
 
     for fpath in files:
         ext = fpath.suffix.lower()

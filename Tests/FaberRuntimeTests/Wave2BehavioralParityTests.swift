@@ -56,7 +56,7 @@ struct Wave2BehavioralParityTests {
         #expect(singleWebReport.mode == "REAL_OBSERVATION")
         #expect(singleWebReport.verifiedForProduction == false)
         #expect(singleWebReport.missingRequirements.contains("SINGLE_PLATFORM_ONLY"))
-        #expect(singleWebReport.missingRequirements.contains("MISSING_STATE_TRANSITION"))
+        #expect(singleWebReport.missingRequirements.contains("INVARIANT_EVIDENCE_MISSING"))
 
         // Oracle-class mismatch fails closed
         let wrongOracleObs = BehavioralParityObservation(
@@ -100,8 +100,43 @@ struct Wave2BehavioralParityTests {
         #expect(mismatchReport.verifiedForProduction == false)
         #expect(mismatchReport.missingRequirements.contains("ORACLE_CLASS_MISMATCH"))
 
-        // Multi-platform transition observations matching contract oracle certify production
-        let verifiedReport = BehavioralParityHarness.evaluateRealContractObservations(
+        // Duplicated seq/actionFence/value across platforms MUST NOT certify production
+        let dupReport = BehavioralParityHarness.evaluateRealContractObservations(
+            contracts: contracts,
+            observations: [
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .web,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
+                ),
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .macos,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
+                ),
+            ],
+            nowTs: 1000
+        )
+        #expect(dupReport.verifiedForProduction == false)
+        #expect(dupReport.missingRequirements.contains("DUPLICATED_OBSERVATION"))
+
+        // Fabricated none -> item-1 transition fails selection-preservation invariant
+        let noneToItemMac = BehavioralParityObservation(
+            identityMatch: true, buildMatch: true, seq: 21, actionFence: 10,
+            payloadValid: true, receiptValid: true, clockValid: true, expiresAt: 2000,
+            sourceClass: .accessibilityDOM, observedValue: "selected:item-1",
+            primaryStatus: .pass, independentSourceClass: .appStateProbe,
+            independentStatus: .pass, independentValue: "selected:item-1"
+        )
+        let badInvReport = BehavioralParityHarness.evaluateRealContractObservations(
             contracts: contracts,
             observations: [
                 RealContractObservationRecord(
@@ -110,25 +145,85 @@ struct Wave2BehavioralParityTests {
                     expectedValue: "selected:item-1",
                     observation: passingObs,
                     beforeValue: "selected:none",
-                    afterValue: "selected:item-1"
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
                 ),
                 RealContractObservationRecord(
                     contractId: "selection-preservation",
                     platform: .macos,
                     expectedValue: "selected:item-1",
-                    observation: passingObs,
+                    observation: noneToItemMac,
                     beforeValue: "selected:none",
-                    afterValue: "selected:item-1"
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
+                ),
+            ],
+            nowTs: 1000
+        )
+        #expect(badInvReport.verifiedForProduction == false)
+        #expect(badInvReport.missingRequirements.contains("INVARIANT_EVIDENCE_MISSING"))
+
+        // Distinct multi-platform observations with real preservation transition certify scoped run (coverageStatus=PARTIAL)
+        let verifiedReport = BehavioralParityHarness.evaluateRealContractObservations(
+            contracts: contracts,
+            observations: [
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .web,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
+                ),
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .macos,
+                    expectedValue: "selected:item-1",
+                    observation: noneToItemMac,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "sort"
                 ),
             ],
             nowTs: 1000
         )
         #expect(verifiedReport.mode == "REAL_OBSERVATION")
+        #expect(verifiedReport.coverageStatus == "PARTIAL")
         #expect(verifiedReport.verifiedForProduction == true)
         #expect(verifiedReport.passedCount == 2)
         #expect(verifiedReport.missingRequirements.isEmpty)
         #expect(verifiedReport.platformsCovered == ["macos", "web"])
         #expect(!verifiedReport.entries[0].sharedInvariants.isEmpty)
+
+        // Full certification mode rejects PARTIAL subset of 1/10 crosswalk contracts
+        let strictFullReport = BehavioralParityHarness.evaluateRealContractObservations(
+            contracts: contracts,
+            observations: [
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .web,
+                    expectedValue: "selected:item-1",
+                    observation: passingObs,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "filter"
+                ),
+                RealContractObservationRecord(
+                    contractId: "selection-preservation",
+                    platform: .macos,
+                    expectedValue: "selected:item-1",
+                    observation: noneToItemMac,
+                    beforeValue: "selected:item-1",
+                    afterValue: "selected:item-1",
+                    transitionKind: "sort"
+                ),
+            ],
+            nowTs: 1000,
+            requireAllContracts: true
+        )
+        #expect(strictFullReport.verifiedForProduction == false)
+        #expect(strictFullReport.missingRequirements.contains("PARTIAL_CONTRACT_COVERAGE"))
 
         // Unknown contract ID must fail closed
         let unknownReport = BehavioralParityHarness.evaluateRealContractObservations(
@@ -175,7 +270,45 @@ struct Wave2BehavioralParityTests {
         #expect(AppleNativeAuditDriver.selectIOSSimulatorUDID(fromSimctlJSON: Data(emptySimctl.utf8)) == nil)
 
         #expect(AppleNativeAuditDriver.countExecutedTests(in: "Executed 0 tests, with 0 failures") == 0)
-        #expect(AppleNativeAuditDriver.countExecutedTests(in: "Test Case '-[FaberAuditUITests testAccessibilityAudit]' passed (1.23 seconds).") >= 1)
+        #expect(AppleNativeAuditDriver.countExecutedTests(in: "Test Case '-[OtherSuite testUnrelated]' passed (0.10 seconds).\nExecuted 1 test, with 0 failures") == 0)
+        #expect(AppleNativeAuditDriver.countExecutedTests(in: "Test Case '-[FaberAuditUITests testAccessibilityAudit]' passed (1.23 seconds).") == 1)
+
+        // Snapshot diff detects drifted AX baseline & reports missing baseline honestly
+        let tmpProj = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-apple-snap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpProj) }
+        let baseDoc = SemanticTreeDocument(
+            platform: "macos", route: "home", state: "default",
+            children: [SemanticTreeNode(role: "button", name: "Save", id: "btn.save")]
+        )
+        let driftedDoc = SemanticTreeDocument(
+            platform: "macos", route: "home", state: "default",
+            children: [SemanticTreeNode(role: "button", name: "Apply", id: "btn.save")]
+        )
+        let missRes = AppleNativeAuditDriver.reconcileSnapshots([baseDoc], projectRoot: tmpProj, platform: "macos", updateSnapshots: false)
+        #expect(missRes.missingBaseline == true)
+        let updRes = AppleNativeAuditDriver.reconcileSnapshots([baseDoc], projectRoot: tmpProj, platform: "macos", updateSnapshots: true)
+        #expect(updRes.updated == true && updRes.writeError == nil)
+        let driftRes = AppleNativeAuditDriver.reconcileSnapshots([driftedDoc], projectRoot: tmpProj, platform: "macos", updateSnapshots: false)
+        #expect(driftRes.diffFindings.count == 1)
+        #expect(driftRes.diffFindings[0].ruleId == "SEM-TREE-DIFF")
+
+        // WebNativeAuditDriver.isMeasured requires both axeStatus and detectorsStatus == "MEASURED"
+        let incompleteWeb = NativeAuditResult(
+            platform: "web", status: "FAIL", reason: "FINDINGS", exitCode: 1,
+            detail: "missing axe", axeStatus: "UNMEASURED", detectorsStatus: "MEASURED", cellsMeasured: 2
+        )
+        #expect(incompleteWeb.isMeasured == false)
+        let incompleteDet = NativeAuditResult(
+            platform: "web", status: "PASS", reason: "OK", exitCode: 0,
+            detail: "missing pil", axeStatus: "MEASURED", detectorsStatus: "UNMEASURED", cellsMeasured: 2
+        )
+        #expect(incompleteDet.isMeasured == false)
+        let completeWeb = NativeAuditResult(
+            platform: "web", status: "PASS", reason: "OK", exitCode: 0,
+            detail: "all good", axeStatus: "MEASURED", detectorsStatus: "MEASURED", cellsMeasured: 2
+        )
+        #expect(completeWeb.isMeasured == true)
 
         let axOutput = """
         FABER_AX_SNAPSHOT_JSON:{"schemaVersion":"1.0","platform":"macos","route":"home","state":"populated-light-en","children":[{"role":"window","name":"Demo"}]}

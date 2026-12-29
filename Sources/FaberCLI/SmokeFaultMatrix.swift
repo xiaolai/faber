@@ -1,5 +1,6 @@
 import CoreGraphics
 import Darwin
+import FaberConformance
 import FaberCore
 import FaberDaemonCore
 import FaberIconCore
@@ -102,6 +103,7 @@ struct SmokeFaultMatrix {
         let parityHappyPath: WorkbenchSmoke.Report?
         let behavioralParity: BehavioralParityReport?
         let behavioralParityStatus: String?
+        let realContractEvaluation: RealContractEvaluationReport?
         let empiricalFaultGate: EmpiricalFaultGate?
         let statusTaxonomyChecks: [CaseResult]
         let faultScenarios: [CaseResult]
@@ -121,8 +123,8 @@ struct SmokeFaultMatrix {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)!
     }
 
-    static func output(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false) throws -> CLIOutput {
-        let report = try run(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity)
+    static func output(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false, observationsPath: String? = nil) throws -> CLIOutput {
+        let report = try run(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity, observationsPath: observationsPath)
         return CLIOutput(
             stdout: try CLIRunner.encodeJSON(report) + "\n",
             stderr: "",
@@ -130,9 +132,20 @@ struct SmokeFaultMatrix {
         )
     }
 
-    static func run(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false) throws -> Report {
+    static func run(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false, observationsPath: String? = nil) throws -> Report {
         let parityReport: WorkbenchSmoke.Report? = parity ? try runParityHappyPath() : nil
-        let behavioralReport: BehavioralParityReport? = behavioralParity ? try BehavioralParityHarness.runDefault() : nil
+        let realEval: RealContractEvaluationReport?
+        if let observationsPath, !observationsPath.isEmpty {
+            let contracts = try GuidelinesRegistry().loadBehavioralContracts()
+            realEval = try BehavioralParityHarness.evaluateRealObservationsFile(
+                at: URL(fileURLWithPath: observationsPath),
+                contracts: contracts,
+                requireAllContracts: true
+            )
+        } else {
+            realEval = nil
+        }
+        let behavioralReport: BehavioralParityReport? = (behavioralParity && realEval == nil) ? try BehavioralParityHarness.runDefault() : nil
         let taxonomyChecks = runStatusTaxonomyChecks()
         let scenarios = faultMatrix ? runAll18FaultScenarios() : []
         let runtimeFaults = faultMatrix ? runExtendedRuntimeFaultChecks() : []
@@ -143,6 +156,7 @@ struct SmokeFaultMatrix {
             behavioralParity: behavioralParity,
             parityReport: parityReport,
             behavioralReport: behavioralReport,
+            realContractEvaluation: realEval,
             empiricalGate: empiricalGate,
             taxonomyChecks: taxonomyChecks,
             scenarios: scenarios,
@@ -156,6 +170,7 @@ struct SmokeFaultMatrix {
         behavioralParity: Bool,
         parityReport: WorkbenchSmoke.Report?,
         behavioralReport: BehavioralParityReport?,
+        realContractEvaluation: RealContractEvaluationReport? = nil,
         empiricalGate: EmpiricalFaultGate?,
         taxonomyChecks: [CaseResult],
         scenarios: [CaseResult],
@@ -180,7 +195,34 @@ struct SmokeFaultMatrix {
             ))
         }
         let behavioralParityStatus: String?
-        if let behavioralReport {
+        if let realContractEvaluation {
+            if realContractEvaluation.verifiedForProduction {
+                behavioralParityStatus = "VERIFIED"
+                allCases.append(CaseResult(
+                    index: allCases.count + 1,
+                    id: "behavioral_parity_real_observations",
+                    name: "Real cross-OS behavioral contract observations",
+                    verdict: .pass,
+                    ok: true,
+                    expectedFailureObserved: false,
+                    errorCode: nil,
+                    detail: "mode=REAL_OBSERVATION coverage=\(realContractEvaluation.coverageStatus) contracts=\(realContractEvaluation.coveredContractCount)/\(realContractEvaluation.requiredContractCount) passed=\(realContractEvaluation.passedCount)/\(realContractEvaluation.evaluatedCount)"
+                ))
+            } else {
+                behavioralParityStatus = realContractEvaluation.coverageStatus == "PARTIAL" ? "PARTIAL" : "UNVERIFIED"
+                let caseVerdict: SmokeVerdict = realContractEvaluation.failedCount > 0 ? .fail : .inconclusive
+                allCases.append(CaseResult(
+                    index: allCases.count + 1,
+                    id: "behavioral_parity_real_observations",
+                    name: "Real cross-OS behavioral contract observations",
+                    verdict: caseVerdict,
+                    ok: false,
+                    expectedFailureObserved: false,
+                    errorCode: realContractEvaluation.missingRequirements.first ?? (caseVerdict == .fail ? "BEHAVIORAL_PARITY_FAILED" : "PARTIAL_CONTRACT_COVERAGE"),
+                    detail: "mode=REAL_OBSERVATION coverage=\(realContractEvaluation.coverageStatus) contracts=\(realContractEvaluation.coveredContractCount)/\(realContractEvaluation.requiredContractCount) passed=\(realContractEvaluation.passedCount) failed=\(realContractEvaluation.failedCount) inconclusive=\(realContractEvaluation.inconclusiveCount) missing=\(realContractEvaluation.missingRequirements.joined(separator: ","))"
+                ))
+            }
+        } else if let behavioralReport {
             if behavioralReport.verifiedForProduction {
                 behavioralParityStatus = "VERIFIED"
                 allCases.append(CaseResult(
@@ -232,13 +274,15 @@ struct SmokeFaultMatrix {
         let verdict: SmokeVerdict
         if !hasScope {
             verdict = .inconclusive
-        } else if behavioralParity && behavioralReport?.ok != true {
+        } else if let realContractEvaluation, !realContractEvaluation.verifiedForProduction {
+            verdict = realContractEvaluation.failedCount > 0 ? .fail : .inconclusive
+        } else if behavioralParity && realContractEvaluation == nil && behavioralReport?.ok != true {
             verdict = .fail
         } else if let empiricalGate, !empiricalGate.precisionRecallPass {
             verdict = .fail
         } else if allCases.contains(where: { $0.verdict == .fail }) {
             verdict = .fail
-        } else if behavioralParity && behavioralReport?.verifiedForProduction != true {
+        } else if behavioralParity && realContractEvaluation == nil && behavioralReport?.verifiedForProduction != true {
             verdict = .inconclusive
         } else if failed > 0 {
             verdict = .fail
@@ -265,6 +309,7 @@ struct SmokeFaultMatrix {
             parityHappyPath: parityReport,
             behavioralParity: behavioralReport,
             behavioralParityStatus: behavioralParityStatus,
+            realContractEvaluation: realContractEvaluation,
             empiricalFaultGate: empiricalGate,
             statusTaxonomyChecks: taxonomyChecks,
             faultScenarios: scenarios,

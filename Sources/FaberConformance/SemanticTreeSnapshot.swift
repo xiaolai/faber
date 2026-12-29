@@ -1,3 +1,4 @@
+import FaberPortableCore
 import Foundation
 
 // MARK: - Canonical Cross-OS Semantic Tree Snapshot Models
@@ -88,7 +89,7 @@ public struct SemanticTreeDiffResult: Codable, Equatable, Hashable, Sendable {
 }
 
 public enum SemanticTreeSnapshot {
-    public static let canonicalStates: [String] = ["selected", "disabled", "expanded", "checked"]
+    public static let canonicalStates: [String] = ["selected", "disabled", "expanded", "checked", "unknown"]
 
     private static let roleAliases: [String: String] = [
         "axapplication": "application",
@@ -273,6 +274,39 @@ public enum SemanticTreeSnapshot {
 
         walk(expected.children, actual.children, prefix: "root")
         return SemanticTreeDiffResult(entries: entries)
+    }
+
+    public static func loadYAML(from url: URL) throws -> SemanticTreeDocument {
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let parsed = try PortableYAMLParser.parse(text, path: url.path)
+        guard let map = parsed.mapValue else {
+            throw NSError(
+                domain: "SemanticTreeSnapshot",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Expected YAML mapping in \(url.path)"]
+            )
+        }
+        func decodeNode(_ value: PortableYAMLValue) -> SemanticTreeNode? {
+            guard let nm = value.mapValue, let role = nm["role"]?.stringValue else { return nil }
+            let state = (nm["state"]?.arrayValue ?? []).compactMap(\.stringValue)
+            let children = (nm["children"]?.arrayValue ?? []).compactMap(decodeNode)
+            return SemanticTreeNode(
+                role: role,
+                name: nm["name"]?.stringValue,
+                id: nm["id"]?.stringValue,
+                state: state.isEmpty ? nil : state,
+                boundsBucket: nm["boundsBucket"]?.stringValue,
+                children: children.isEmpty ? nil : children
+            )
+        }
+        let children = (map["children"]?.arrayValue ?? []).compactMap(decodeNode)
+        return SemanticTreeDocument(
+            schemaVersion: map["schemaVersion"]?.stringValue ?? "1.0",
+            platform: map["platform"]?.stringValue ?? "macos",
+            route: map["route"]?.stringValue,
+            state: map["state"]?.stringValue,
+            children: children
+        )
     }
 
     public static func emitYAML(_ doc: SemanticTreeDocument) -> String {
