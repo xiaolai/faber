@@ -222,7 +222,11 @@ public final class StageStudioPluginUI: FaberPluginUI, ProjectSyncPlugin, MenuCo
     }
 
     public func makeStageView() -> AnyView {
-        AnyView(StageStudioStageView(viewModel: viewModel))
+        AnyView(
+            StageStudioStageView(viewModel: viewModel)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("faber.stage.root")
+        )
     }
 
     public func makeInspectorView() -> AnyView {
@@ -320,7 +324,9 @@ private struct StageStudioSidebarView: View {
                     }
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: FaberStageTokens.hairlineWidth)
 
                 VStack(alignment: .leading, spacing: FaberStageTokens.spaceSM) {
                     Text("Appearance & Locale")
@@ -537,7 +543,9 @@ private struct StageStudioInspectorView: View {
             VStack(alignment: .leading, spacing: FaberStageTokens.spaceLG) {
                 Label("Stage Inspector", systemImage: "sidebar.trailing")
                     .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: FaberStageTokens.hairlineWidth)
                 VStack(alignment: .leading, spacing: FaberStageTokens.spaceSM) {
                     inspectorRow(label: "Schema", value: viewModel.document.schema)
                     inspectorRow(label: "Kernel Gate", value: report.ok ? "Accepted (0)" : "Code \(report.schemaCode)")
@@ -545,7 +553,9 @@ private struct StageStudioInspectorView: View {
                     inspectorRow(label: "Export Guard", value: exported.ok ? "Pure SwiftUI (0)" : "Code \(exported.purityCode)")
                     inspectorRow(label: "Status", value: viewModel.statusNote)
                 }
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: FaberStageTokens.hairlineWidth)
                 Toggle("SwiftUI Code Preview", isOn: $viewModel.showExportPreview)
                     .toggleStyle(.switch)
                 Text("Compatible with blade.v1 stdio-jsonrpc verifier (conformance/blades/stage_mock).")

@@ -25,10 +25,37 @@ public protocol FaberReviewV2Transport: Sendable {
     var controlSocketExists: Bool { get }
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt
     func fetchArtifactData(digest: String) async throws -> Data?
+    func loadSourcePaths() async throws -> [String: String]?
+    func persistSourcePath(outputId: String, path: String) async throws -> [String: String]?
+    func verifyLocalSourcePath(
+        outputId: String,
+        sourceDigest: String,
+        sourceBytes: Int,
+        isBundle: Bool,
+        candidatePath: String?
+    ) async throws -> String?
 }
 
 public extension FaberReviewV2Transport {
     func fetchArtifactData(digest: String) async throws -> Data? {
+        nil
+    }
+
+    func loadSourcePaths() async throws -> [String: String]? {
+        nil
+    }
+
+    func persistSourcePath(outputId: String, path: String) async throws -> [String: String]? {
+        nil
+    }
+
+    func verifyLocalSourcePath(
+        outputId: String,
+        sourceDigest: String,
+        sourceBytes: Int,
+        isBundle: Bool,
+        candidatePath: String?
+    ) async throws -> String? {
         nil
     }
 }
@@ -87,6 +114,8 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     func selectLensID(_ lensID: String)
     func selectWorkspaceID(_ workspaceID: String)
     func openOnboardingHealth()
+    func openOnboardingHealth(tab: String?)
+    func handleAppRoute(_ routeID: String)
     func reloadAtlasDigest()
     func handleStageKeyPress(_ press: KeyPress) -> KeyPress.Result
 
@@ -106,6 +135,18 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     ) -> AnyView
 
     func makeCompareOverflowView(targetId: String) -> AnyView
+}
+
+public extension FaberWorkbenchHostUI {
+    func openOnboardingHealth(tab: String?) {
+        openOnboardingHealth()
+    }
+
+    func handleAppRoute(_ routeID: String) {
+        if routeID == "health-doctor-sheet" {
+            openOnboardingHealth(tab: nil)
+        }
+    }
 }
 
 /// Descriptor for a top-level workspace mode exposed by the mounted `FaberWorkbenchHostUI`.

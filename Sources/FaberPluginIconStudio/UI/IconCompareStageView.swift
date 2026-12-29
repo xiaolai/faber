@@ -235,7 +235,7 @@ struct IconCompareStageView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: iconSize + StudioMetrics.compareMatInset * 2)
+            .frame(height: matFrameHeight(for: iconSize))
             .clipShape(RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous)
@@ -330,10 +330,28 @@ struct IconCompareStageView: View {
         }
     }
 
+    private func matFrameHeight(for size: CGFloat) -> CGFloat {
+        size + StudioMetrics.compareMatInset * 2
+    }
+
+    private func scaledCornerRadius(for size: CGFloat) -> CGFloat {
+        size * StudioMetrics.radiusIOSIconRatio
+    }
+
+    private func scaledSafeSize(for size: CGFloat) -> CGFloat {
+        size * StudioMetrics.canvasKeylineSafeRatio
+    }
+
+    private func scaledCircleSize(for size: CGFloat) -> CGFloat {
+        size * StudioMetrics.canvasKeylineCircleRatio
+    }
+
     private func tileKeylineOverlay(size: CGFloat) -> some View {
-        ZStack {
+        let safeSize = scaledSafeSize(for: size)
+        let circleSize = scaledCircleSize(for: size)
+        return ZStack {
             RoundedRectangle(
-                cornerRadius: size * StudioMetrics.radiusIOSIconRatio,
+                cornerRadius: scaledCornerRadius(for: size),
                 style: .continuous
             )
             .stroke(
@@ -343,20 +361,14 @@ struct IconCompareStageView: View {
                     dash: [StudioMetrics.keylineDashLength, StudioMetrics.keylineDashGap]
                 )
             )
-            .frame(
-                width: size * StudioMetrics.canvasKeylineSafeRatio,
-                height: size * StudioMetrics.canvasKeylineSafeRatio
-            )
+            .frame(width: safeSize, height: safeSize)
 
             Circle()
                 .stroke(
                     Color.orange.opacity(StudioMetrics.stageKeylineCircleOpacity),
                     lineWidth: 1
                 )
-                .frame(
-                    width: size * StudioMetrics.canvasKeylineCircleRatio,
-                    height: size * StudioMetrics.canvasKeylineCircleRatio
-                )
+                .frame(width: circleSize, height: circleSize)
         }
     }
 

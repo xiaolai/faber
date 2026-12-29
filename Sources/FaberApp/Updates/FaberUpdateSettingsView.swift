@@ -16,14 +16,14 @@ struct FaberUpdateSettingsView: View {
                 }
 
                 LabeledContent("Status") {
-                    HStack(spacing: 6) {
+                    HStack(spacing: WorkbenchMetrics.spaceSMTight) {
                         if controller.state.isBusy {
                             ProgressView()
                                 .controlSize(.small)
                         } else if controller.badgeState.showsBadge {
                             Circle()
                                 .fill(Color.red)
-                                .frame(width: 7, height: 7)
+                                .frame(width: WorkbenchMetrics.settingsStatusDotSize, height: WorkbenchMetrics.settingsStatusDotSize)
                                 .accessibilityHidden(true)
                         }
                         Text(controller.statusSummary)
@@ -44,14 +44,11 @@ struct FaberUpdateSettingsView: View {
                        let notes = update.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !notes.isEmpty {
                         DisclosureGroup("Release Notes (\(update.displayVersion))") {
-                            ScrollView {
-                                Text(notes)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
-                            }
-                            .frame(maxHeight: 120)
+                            Text(notes)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
                         }
                     }
 
@@ -81,8 +78,8 @@ struct FaberUpdateSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        .padding(.vertical, WorkbenchMetrics.spaceSM)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("faber.settings.updates.root")
     }
 
     private var versionLabel: String {

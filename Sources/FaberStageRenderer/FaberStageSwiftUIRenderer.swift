@@ -146,14 +146,18 @@ public struct FaberStageSwiftUIRenderer: View {
                             .frame(width: FaberStageTokens.sidebarIdealWidth)
                             .frame(maxHeight: .infinity, alignment: .topLeading)
                             .background(.ultraThinMaterial)
-                        Divider()
+                        Rectangle()
+                            .fill(Color(nsColor: .separatorColor))
+                            .frame(width: FaberStageTokens.hairlineWidth)
                     }
                     if let detail {
                         renderDetail(detail)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                     if let inspector {
-                        Divider()
+                        Rectangle()
+                            .fill(Color(nsColor: .separatorColor))
+                            .frame(width: FaberStageTokens.hairlineWidth)
                         renderInspector(inspector)
                             .frame(width: FaberStageTokens.inspectorIdealWidth)
                             .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -253,7 +257,7 @@ public struct FaberStageSwiftUIRenderer: View {
                         .monospacedDigit()
                         .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                         .padding(.horizontal, FaberStageTokens.spaceXS)
-                        .padding(.vertical, FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth)
+                        .padding(.vertical, FaberStageTokens.microGap)
                         .background(
                             (isSelected ? Color.accentColor : Color.secondary)
                                 .opacity(FaberStageTokens.badgeFillOpacity),
@@ -331,7 +335,9 @@ public struct FaberStageSwiftUIRenderer: View {
                         .foregroundStyle(.primary)
                     Spacer()
                 }
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: FaberStageTokens.hairlineWidth)
             }
             ForEach(children) { child in
                 renderNode(child)
@@ -360,8 +366,10 @@ public struct FaberStageSwiftUIRenderer: View {
             ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                 listRow(child)
                 if index < children.count - 1 {
-                    Divider()
-                        .padding(.leading, FaberStageTokens.spaceXL + FaberStageTokens.spaceLG)
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor))
+                        .frame(height: FaberStageTokens.hairlineWidth)
+                        .padding(.leading, FaberStageTokens.listDividerLeading)
                 }
             }
         }
@@ -390,7 +398,7 @@ public struct FaberStageSwiftUIRenderer: View {
                         toneColor(child.tone).opacity(FaberStageTokens.badgeFillOpacity),
                         in: RoundedRectangle(cornerRadius: FaberStageTokens.radiusXS)
                     )
-                VStack(alignment: .leading, spacing: FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth) {
+                VStack(alignment: .leading, spacing: FaberStageTokens.microGap) {
                     Text(child.resolvedTitle(for: locale) ?? "")
                         .font(.system(size: FaberStageTokens.fontBody, weight: .medium))
                         .foregroundStyle(.primary)
@@ -462,7 +470,7 @@ public struct FaberStageSwiftUIRenderer: View {
                             .font(.system(size: FaberStageTokens.symbolMedium, weight: .semibold))
                             .foregroundStyle(toneColor(node.tone))
                     }
-                    VStack(alignment: .leading, spacing: FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth) {
+                    VStack(alignment: .leading, spacing: FaberStageTokens.microGap) {
                         Text(title)
                             .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
                             .foregroundStyle(.primary)
@@ -597,7 +605,7 @@ public struct FaberStageSwiftUIRenderer: View {
                     .foregroundStyle(tint)
                     .lineLimit(1)
                     .padding(.horizontal, FaberStageTokens.spaceXS)
-                    .padding(.vertical, FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth)
+                    .padding(.vertical, FaberStageTokens.microGap)
                     .background(tint.opacity(FaberStageTokens.badgeFillOpacity), in: Capsule())
                     .fixedSize(horizontal: true, vertical: false)
                 ViewThatFits(in: .horizontal) {
@@ -641,7 +649,7 @@ public struct FaberStageSwiftUIRenderer: View {
                                 .lineLimit(1)
                         }
                     }
-                    .frame(minHeight: FaberStageTokens.controlMinHeight - FaberStageTokens.spaceSM)
+                    .frame(minHeight: FaberStageTokens.compactControlMinHeight)
                 }
                 applyNativeButtonStyle(button, variant: style)
             } else {
@@ -708,7 +716,7 @@ public struct FaberStageSwiftUIRenderer: View {
         return Group {
             if liveControls {
                 Toggle(isOn: binding) {
-                    VStack(alignment: .leading, spacing: FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth) {
+                    VStack(alignment: .leading, spacing: FaberStageTokens.microGap) {
                         Text(title)
                             .font(.system(size: FaberStageTokens.fontBody))
                             .foregroundStyle(.primary)
@@ -723,7 +731,7 @@ public struct FaberStageSwiftUIRenderer: View {
             } else {
                 let on = binding.wrappedValue
                 HStack(spacing: FaberStageTokens.spaceSM) {
-                    VStack(alignment: .leading, spacing: FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth) {
+                    VStack(alignment: .leading, spacing: FaberStageTokens.microGap) {
                         Text(title)
                             .font(.system(size: FaberStageTokens.fontBody))
                             .foregroundStyle(.primary)
@@ -737,11 +745,11 @@ public struct FaberStageSwiftUIRenderer: View {
                     ZStack(alignment: on ? .trailing : .leading) {
                         Capsule()
                             .fill(on ? Color.accentColor : Color.secondary.opacity(FaberStageTokens.strokeOpacityDark))
-                            .frame(width: FaberStageTokens.spaceHero, height: FaberStageTokens.spaceXL - FaberStageTokens.spaceXXS)
+                            .frame(width: FaberStageTokens.spaceHero, height: FaberStageTokens.switchTrackHeight)
                         Circle()
                             .fill(Color.white)
                             .frame(width: FaberStageTokens.spaceMD, height: FaberStageTokens.spaceMD)
-                            .padding(.horizontal, FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth)
+                            .padding(.horizontal, FaberStageTokens.microGap)
                     }
                 }
             }
@@ -790,7 +798,7 @@ public struct FaberStageSwiftUIRenderer: View {
                 .padding(FaberStageTokens.spaceXXS)
                 .background(
                     Color.secondary.opacity(FaberStageTokens.badgeFillOpacity),
-                    in: RoundedRectangle(cornerRadius: FaberStageTokens.radiusSM + FaberStageTokens.spaceXXS)
+                    in: RoundedRectangle(cornerRadius: FaberStageTokens.toggleRowCornerRadius)
                 )
             }
         }
@@ -826,7 +834,7 @@ public struct FaberStageSwiftUIRenderer: View {
             Image(systemName: node.symbol ?? "info.circle.fill")
                 .font(.system(size: FaberStageTokens.symbolLarge, weight: .semibold))
                 .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth) {
+            VStack(alignment: .leading, spacing: FaberStageTokens.microGap) {
                 Text(node.resolvedTitle(for: locale) ?? "")
                     .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
                     .foregroundStyle(.primary)

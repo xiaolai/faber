@@ -569,7 +569,11 @@ struct UniversalReviewModelTests {
             let bBridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packet: bundlePkt) }
             let bStore = FileManager.default.temporaryDirectory.appendingPathComponent("f1-bstore-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: bStore) }
-            let bModel = UniversalReviewModel(transport: bBridge, sourcePathsStoreURL: bStore)
+            let bModel = UniversalReviewModel(
+                transport: bBridge,
+                sourcePathsStoreURL: bStore,
+                fallbackProvider: LocalReviewV2FallbackProvider()
+            )
             await bModel.openArtifact(at: bundleDir)
             #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == bundleDir.path)
             // Equal-length replacement (6 bytes -> 6 bytes) proves digest check, not size check.

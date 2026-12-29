@@ -108,6 +108,7 @@ public struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 @MainActor
 public final class IconStudioPluginUI: FaberPluginUI,
     FixtureCapablePlugin,
+    ExportSheetOpeningPlugin,
     ProjectSyncPlugin,
     UpdateSnapshotPlugin,
     LiveWatchPlugin,
@@ -162,6 +163,10 @@ public final class IconStudioPluginUI: FaberPluginUI,
 
     public func applyFixtureIfActive() {
         fixtureConfig.applyIfActive(to: viewModel)
+    }
+
+    public func openExportSheet() {
+        viewModel.isShowingExportSheet = true
     }
 
     public func applyStartupPolicy(

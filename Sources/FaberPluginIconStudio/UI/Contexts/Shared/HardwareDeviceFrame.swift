@@ -512,7 +512,7 @@ struct HardwareDeviceFrame<ScreenContent: View>: View {
                         width: HardwareDeviceMetrics.dynamicIslandSpecularDiameter,
                         height: HardwareDeviceMetrics.dynamicIslandSpecularDiameter
                     )
-                    .offset(x: -1, y: -1)
+                    .offset(x: StudioMetrics.hardwareBadgeCornerOffset, y: StudioMetrics.hardwareBadgeCornerOffset)
             }
             .padding(.trailing, HardwareDeviceMetrics.dynamicIslandLensRightInset)
         }
@@ -551,7 +551,7 @@ struct HardwareDeviceFrame<ScreenContent: View>: View {
                     width: HardwareDeviceMetrics.punchHoleSpecularDiameter,
                     height: HardwareDeviceMetrics.punchHoleSpecularDiameter
                 )
-                .offset(x: -1, y: -1)
+                .offset(x: StudioMetrics.hardwareBadgeCornerOffset, y: StudioMetrics.hardwareBadgeCornerOffset)
         }
     }
 

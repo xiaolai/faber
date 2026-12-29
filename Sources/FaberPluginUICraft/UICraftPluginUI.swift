@@ -179,7 +179,14 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public func openOnboardingHealth() {
-        let envTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"]
+        openOnboardingHealth(tab: nil)
+    }
+
+    public func openOnboardingHealth(tab: String?) {
+        let requestedTab = (tab?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : HealthDoctorTab(rawValue: $0)
+        }
+        let envTab = requestedTab ?? ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"]
             .flatMap { HealthDoctorTab(rawValue: $0) }
         if let expandRaw = ProcessInfo.processInfo.environment["FABER_EXPAND_PROVISION"],
            !expandRaw.isEmpty {
@@ -193,6 +200,25 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
             tab: targetTab,
             projectDir: viewModel.projectURL?.path
         )
+    }
+
+    public func handleAppRoute(_ routeID: String) {
+        switch routeID {
+        case "health-doctor-sheet":
+            openOnboardingHealth(tab: nil)
+        case "screen-sharing-sheet":
+            currentWorkspaceID = WorkbenchMode.workbench.rawValue
+            viewModel.sharingDestination = .machine
+        case "browser-pin-editor-sheet", "browser-boards-popover":
+            currentWorkspaceID = WorkbenchMode.workbench.rawValue
+            viewModel.selectLens(.compare)
+            viewModel.selectCompareSegment(.browsers)
+        case "pin-confirm-popover", "console-evidence-sheet", "console-note-popover":
+            currentWorkspaceID = WorkbenchMode.workbench.rawValue
+            viewModel.selectLens(.focus)
+        default:
+            break
+        }
     }
 
     public func reloadAtlasDigest() {

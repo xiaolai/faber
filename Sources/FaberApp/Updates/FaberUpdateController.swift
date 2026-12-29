@@ -315,17 +315,20 @@ final class FaberUpdateController {
 
     private static func compositeTrayIconWithDot(_ baseIcon: NSImage, color: NSColor) -> NSImage {
         let size = baseIcon.size
+        let dotDiameter = redDotDiameter
         let composited = NSImage(size: size, flipped: false) { rect in
-            // Render the base glyph in NSColor.labelColor so it stays crisp in Light and Dark menu bars.
-            let tinted = NSImage(size: size, flipped: false) { glyphRect in
-                baseIcon.draw(in: glyphRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-                NSColor.labelColor.set()
-                glyphRect.fill(using: .sourceAtop)
-                return true
+            // Resolve NSColor.labelColor at draw time inside the active NSAppearance
+            // so Light <-> Dark menu-bar switches update the glyph live without re-init.
+            if let cgContext = NSGraphicsContext.current?.cgContext {
+                cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                baseIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                NSColor.labelColor.setFill()
+                rect.fill(using: .sourceAtop)
+                cgContext.endTransparencyLayer()
+            } else {
+                baseIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
             }
-            tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
 
-            let dotDiameter = redDotDiameter
             let dotRect = NSRect(
                 x: rect.maxX - dotDiameter,
                 y: rect.maxY - dotDiameter,

@@ -84,6 +84,8 @@ public final class FaberWorkspaceNavigationState {
     }
 
     public var activeLensID: String
+    public var requestedSettingsTab: String?
+    public var activeRoute: FaberAppRoute?
 
     public init(
         defaults: UserDefaults,
@@ -144,6 +146,33 @@ public final class FaberWorkspaceNavigationState {
 
     public func selectLens(_ lensID: String) {
         activeLensID = lensID
+    }
+
+    public func applyRoute(_ route: FaberAppRoute) {
+        activeRoute = route
+        switch route {
+        case .workspace:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = Self.defaultLensID
+        case .stageRenderer:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = "stage"
+        case .settingsPermissions, .settingsUpdates:
+            requestedSettingsTab = route.settingsTab
+        case .patchPreviewSheet, .scarPromotionSheet, .tracePopover:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = "artifacts"
+        case .exportSheet:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = "icon"
+        case .healthDoctorSheet, .pinConfirmPopover, .consoleEvidenceSheet, .consoleNotePopover, .screenSharingSheet:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+        case .designAtlas:
+            activeWorkspaceID = Self.designAtlasWorkspaceID
+        case .browserPinEditorSheet, .browserBoardsPopover:
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = "compare"
+        }
     }
 
     /// Resolves the active `.secondaryTool` plugin from the registry when in Workbench mode.

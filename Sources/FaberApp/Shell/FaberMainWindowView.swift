@@ -60,7 +60,9 @@ struct FaberMainWindowView: View {
                 return AnyView(
                     VStack(spacing: 0) {
                         activeSecondaryPlugin.makeStageHeaderBar(host: hostActions)
-                        Divider()
+                        Rectangle()
+                            .fill(Color(nsColor: .separatorColor))
+                            .frame(height: WorkbenchMetrics.hairlineWidth)
                         activeSecondaryPlugin.makeStageView()
                     }
                 )
@@ -145,9 +147,63 @@ struct FaberMainWindowView: View {
         }
     }
 
+    @ViewBuilder
+    private func sidebarColumn(secondary: (any FaberPluginUI)?) -> some View {
+        if let secondary {
+            secondary.makeSidebarView()
+                .id("sidebar-\(secondary.plugin.id)")
+        } else {
+            workbenchHost.makeWorkspaceSidebarView(workspaceID: shellState.activeWorkspaceID)
+                .id("sidebar-host-\(shellState.activeWorkspaceID)")
+        }
+    }
+
+    @ViewBuilder
+    private func stageColumn(secondary: (any FaberPluginUI)?) -> some View {
+        if let secondary {
+            if secondary.showsStageHeaderBar {
+                VStack(spacing: 0) {
+                    secondary.makeStageHeaderBar(host: hostActions)
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor))
+                        .frame(height: WorkbenchMetrics.hairlineWidth)
+                    secondary.makeStageView()
+                }
+                .id("stage-\(secondary.plugin.id)")
+            } else {
+                secondary.makeStageView()
+                    .id("stage-\(secondary.plugin.id)")
+            }
+        } else {
+            workbenchHost.makeWorkspaceStageView(
+                workspaceID: shellState.activeWorkspaceID,
+                onSwitchProject: { url in
+                    workbenchHost.applyProjectSwitch(
+                        url: url,
+                        workspace: nil,
+                        lens: nil,
+                        requestSeq: nil,
+                        fromExternal: false
+                    )
+                }
+            )
+            .id("stage-host-\(shellState.activeWorkspaceID)")
+        }
+    }
+
+    @ViewBuilder
+    private func inspectorColumn(secondary: (any FaberPluginUI)?) -> some View {
+        if let secondary {
+            secondary.makeInspectorView()
+                .id("inspector-\(secondary.plugin.id)")
+        } else {
+            workbenchHost.makeWorkspaceInspectorView(workspaceID: shellState.activeWorkspaceID)
+                .id("inspector-host-\(shellState.activeWorkspaceID)")
+        }
+    }
+
     var body: some View {
         let secondary = activeSecondaryPlugin
-        let columns = makeShellColumns()
         let menuItems = secondaryToolMenuItems()
         let activeToolLabel = shellState.activeToolsMenuLabel(in: registry)
 
@@ -162,12 +218,13 @@ struct FaberMainWindowView: View {
             inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
             inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
         ) {
-            columns.sidebar
+            sidebarColumn(secondary: secondary)
         } detail: {
-            columns.stage
+            stageColumn(secondary: secondary)
         } inspector: {
-            columns.inspector
+            inspectorColumn(secondary: secondary)
         }
+        .accessibilityIdentifier("faber.workspace.root")
         .toolbar(id: "faber.main.toolbar") {
             ToolbarItem(id: "faber.tools", placement: .navigation) {
                 Menu {
@@ -198,25 +255,30 @@ struct FaberMainWindowView: View {
                 }
                 .help("Switch secondary tool or workspace")
                 .accessibilityLabel("Workspaces & Tools: \(activeToolLabel.title)")
+                .accessibilityIdentifier("faber.toolbar.tools-menu")
             }
 
             if FaberRuntimeProfile.current.isDev {
                 ToolbarItem(id: "faber.dev-badge", placement: .navigation) {
                     Text("DEV")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(Color(nsColor: .systemOrange))
                         .padding(.horizontal, WorkbenchMetrics.spaceSMTight)
                         .padding(.vertical, WorkbenchMetrics.spaceXXS)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.orange.opacity(0.16))
+                                .fill(Color(nsColor: .systemOrange).opacity(WorkbenchMetrics.devBadgeFillOpacity))
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.75)
+                                .strokeBorder(
+                                    Color(nsColor: .systemOrange).opacity(WorkbenchMetrics.devBadgeStrokeOpacity),
+                                    lineWidth: WorkbenchMetrics.devBadgeStrokeWidth
+                                )
                         )
                         .help("Faber Dev (isolated profile: ~/.faber-dev)")
                         .accessibilityLabel("Faber Dev Profile")
+                        .accessibilityIdentifier("faber.toolbar.dev-badge")
                 }
                 .sharedBackgroundVisibility(.hidden)
                 .customizationBehavior(.disabled)
@@ -234,7 +296,11 @@ struct FaberMainWindowView: View {
                 lensToolbarItem(id: "faber.lens.review", lens: reviewLens)
             }
 
-            if let trailingToolbar = columns.trailingToolbar {
+            if secondary == nil,
+               let trailingToolbar = workbenchHost.makeWorkspaceTrailingToolbarItems(
+                   workspaceID: shellState.activeWorkspaceID,
+                   isInspectorPresented: $isInspectorPresented
+               ) {
                 ToolbarItem(id: "faber.workspace-notes", placement: .primaryAction) {
                     trailingToolbar
                 }
@@ -254,6 +320,7 @@ struct FaberMainWindowView: View {
                 }
                 .help("Toggle Inspector (⌥⌘I)")
                 .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                .accessibilityIdentifier("faber.toolbar.inspector-toggle")
             }
         }
         .onAppear {

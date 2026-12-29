@@ -24,6 +24,8 @@ struct FaberWorkbenchSidebarView: View {
                 viewModel: viewModel,
                 machinesDocument: viewModel.healthModel.machinesDocument
             )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("faber.workbench.screen-sharing-sheet")
         }
     }
 
@@ -695,8 +697,9 @@ struct FaberWorkbenchStageView: View {
 
     @ViewBuilder
     private var floatingStageHUD: some View {
-        let hudDivider = Divider()
-            .frame(height: WorkbenchMetrics.hudDividerHeight)
+        let hudDivider = Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: WorkbenchMetrics.hairlineWidth, height: WorkbenchMetrics.hudDividerHeight)
 
         if reduceTransparency {
             HStack(spacing: WorkbenchMetrics.spaceSM) {

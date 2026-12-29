@@ -56,6 +56,11 @@ public enum FaberStageTokens {
     public static let fontMicro: CGFloat = 10
 
     // Border, material & shadow opacities
+    public static let microGap: CGFloat = 1.5
+    public static let listDividerLeading: CGFloat = 36
+    public static let compactControlMinHeight: CGFloat = 20
+    public static let switchTrackHeight: CGFloat = 18
+    public static let toggleRowCornerRadius: CGFloat = 10
     public static let strokeOpacityLight: Double = 0.14
     public static let strokeOpacityDark: Double = 0.24
     public static let badgeFillOpacity: Double = 0.15

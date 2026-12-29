@@ -392,7 +392,7 @@ struct MacOSContextView: View {
 
                 if let badgeText = viewModel.previewBadgeMode.badgeText {
                     macOSDockBadgePill(text: badgeText)
-                        .offset(x: -1, y: 1)
+                        .offset(x: DesktopContextMetrics.macDockBadgeOffsetX, y: DesktopContextMetrics.macDockBadgeOffsetY)
                 }
             }
 
@@ -410,12 +410,13 @@ struct MacOSContextView: View {
     }
 
     private func macOSDockBadgePill(text: String) -> some View {
-        Text(text)
+        let hPad: CGFloat = text.count > 1 ? DesktopContextMetrics.macDockBadgeHorizontalPadding : 0
+        return Text(text)
             .font(.system(size: DesktopContextMetrics.macDockBadgeFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, text.count > 1 ? DesktopContextMetrics.macDockBadgeHorizontalPadding : 0)
-            .frame(minWidth: 18, minHeight: 18)
+            .padding(.horizontal, hPad)
+            .frame(minWidth: DesktopContextMetrics.macDockBadgeMinSize, minHeight: DesktopContextMetrics.macDockBadgeMinSize)
             .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule())
             .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
     }

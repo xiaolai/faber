@@ -301,18 +301,19 @@ struct LinuxContextView: View {
             }
 
             if let badgeText = viewModel.previewBadgeMode.badgeText {
+                let hPad: CGFloat = badgeText.count > 1 ? DesktopContextMetrics.gnomeBadgeHorizontalPadding : 0
                 Text(badgeText)
                     .font(.system(size: DesktopContextMetrics.gnomeBadgeFontSize, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                    .padding(.horizontal, badgeText.count > 1 ? DesktopContextMetrics.gnomeBadgeHorizontalPadding : 0)
-                    .frame(minWidth: 16, minHeight: 16)
+                    .padding(.horizontal, hPad)
+                    .frame(minWidth: DesktopContextMetrics.gnomeBadgeMinSize, minHeight: DesktopContextMetrics.gnomeBadgeMinSize)
                     .background(Color(red: 0.21, green: 0.52, blue: 0.89), in: Capsule())
                     .overlay(
                         Capsule()
                             .strokeBorder(DesktopContextMetrics.gnomeDashColor, lineWidth: 1.25)
                     )
-                    .offset(x: 4, y: -4)
+                    .offset(x: DesktopContextMetrics.gnomeBadgeOffsetX, y: DesktopContextMetrics.gnomeBadgeOffsetY)
             }
         }
     }

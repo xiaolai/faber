@@ -778,13 +778,22 @@ def check_a2_honest_blade_manifests_and_tier1_engine(
 
     cache = swift_cache if swift_cache is not None else _load_swift_cache(root)
     registered_lenses = _collect_registered_lens_ids(root, cache)
-    urv_rel = "Sources/FaberApp/Workbench/UniversalReviewView.swift"
-    urv_text = next((cleaned for rel, _, cleaned in cache if rel == urv_rel), "")
-    if not urv_text:
-        urv_path = root / urv_rel
-        if not urv_path.is_file():
-            return [f"[A2] Missing {urv_rel}"]
-        urv_text = strip_c_style_comments(urv_path.read_text(encoding="utf-8", errors="replace"))
+    urv_rels = [
+        "Sources/FaberApp/Workbench/UniversalReviewModel.swift",
+        "Sources/FaberApp/Workbench/UniversalReviewSidebarView.swift",
+        "Sources/FaberApp/Workbench/UniversalReviewDetailView.swift",
+        "Sources/FaberApp/Workbench/UniversalReviewSheets.swift",
+    ]
+    urv_parts: list[str] = []
+    for urv_rel in urv_rels:
+        chunk = next((cleaned for rel, _, cleaned in cache if rel == urv_rel), "")
+        if not chunk:
+            urv_path = root / urv_rel
+            if not urv_path.is_file():
+                return [f"[A2] Missing {urv_rel}"]
+            chunk = strip_c_style_comments(urv_path.read_text(encoding="utf-8", errors="replace"))
+        urv_parts.append(chunk)
+    urv_text = "\n".join(urv_parts)
 
     # Parse supported inspectorSchema field kinds and action hooks from UniversalReviewView switches.
     handled_field_kinds: set[str] = set()

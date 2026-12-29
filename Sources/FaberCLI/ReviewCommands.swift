@@ -35,6 +35,7 @@ enum ReviewCommands {
           faber review blade test <blade-dir> [--sample <file>] [--json]
           faber review blade check <blade-dir> [--sample <file>] [--json]
           faber review serve [--output <id>] [--port <n>] --json
+          faber review source-paths [--set <outputId> <absolutePath>] [--json]
           faber review <op> [--request <json|->] --json
 
         Use - for a single JSON object on stdin (up to 64 KiB). Omit op in the
@@ -67,6 +68,29 @@ enum ReviewCommands {
         // Custom Blade SDK subcommands: `faber review blade init|validate|test ...`
         if first == "blade" {
             return .reviewBlade(args: Array(arguments.dropFirst()))
+        }
+
+        // Authoritative daemon-owned review-source-paths.json accessor.
+        if first == "source-paths" {
+            var idx = 1
+            var outputId: String?
+            var path: String?
+            while idx < arguments.count {
+                let arg = arguments[idx]
+                if arg == "--json" {
+                    idx += 1
+                } else if arg == "--set" {
+                    guard idx + 2 < arguments.count else {
+                        throw Failure.invalid("Option '--set' requires <outputId> <absolutePath>.")
+                    }
+                    outputId = arguments[idx + 1]
+                    path = arguments[idx + 2]
+                    idx += 3
+                } else {
+                    throw Failure.invalid("Unknown source-paths option '\(arg)'.")
+                }
+            }
+            return .reviewSourcePaths(outputId: outputId, path: path)
         }
 
         // Mochie Canvas Dual Hosting & browser preview bridge: `faber review serve ...`
@@ -274,6 +298,44 @@ enum ReviewCommands {
             } catch {
                 return outputV2(.failure("gap", "Unable to read review.v2 projection: \(error.localizedDescription)"))
             }
+        }
+    }
+
+    static func runSourcePaths(outputId: String?, path: String?) -> CLIOutput {
+        let client = daemonClientOverride ?? FaberDaemonClient.forEnvironment()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        do {
+            let value: JSONValue
+            if let outputId, let path {
+                value = try client.call(
+                    "review.v2.source_paths.set",
+                    params: .object(["outputId": .string(outputId), "path": .string(path)]),
+                    autoLaunch: false
+                )
+            } else {
+                value = try client.call("review.v2.source_paths.list", params: .object([:]), autoLaunch: false)
+            }
+            let data = try encoder.encode(value)
+            return CLIOutput(stdout: String(decoding: data, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+        } catch {
+            guard outputId == nil && path == nil else {
+                return outputV2(.failure(
+                    "daemonRequired",
+                    "faberd is unreachable; start faberd to update review-source-paths.json.",
+                    recovery: "Run 'faber daemon status' or launch faberd."
+                ))
+            }
+            let map = ReviewV2SourcePathsStore.load(paths: DaemonPaths.standard)
+            let payload = JSONValue.object([
+                "ok": .bool(true),
+                "sourcePaths": .object(map.mapValues(JSONValue.string)),
+                "source": .string("localFallback"),
+            ])
+            guard let data = try? encoder.encode(payload) else {
+                return CLIOutput(stdout: "", stderr: "Failed to encode source paths.\n", exitCode: 5)
+            }
+            return CLIOutput(stdout: String(decoding: data, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
         }
     }
 

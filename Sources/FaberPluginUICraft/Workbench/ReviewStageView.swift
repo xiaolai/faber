@@ -31,7 +31,7 @@ struct ReviewStageView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(maxWidth: 140)
+                    .frame(maxWidth: WorkbenchMetrics.reviewFilterPickerWidth)
                 }
 
                 if !viewModel.availableReviewScenarios.isEmpty {
@@ -43,7 +43,7 @@ struct ReviewStageView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(maxWidth: 140)
+                    .frame(maxWidth: WorkbenchMetrics.reviewFilterPickerWidth)
                 }
 
                 Button {
@@ -459,7 +459,9 @@ struct ReviewDiffOverlay: View {
             .frame(height: WorkbenchMetrics.stageHUDHeight)
             .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity))
 
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: WorkbenchMetrics.hairlineWidth)
 
             if let incomparableMessage {
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
@@ -474,7 +476,9 @@ struct ReviewDiffOverlay: View {
                 .padding(.horizontal, WorkbenchMetrics.spaceMD)
                 .padding(.vertical, WorkbenchMetrics.spaceXS)
                 .background(Color.orange.opacity(WorkbenchMetrics.cardFillOpacity))
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: WorkbenchMetrics.hairlineWidth)
             }
 
             Color.clear
@@ -511,6 +515,10 @@ struct ReviewDiffOverlay: View {
                 return .ignored
             }
         }
+    }
+
+    private func splitDividerOffset(splitX: CGFloat) -> CGFloat {
+        splitX - WorkbenchMetrics.diffDividerWidth * 0.5
     }
 
     private func diffCanvas(
@@ -564,7 +572,7 @@ struct ReviewDiffOverlay: View {
                     Rectangle()
                         .fill(Color.accentColor)
                         .frame(width: WorkbenchMetrics.diffDividerWidth, height: canvasH)
-                        .offset(x: splitX - WorkbenchMetrics.diffDividerWidth * 0.5, y: 0)
+                        .offset(x: splitDividerOffset(splitX: splitX), y: 0)
                         .allowsHitTesting(false)
                 } else {
                     Image(nsImage: afterImg)

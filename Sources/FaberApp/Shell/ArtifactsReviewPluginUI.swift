@@ -221,4 +221,18 @@ final class ArtifactsReviewPluginUI: FaberPluginUI, ProjectSyncPlugin {
     func makeInspectorView() -> AnyView {
         AnyView(EmptyView())
     }
+
+    func openRouteOverlay(_ route: FaberAppRoute) {
+        modelStore.syncProjectIfNeeded()
+        switch route {
+        case .patchPreviewSheet:
+            modelStore.model.showPatchSheet = true
+        case .scarPromotionSheet:
+            modelStore.model.showScarSheet = true
+        case .tracePopover:
+            modelStore.model.showTracePopover = true
+        default:
+            break
+        }
+    }
 }

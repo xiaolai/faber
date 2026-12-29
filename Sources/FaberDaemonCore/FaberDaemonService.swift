@@ -733,6 +733,73 @@ final class DaemonRouter: Sendable {
                     onReviewMutated.withLock { $0 }?()
                 }
                 return try JSONValue(encoding: receipt)
+            case "review.v2.source_paths.list":
+                let map = ReviewV2SourcePathsStore.load(paths: paths)
+                return .object([
+                    "ok": .bool(true),
+                    "sourcePaths": .object(map.mapValues { .string($0) }),
+                ])
+            case "review.v2.source_paths.set":
+                guard case .string(let outputId) = fields["outputId"],
+                      case .string(let rawPath) = fields["path"] else {
+                    throw JSONRPCError.invalid("review.v2.source_paths.set requires string 'outputId' and 'path'.")
+                }
+                let trimmedId = outputId.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedId.isEmpty, trimmedId.utf8.count <= 256, !trimmedId.utf8.contains(0),
+                      trimmedPath.hasPrefix("/"), !trimmedPath.utf8.contains(0),
+                      !trimmedPath.split(separator: "/").contains("..") else {
+                    throw JSONRPCError.invalid("Invalid outputId or non-absolute source path.")
+                }
+                let map = try ReviewV2SourcePathsStore.persist(outputId: trimmedId, path: trimmedPath, paths: paths)
+                return .object([
+                    "ok": .bool(true),
+                    "sourcePaths": .object(map.mapValues { .string($0) }),
+                ])
+            case "review.v2.verify_source":
+                guard case .string(let outputId) = fields["outputId"],
+                      case .string(let sourceDigest) = fields["sourceDigest"],
+                      case .integer(let sourceBytes) = fields["sourceBytes"],
+                      case .bool(let isBundle) = fields["isBundle"] else {
+                    throw JSONRPCError.invalid("review.v2.verify_source requires outputId, sourceDigest, sourceBytes, and isBundle.")
+                }
+                let candidatePath: String?
+                if case .string(let raw) = fields["candidatePath"] {
+                    candidatePath = raw
+                } else {
+                    candidatePath = nil
+                }
+                let verified = ReviewV2Engine.verifyLocalSourcePath(
+                    outputId: outputId,
+                    sourceDigest: sourceDigest,
+                    sourceBytes: Int(clamping: sourceBytes),
+                    isBundle: isBundle,
+                    candidatePath: candidatePath,
+                    paths: paths
+                )
+                return .object([
+                    "ok": .bool(true),
+                    "verifiedPath": verified.map(JSONValue.string) ?? .null,
+                ])
+            case "environment.scan":
+                return try JSONValue(encoding: EnvironmentScanner().scan())
+            case "lan.discover":
+                struct DiscoverParams: Decodable { let bonjourTimeoutSeconds: Double? }
+                let opts = (try? value.decode(DiscoverParams.self))
+                let timeout = opts?.bonjourTimeoutSeconds ?? 2.5
+                let report = LANDiscoveryService().discover(
+                    options: LANDiscoveryOptions(bonjourTimeoutSeconds: max(0.2, min(timeout, 10.0)))
+                )
+                return try JSONValue(encoding: report)
+            case "remote.pair":
+                guard let req = try? value.decode(RemotePairingRequest.self) else {
+                    throw JSONRPCError.invalid("Invalid remote.pair request.")
+                }
+                let report = RemotePairingService(
+                    runnersConfigURL: paths.runnersConfigURL,
+                    machinesConfigURL: paths.machinesConfigURL
+                ).pair(req)
+                return try JSONValue(encoding: report)
             case "artifact.read":
                 guard case .string(let digest) = fields["digest"],
                       digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else {

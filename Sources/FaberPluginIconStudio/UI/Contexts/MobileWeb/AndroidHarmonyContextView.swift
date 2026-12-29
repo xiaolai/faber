@@ -273,7 +273,7 @@ struct AndroidHarmonyContextView: View {
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .foregroundStyle(launcherForeground)
-                        .frame(width: 12, height: 12)
+                        .frame(width: MobileWebMetrics.androidNotifyStatusIconSize, height: MobileWebMetrics.androidNotifyStatusIconSize)
                         .help("Live 24 dp Android Status Bar Notification Icon (ic_stat_notify)")
                 }
             }
@@ -423,18 +423,19 @@ struct AndroidHarmonyContextView: View {
 
                 if let badgeText = viewModel.previewBadgeMode.badgeText {
                     if maskMode == .harmonyOSLayered {
+                        let hPad: CGFloat = badgeText.count > 1 ? MobileWebMetrics.harmonyBadgeHorizontalPadding : 0
                         Text(badgeText)
                             .font(.system(size: MobileWebMetrics.harmonyBadgeFontSize, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(.white)
-                            .padding(.horizontal, badgeText.count > 1 ? MobileWebMetrics.harmonyBadgeHorizontalPadding : 0)
-                            .frame(minWidth: 16, minHeight: 16)
+                            .padding(.horizontal, hPad)
+                            .frame(minWidth: MobileWebMetrics.harmonyBadgeMinSize, minHeight: MobileWebMetrics.harmonyBadgeMinSize)
                             .background(Color(red: 0.96, green: 0.24, blue: 0.24), in: Capsule())
-                            .offset(x: 4, y: -4)
+                            .offset(x: MobileWebMetrics.harmonyBadgeOffsetX, y: MobileWebMetrics.harmonyBadgeOffsetY)
                     } else {
                         Circle()
                             .fill(wallpaperDark ? MobileWebMetrics.materialYouDarkGlyph : MobileWebMetrics.materialYouLightGlyph)
-                            .frame(width: 11, height: 11)
+                            .frame(width: MobileWebMetrics.androidBadgeDotSize, height: MobileWebMetrics.androidBadgeDotSize)
                             .overlay(
                                 Circle()
                                     .strokeBorder(
@@ -442,7 +443,7 @@ struct AndroidHarmonyContextView: View {
                                         lineWidth: 1.5
                                     )
                             )
-                            .offset(x: 1, y: -1)
+                            .offset(x: MobileWebMetrics.androidBadgeDotOffsetX, y: MobileWebMetrics.androidBadgeDotOffsetY)
                     }
                 }
             }
@@ -590,6 +591,10 @@ struct AndroidHarmonyContextView: View {
 
     // MARK: - Split-Layer Adaptive Icon Renderer (Zero Double-Foreground Ghosting)
 
+    private func monochromeGlyphSize(for size: CGFloat) -> CGFloat {
+        size * MobileWebMetrics.androidMaterialYouGlyphRatio
+    }
+
     @ViewBuilder
     private func renderedUserAdaptiveIcon(size: CGFloat, dragOffset: CGSize) -> some View {
         let shape = AndroidAdaptiveMaskShape(mode: maskMode)
@@ -613,8 +618,8 @@ struct AndroidHarmonyContextView: View {
                             wallpaperDark ? MobileWebMetrics.materialYouDarkGlyph : MobileWebMetrics.materialYouLightGlyph
                         )
                         .frame(
-                            width: size * MobileWebMetrics.androidMaterialYouGlyphRatio,
-                            height: size * MobileWebMetrics.androidMaterialYouGlyphRatio
+                            width: monochromeGlyphSize(for: size),
+                            height: monochromeGlyphSize(for: size)
                         )
                         .offset(dragOffset)
                 }
@@ -851,14 +856,14 @@ struct AndroidHarmonyContextView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .foregroundStyle(isDark ? Color.white : Color.black)
-                    .frame(width: 16, height: 16)
+                    .frame(width: MobileWebMetrics.androidPreviewGlyphSize, height: MobileWebMetrics.androidPreviewGlyphSize)
             } else {
                 Image(systemName: "bell.fill")
                     .font(.caption2)
                     .foregroundStyle(isDark ? Color.white : Color.black)
             }
         }
-        .frame(width: 26, height: 26)
+        .frame(width: MobileWebMetrics.androidPreviewSlotSize, height: MobileWebMetrics.androidPreviewSlotSize)
         .background(
             isDark ? Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity) : Color(nsColor: .textBackgroundColor),
             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)

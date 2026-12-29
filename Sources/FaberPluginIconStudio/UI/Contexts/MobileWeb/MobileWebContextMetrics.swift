@@ -203,4 +203,16 @@ enum MobileWebMetrics {
     static let harmonyBadgeHorizontalPadding: CGFloat = 4.5
     static let pwaBadgeFontSize: CGFloat = 10
     static let pwaBadgeHorizontalPadding: CGFloat = 4.5
+    static let androidNotifyStatusIconSize: CGFloat = 12
+    static let harmonyBadgeMinSize: CGFloat = 16
+    static let harmonyBadgeOffsetX: CGFloat = 4
+    static let harmonyBadgeOffsetY: CGFloat = -4
+    static let androidBadgeDotSize: CGFloat = 11
+    static let androidBadgeDotOffsetX: CGFloat = 1
+    static let androidBadgeDotOffsetY: CGFloat = -1
+    static let androidPreviewGlyphSize: CGFloat = 16
+    static let androidPreviewSlotSize: CGFloat = 26
+    static let pwaBadgeMinSize: CGFloat = 16
+    static let pwaBadgeOffsetY: CGFloat = -4
+    static let pwaGridBadgeOffsetY: CGFloat = -5
 }

@@ -45,29 +45,31 @@ struct OnboardPairP2bCLITests {
         return (process.terminationStatus, String(decoding: outData, as: UTF8.self), String(decoding: errData, as: UTF8.self))
     }
 
-    @Test("faber onboard pair --discover --dry-run --json leaves real ~/.faber/workbench-state.json untouched")
+    @Test("faber onboard pair --discover --dry-run --json leaves isolated workbench-state.json untouched")
     func onboardPairDiscoverDryRunIsolated() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-p2b-cli-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-        let realState = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber/workbench-state.json")
-        let before = try? Data(contentsOf: realState)
+        try TestFaberEnvironment.withIsolated(root: root, controlMode: "local") { env in
+            let isolatedState = env.dataDir.appendingPathComponent("workbench-state.json")
+            let before = try? Data(contentsOf: isolatedState)
 
-        let res = try runCLI(["onboard", "pair", "--discover", "--dry-run", "--json"], root: root)
-        #expect(res.exitCode == 0, "stderr=\(res.stderr) stdout=\(res.stdout)")
-        let obj = try #require(
-            (try? JSONSerialization.jsonObject(with: Data(res.stdout.utf8))) as? [String: Any],
-            "Invalid JSON: \(res.stdout)"
-        )
-        #expect(obj["ok"] as? Bool == true)
-        let data = try #require(obj["data"] as? [String: Any])
-        #expect(data["discoveredPeers"] is [[String: Any]])
+            let res = try runCLI(["onboard", "pair", "--discover", "--dry-run", "--json"], root: root)
+            #expect(res.exitCode == 0, "stderr=\(res.stderr) stdout=\(res.stdout)")
+            let obj = try #require(
+                (try? JSONSerialization.jsonObject(with: Data(res.stdout.utf8))) as? [String: Any],
+                "Invalid JSON: \(res.stdout)"
+            )
+            #expect(obj["ok"] as? Bool == true)
+            let data = try #require(obj["data"] as? [String: Any])
+            #expect(data["discoveredPeers"] is [[String: Any]])
 
-        let after = try? Data(contentsOf: realState)
-        #expect(before == after)
+            let after = try? Data(contentsOf: isolatedState)
+            #expect(before == after)
+            #expect(!FileManager.default.fileExists(atPath: isolatedState.path))
+        }
     }
 
     @Test("faber onboard pair --host --dry-run --json previews pairing without touching runners.json")
@@ -90,7 +92,7 @@ struct OnboardPairP2bCLITests {
         #expect(!FileManager.default.fileExists(atPath: isolatedRunners.path))
     }
 
-    @Test("MCP faber_target keeps 19 enabled MCP tools and exposes discover flag on onboard.pair")
+    @Test("MCP faber_target keeps 20 enabled MCP tools and exposes discover flag on onboard.pair")
     func mcpToolLockIncludesDiscover() throws {
         let tools = MCPToolRegistry.toolDefinitions()
         #expect(tools.count == 20)

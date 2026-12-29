@@ -11,18 +11,26 @@ struct HealthDoctorSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: HealthDoctorMetrics.hairlineWidth)
             statusBannerStrip
             HStack(spacing: 0) {
                 sidebarNavigation
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(width: HealthDoctorMetrics.hairlineWidth)
                 tabContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: HealthDoctorMetrics.hairlineWidth)
             configFooterBar
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("faber.health-doctor.sheet")
         .frame(
             minWidth: HealthDoctorMetrics.sheetMinWidth,
             idealWidth: HealthDoctorMetrics.sheetIdealWidth,

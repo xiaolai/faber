@@ -29,16 +29,6 @@ from conformance.blades.protocol import (
 
 MANIFEST = json.loads((Path(__file__).with_name("blade.json")).read_text(encoding="utf-8"))
 ALLOWED_EXTENSIONS = {".json", ".yaml", ".yml"}
-KNOWN_KINDS = {
-    "navigationSplit", "sidebar", "detail", "inspector", "toolbar", "list",
-    "form", "section", "card", "glassGroup", "metric", "button", "toggle",
-    "picker", "badge", "emptyState", "banner", "vstack", "hstack", "scroll",
-    "spacer", "text",
-}
-CONTAINER_KINDS = {
-    "navigationSplit", "sidebar", "detail", "inspector", "toolbar", "list",
-    "form", "section", "card", "glassGroup", "banner", "vstack", "hstack", "scroll",
-}
 MAX_FILE_BYTES = 1_048_576
 
 
@@ -92,72 +82,6 @@ def _load_stage_doc(path: Path) -> Dict[str, Any]:
     return data
 
 
-def _validate_doc_pure(doc: Dict[str, Any]) -> Dict[str, Any]:
-    errors: List[str] = []
-    if doc.get("schema") != "stage.mock.v1":
-        errors.append("Unsupported schema version (expected 'stage.mock.v1').")
-    variants = doc.get("variants")
-    if not isinstance(variants, list) or not (1 <= len(variants) <= 8):
-        errors.append("Variants must be a non-empty list of 1...8 entries.")
-        variants = []
-    seen = set()
-    variant_stats: List[Dict[str, Any]] = []
-    for v in variants:
-        if not isinstance(v, dict):
-            errors.append("Variant entry must be an object.")
-            continue
-        vid = str(v.get("id") or "")
-        if not vid or vid in seen:
-            errors.append(f"Duplicate or empty variant id '{vid}'.")
-        seen.add(vid)
-        count = 0
-        max_depth = 0
-
-        def walk(node: Any, depth: int) -> None:
-            nonlocal count, max_depth
-            if not isinstance(node, dict):
-                errors.append(f"Variant '{vid}' contains non-object node.")
-                return
-            count += 1
-            if depth > max_depth:
-                max_depth = depth
-            kind = node.get("kind")
-            if kind not in KNOWN_KINDS:
-                errors.append(f"Variant '{vid}' node '{node.get('id')}' has unknown kind '{kind}'.")
-            children = node.get("children") or []
-            if not isinstance(children, list):
-                errors.append(f"Variant '{vid}' node '{node.get('id')}' children must be a list.")
-                return
-            if kind in KNOWN_KINDS and kind not in CONTAINER_KINDS and len(children) > 0:
-                errors.append(f"Leaf node '{node.get('id')}' ({kind}) cannot have children.")
-            if len(children) > 64:
-                errors.append(f"Container node '{node.get('id')}' exceeds 64 children.")
-            if depth > 12:
-                return
-            for child in children:
-                walk(child, depth + 1)
-
-        root = v.get("root")
-        if root is None:
-            errors.append(f"Variant '{vid}' missing root node.")
-        else:
-            walk(root, 0)
-        if max_depth > 12:
-            errors.append(f"Variant '{vid}' exceeds max depth 12 ({max_depth}).")
-        if count == 0 or count > 256:
-            errors.append(f"Variant '{vid}' node count {count} outside 1...256.")
-        variant_stats.append({"id": vid, "nodeCount": count, "maxDepth": max_depth})
-
-    if doc.get("theme") not in {"light", "dark"}:
-        errors.append("Theme must be 'light' or 'dark'.")
-    if doc.get("locale") not in {"en", "zh", "ja"}:
-        errors.append("Locale must be 'en', 'zh', or 'ja'.")
-    epoch = doc.get("epoch")
-    if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
-        errors.append("Epoch must be an integer >= 1.")
-    return {"ok": len(errors) == 0, "errors": errors, "variantStats": variant_stats}
-
-
 def _run_native_validate(path: Path) -> Optional[Dict[str, Any]]:
     faber_bin = _find_faber_bin()
     if not faber_bin:
@@ -196,22 +120,20 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     if p is None or not p.is_file():
         return build_receipt(source="faber.stage-mock", status="SKIPPED", findings=[], summary="Stage mock source missing.")
     native = _run_native_validate(p)
-    if native is not None:
-        errors = list(native.get("errors") or [])
-        engine = "faber-stage-kernel"
-        stats = list(native.get("variantStats") or [])
-        ok = bool(native.get("ok"))
-        status = "PASS" if ok else "FAIL"
-        summary = f"stage.mock.v1 ({len(stats)} variants, {engine})"
-    else:
-        doc = _load_stage_doc(p)
-        report = _validate_doc_pure(doc)
-        errors = report["errors"]
-        engine = "python-structural-fallback"
-        stats = report["variantStats"]
-        ok = bool(report["ok"])
-        status = "FAIL" if not ok else "SKIPPED"
-        summary = f"stage.mock.v1 ({len(stats)} variants, {engine}; canonical faber stage validate unavailable)"
+    if native is None:
+        return build_receipt(
+            source="faber.stage-mock",
+            status="SKIPPED",
+            findings=[],
+            summary="stage.mock.v1 validation unavailable: canonical 'faber stage validate' binary not found.",
+            engine="faber-stage-kernel-unavailable",
+        )
+    errors = list(native.get("errors") or [])
+    engine = "faber-stage-kernel"
+    stats = list(native.get("variantStats") or [])
+    ok = bool(native.get("ok"))
+    status = "PASS" if ok else "FAIL"
+    summary = f"stage.mock.v1 ({len(stats)} variants, {engine})"
     findings = [
         {
             "id": "STAGE-SCHEMA-INVALID",

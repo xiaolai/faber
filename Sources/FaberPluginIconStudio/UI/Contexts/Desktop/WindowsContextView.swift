@@ -258,7 +258,7 @@ struct WindowsContextView: View {
 
             if showBadgeOverlay, let badgeText = viewModel.previewBadgeMode.badgeText {
                 windowsTaskbarBadgeOverlay(text: badgeText)
-                    .offset(x: 5, y: 4)
+                    .offset(x: DesktopContextMetrics.winBadgeOffsetX, y: DesktopContextMetrics.winBadgeOffsetY)
             }
         }
     }
@@ -267,12 +267,13 @@ struct WindowsContextView: View {
         let accent: Color = isDarkWallpaper
             ? DesktopContextMetrics.winAccentDark
             : DesktopContextMetrics.winAccentLight
+        let hPad: CGFloat = text.count > 1 ? DesktopContextMetrics.winBadgeHorizontalPadding : 0
         return Text(text)
             .font(.system(size: text.count > 1 ? DesktopContextMetrics.winBadgeMultiFontSize : DesktopContextMetrics.winBadgeSingleFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(isDarkWallpaper ? Color.black : Color.white)
-            .padding(.horizontal, text.count > 1 ? DesktopContextMetrics.winBadgeHorizontalPadding : 0)
-            .frame(minWidth: 14, minHeight: 14)
+            .padding(.horizontal, hPad)
+            .frame(minWidth: DesktopContextMetrics.winBadgeMinSize, minHeight: DesktopContextMetrics.winBadgeMinSize)
             .background(accent, in: Capsule())
             .overlay(
                 Capsule()

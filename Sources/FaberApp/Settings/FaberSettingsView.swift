@@ -9,6 +9,7 @@ struct FaberSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
     let workbenchHost: any FaberWorkbenchHostUI
     @Bindable var updateController: FaberUpdateController
+    var requestedTab: Binding<String?> = .constant(nil)
 
     @State private var selectedTab: SettingsTab = .permissions
 
@@ -34,7 +35,20 @@ struct FaberSettingsView: View {
                 }
                 .tag(SettingsTab.updates)
         }
-        .frame(minWidth: 600, minHeight: 540)
+        .frame(minWidth: WorkbenchMetrics.settingsMinWidth, minHeight: WorkbenchMetrics.settingsMinHeight)
+        .accessibilityIdentifier("faber.settings.root")
+        .onAppear {
+            applyRequestedTab(requestedTab.wrappedValue)
+        }
+        .onChange(of: requestedTab.wrappedValue) { _, newValue in
+            applyRequestedTab(newValue)
+        }
+    }
+
+    private func applyRequestedTab(_ rawValue: String?) {
+        guard let rawValue, let tab = SettingsTab(rawValue: rawValue) else { return }
+        selectedTab = tab
+        requestedTab.wrappedValue = nil
     }
 }
 
@@ -47,6 +61,7 @@ struct FaberPermissionsSettingsView: View {
     let workbenchHost: any FaberWorkbenchHostUI
 
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isRecheckingCompanion = false
 
     var body: some View {
         Form {
@@ -55,6 +70,7 @@ struct FaberPermissionsSettingsView: View {
             companionRuntimeSection
         }
         .formStyle(.grouped)
+        .accessibilityIdentifier("faber.settings.permissions.root")
         .task {
             permissionsManager.restoreGrantedFolders()
             permissionsManager.refreshSystemPermissions()
@@ -76,8 +92,8 @@ struct FaberPermissionsSettingsView: View {
                 Image(systemName: "folder.badge.gearshape")
                     .font(.title3)
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: WorkbenchMetrics.settingsIconSlotWidth)
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                     Text("Security-Scoped Project Folders")
                         .font(.subheadline.weight(.semibold))
                     Text("Folders you grant stay accessible across launches for Static Design-System Audits, Asset-Binary Audits, and Review artifacts.")
@@ -118,9 +134,9 @@ struct FaberPermissionsSettingsView: View {
                     HStack(spacing: WorkbenchMetrics.spaceSM) {
                         Image(systemName: folder.isReadable ? "folder.fill" : "folder.badge.questionmark")
                             .foregroundStyle(folder.isReadable ? Color.accentColor : Color.orange)
-                            .frame(width: 20)
+                            .frame(width: WorkbenchMetrics.settingsIconSlotSmallWidth)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                             HStack(spacing: WorkbenchMetrics.spaceXS) {
                                 Text(folder.displayName)
                                     .font(.callout.weight(.medium))
@@ -150,7 +166,7 @@ struct FaberPermissionsSettingsView: View {
                         Button {
                             permissionsManager.revealFolderInFinder(path: folder.path)
                         } label: {
-                            Image(systemName: "magnifyingglass")
+                            Image(systemName: "folder")
                         }
                         .buttonStyle(.borderless)
                         .help("Reveal in Finder")
@@ -183,10 +199,10 @@ struct FaberPermissionsSettingsView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 28, height: 28)
+                    .frame(width: WorkbenchMetrics.settingsSystemIconSize, height: WorkbenchMetrics.settingsSystemIconSize)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                     Text("macOS System Permissions · Optional (Host-Window Mode)")
                         .font(.subheadline.weight(.semibold))
                     Text("Only needed when inspecting live macOS windows on this Mac. Static audits, Review artifacts, Design Atlas, and App Icon work without these permissions.")
@@ -214,9 +230,9 @@ struct FaberPermissionsSettingsView: View {
                     Image(systemName: perm.symbolName)
                         .font(.callout)
                         .foregroundStyle(status.isGranted ? Color.green : Color.secondary)
-                        .frame(width: 22)
+                        .frame(width: WorkbenchMetrics.settingsPermissionIconWidth)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                         HStack(spacing: WorkbenchMetrics.spaceXS) {
                             Text(perm.title)
                                 .font(.callout.weight(.medium))
@@ -276,9 +292,9 @@ struct FaberPermissionsSettingsView: View {
                 Image(systemName: "server.rack")
                     .font(.title3)
                     .foregroundStyle(permissionsManager.companionStatus.isConnected ? Color.green : Color.secondary)
-                    .frame(width: 26)
+                    .frame(width: WorkbenchMetrics.settingsIconSlotWidth)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                     HStack(spacing: WorkbenchMetrics.spaceXS) {
                         Text("Companion Runtime")
                             .font(.subheadline.weight(.semibold))
@@ -300,15 +316,28 @@ struct FaberPermissionsSettingsView: View {
                 Spacer(minLength: WorkbenchMetrics.spaceSM)
 
                 Button {
+                    guard !isRecheckingCompanion else { return }
+                    isRecheckingCompanion = true
                     Task {
+                        defer { isRecheckingCompanion = false }
                         await workbenchHost.connectAndSyncWithDaemon()
                         await permissionsManager.refreshCompanionStatus(using: workbenchHost.companionHealthProvider)
                     }
                 } label: {
-                    Label("Re-check", systemImage: "arrow.clockwise")
+                    if isRecheckingCompanion || permissionsManager.companionStatus == .checking {
+                        HStack(spacing: WorkbenchMetrics.spaceXS) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Checking…")
+                        }
+                    } else {
+                        Label("Re-check", systemImage: "arrow.clockwise")
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(isRecheckingCompanion || permissionsManager.companionStatus == .checking)
+                .accessibilityIdentifier("faber.settings.permissions.recheck-daemon")
             }
             .padding(.vertical, WorkbenchMetrics.spaceXXS)
         } header: {

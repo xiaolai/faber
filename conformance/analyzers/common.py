@@ -264,6 +264,27 @@ def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
             raw = parsed.get(key)
             if isinstance(raw, list):
                 result["exclude"].extend(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+        # Do not leak a parent project's dogfood token_prefixes or config into explicitly excluded
+        # subtrees (e.g., conformance/testdata fixtures scanned standalone against that subtree).
+        manifest_dir = yaml_path.parent.resolve()
+        if cur != manifest_dir:
+            try:
+                rel_parts = cur.relative_to(manifest_dir).parts
+            except ValueError:
+                rel_parts = ()
+            for raw_excl in result["exclude"]:
+                excl_parts = Path(raw_excl.strip().strip("/")).parts
+                if excl_parts and rel_parts[: len(excl_parts)] == excl_parts:
+                    return {
+                        "exclude": [],
+                        "token_files": [],
+                        "token_prefixes": [],
+                        "token_prefixes_by_platform": {},
+                        "source_paths_by_platform": {},
+                        "max_suppressions": None,
+                        "manifest_dir": None,
+                        "macos_target_os": None,
+                    }
         for key in ("token_files", "tokenFiles"):
             raw = parsed.get(key)
             if isinstance(raw, list):

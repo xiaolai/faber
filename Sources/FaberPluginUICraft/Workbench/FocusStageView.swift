@@ -69,9 +69,13 @@ struct FocusStageView: View {
         }
         .padding(.horizontal, WorkbenchMetrics.spaceLG)
         .padding(.top, WorkbenchMetrics.spaceLG)
-        .padding(.bottom, WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight)
+        .padding(.bottom, bottomHUDClearance)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transaction { $0.animation = nil }
+    }
+
+    private var bottomHUDClearance: CGFloat {
+        WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight
     }
 
     // MARK: - Focused Interactive Tile
@@ -116,7 +120,9 @@ struct FocusStageView: View {
             .frame(height: WorkbenchMetrics.headerHeight)
             .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity))
 
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: WorkbenchMetrics.hairlineWidth)
 
             let hasFrame = target.lastGoodFrame != nil || loadFallbackImage(path: target.fallbackImagePath) != nil
             MediaSocketFrameView(
@@ -213,6 +219,8 @@ struct FocusStageView: View {
         ) {
             PinConfirmPopover(viewModel: viewModel)
                 .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("faber.workbench.pin-confirm-popover")
         }
     }
 

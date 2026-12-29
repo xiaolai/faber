@@ -158,9 +158,13 @@ struct CenterStageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func iosCornerRadius(for displaySize: CGFloat) -> CGFloat {
+        displaySize * StudioMetrics.radiusIOSIconRatio
+    }
+
     private func opticalSizeTile(pixelSize: Int, displaySize: CGFloat) -> some View {
         let tileShape = RoundedRectangle(
-            cornerRadius: displaySize * StudioMetrics.radiusIOSIconRatio,
+            cornerRadius: iosCornerRadius(for: displaySize),
             style: .continuous
         )
 
@@ -257,7 +261,7 @@ struct CenterStageView: View {
                 notifyOpticalSwatch(isDark: true)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXXS) {
                 Text("Android 24 dp Notification")
                     .font(.caption.weight(.semibold))
                 Text("ic_stat_notify.png · monochrome")
@@ -283,13 +287,13 @@ struct CenterStageView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .foregroundStyle(isDark ? Color.white : Color.black)
-                    .frame(width: 20, height: 20)
+                    .frame(width: StudioMetrics.notifyPreviewGlyphSize, height: StudioMetrics.notifyPreviewGlyphSize)
             } else {
                 Image(systemName: "bell.fill")
                     .foregroundStyle(isDark ? Color.white : Color.black)
             }
         }
-        .frame(width: 30, height: 30)
+        .frame(width: StudioMetrics.notifyPreviewSlotSize, height: StudioMetrics.notifyPreviewSlotSize)
         .background(
             isDark ? Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity) : Color(nsColor: .textBackgroundColor),
             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
@@ -304,8 +308,8 @@ struct CenterStageView: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 16, height: 16)
-                        .frame(width: 30, height: 30)
+                        .frame(width: StudioMetrics.notifyPreviewTrayGlyphSize, height: StudioMetrics.notifyPreviewTrayGlyphSize)
+                        .frame(width: StudioMetrics.notifyPreviewSlotSize, height: StudioMetrics.notifyPreviewSlotSize)
                         .background(
                             Color(nsColor: .textBackgroundColor),
                             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
@@ -316,8 +320,8 @@ struct CenterStageView: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 16, height: 16)
-                        .frame(width: 30, height: 30)
+                        .frame(width: StudioMetrics.notifyPreviewTrayGlyphSize, height: StudioMetrics.notifyPreviewTrayGlyphSize)
+                        .frame(width: StudioMetrics.notifyPreviewSlotSize, height: StudioMetrics.notifyPreviewSlotSize)
                         .background(
                             Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity),
                             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
@@ -325,7 +329,7 @@ struct CenterStageView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXXS) {
                 Text("Windows 16 px Dual Tray")
                     .font(.caption.weight(.semibold))
                 Text("tray-light.ico · tray-dark.ico")
@@ -389,7 +393,7 @@ struct CenterStageView: View {
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
-                .frame(height: 0.5)
+                .frame(height: StudioMetrics.separatorHairlineHeight)
         }
     }
 

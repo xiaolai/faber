@@ -46,7 +46,9 @@ struct HIGInspectorCard: View {
                     standardScenarioControls
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: WorkbenchMetrics.hairlineWidth)
 
                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
                     Picker("Apply Scope", selection: $viewModel.applyScope) {

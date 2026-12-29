@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "1e475432b39f91b6bfb4949c086e1edd0426d35b2817e29ad39714ce0d716b27"
+    "sha256": "fafad2dcb5b7d485bbc507e6415cb93f6ab7491de8066826b813c3b0f2b4132e"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -12,42 +12,62 @@
   "Sources/FaberApp/Settings/FaberSettingsView.swift": {
     "reason": "Settings controls, permission badges and abbreviated paths.",
     "role": "presentation",
-    "sha256": "ae0e840ec0058465f9314f713e370e141202ea5607b5f397d9efc0ee66a885f6"
+    "sha256": "2059ae6a140dd5f674a17aa52fb781bacdcd4976efafa753b3be5ba216bc5674"
   },
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
     "role": "adapter",
-    "sha256": "076341b6db536143b80f6dc1e497f10ed5b22a2963418183cdae788ea5ac7d1e"
+    "sha256": "068e03258693e058819744765caa29b3af0e1249eb18bb850017e9119240e9d9"
+  },
+  "Sources/FaberApp/Shell/FaberAppRoute.swift": {
+    "role": "presentation",
+    "reason": "Pure launch-route parser (--faber-route / FABER_ROUTE) mapping manifest routes onto workspace state and accessibility identifiers (Wave D, #3621).",
+    "sha256": "3c0717b36665b87fabb71909ef0a7cc46e7ce26acbfb49ee4ef4c433beb9a4c7"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
     "role": "presentation",
-    "sha256": "a4fe0e072e722f9a76cf5ceb972213288777af90ff6de4d7cae0afc036958736"
+    "sha256": "f03931074f7b3945146ff8f016b44c6f2d3f49a4f750fa0c7daee5329c4f0fbc"
   },
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
     "role": "presentation",
-    "sha256": "40d776b0e7e4f9e68edb59b522df3d09e07a97a90bfd0203ddc44467f881ca5d"
+    "sha256": "af6086dd0b9e73b94cdf431860b06cf48988d11db5aa03cda2fa8a14cc7173d8"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
     "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer/installer callbacks, coordinates daemon updates via FaberDaemonUpdateProviding, and deletes persisted failureLogURL only after UTF-8 read succeeds (Wave A, #3618).",
     "role": "presentation",
-    "sha256": "f5632db338e8c4b99318afa326f8941415d61bb82b4d8c856d091d019fdeda89"
+    "sha256": "a5c7d58b0ef57c3ea439123b874c66f7c54f2c28141136ffe16d703dc62a7b1b"
   },
   "Sources/FaberApp/Updates/FaberUpdateSettingsView.swift": {
     "reason": "Binds update settings and progress to the controller.",
     "role": "presentation",
-    "sha256": "6cb2e3ee755eefc801ae2fe40742cdc7b5bd3be4ae78b66ab9b3c37516dfd0bd"
+    "sha256": "9f5613236b8afb39eaac6f3f79b881546ed67969c6b45d199d74a7a21c9c54bf"
   },
   "Sources/FaberApp/Updates/SparkleUpdateSource.swift": {
     "reason": "Wraps Sparkle and translates updater callbacks.",
     "role": "adapter",
     "sha256": "d8d89eac789d711368c58d24c5523814ba927f9c6ddda6cdc8287d3db8018639"
   },
-  "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
-    "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
+  "Sources/FaberApp/Workbench/UniversalReviewDetailView.swift": {
     "role": "presentation",
-    "sha256": "df6b1501d44d7a60a296c07ee74db01c3772c28963dd7e31dbfdf22d12d9648e"
+    "reason": "Split from UniversalReviewView.swift; pure SwiftUI review stage and declarative surface renderer with semantic hairlines and a11y identifiers (Wave D, #3621).",
+    "sha256": "1dc56a2d6f70a10239deaec4babea982645b85ec1e039746bfdb7c0c64e107db"
+  },
+  "Sources/FaberApp/Workbench/UniversalReviewModel.swift": {
+    "role": "presentation",
+    "reason": "Split from UniversalReviewView.swift; delegates review-source-paths.json persistence and bundle digest verification to faberd/core (Wave D, #3621).",
+    "sha256": "748cf583c07e79b7e346d468e1dba3e134e80ba844a972c374f28028d41c2bf1"
+  },
+  "Sources/FaberApp/Workbench/UniversalReviewSheets.swift": {
+    "role": "presentation",
+    "reason": "Split from UniversalReviewView.swift; patch preview sheet, scar promotion sheet, and trace timeline popover with a11y identifiers (Wave D, #3621).",
+    "sha256": "6307535d52b4c497b81ac4e0453acf41dcdd497fe4b4818becf29ad7b33bbcee"
+  },
+  "Sources/FaberApp/Workbench/UniversalReviewSidebarView.swift": {
+    "role": "presentation",
+    "reason": "Split from UniversalReviewView.swift; native sidebar packet list with semantic hairline separators (Wave D, #3621).",
+    "sha256": "86c6f2bf57518da054bae28bdb7508085c4f87a8ae12e6db08d8b8bdfbcbf484"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Documents --evidence-receipt, --critique, --require-critique, and --author-family across check, audit, and matrix (#3537).",
@@ -57,7 +77,7 @@
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Routes Wave 3 audit flags (--critique, --require-critique, --author-family, --evidence-receipt) to orthogonal audit parser (#3537).",
     "role": "transport",
-    "sha256": "46df025d0079c3a05cba8b4ed89135beb8ea89a489337497a85487bfd89797e6"
+    "sha256": "e9e52ecb6b13fcf2c6c6ec6e23f65edb22cefc8f596208bdeeadd544095b4d1a"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
     "reason": "Uses _NSGetExecutablePath/Bundle.main/absolute argv[0] only (rejecting bare relative argv[0]), protocol-18 validation, and dev-profile precedence (Wave B R2 fix, #3619); bumped expectedConformanceProtocol to 19 (#3620).",
@@ -67,7 +87,7 @@
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
     "role": "transport",
-    "sha256": "5fe779710ec7db0f8c54634e19b737495e98a95d8d97ee3b136f8b222d97c545"
+    "sha256": "e89772661560d3764f512d425066dda191b430390adf051b7fa235d4a06ae616"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -237,7 +257,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "91099ea1b9a9532a45a017f336922a8087df68ae3663f32850850b766c62a129"
+    "sha256": "a7dc7b5d38e0b80af75cb434c0795cbf09f0c1f267ec88e4ed067fcf98a97df6"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Legacy routes CLI adapter emitting [DEPRECATED \u2014 use faber.yaml] stderr notice; list/validate are read-only while init writes manifests (with --force overwrite) (#3524).",
@@ -542,7 +562,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Schedules background review-shm CAS prune on startup and switches startPreview to single-row ledger.session(id) with bounded agent-yield backoff (Wave B, #3619).",
     "role": "adapter",
-    "sha256": "abbaf3786b0bcc042aea2db4c37c407aef7de33a1323217fb745b4857605b721"
+    "sha256": "c1d83a803b8cbb4b4b019890c16c5ad0eb6c470a7898c0ac26400c0f206b99f7"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -694,10 +714,30 @@
     "role": "adapter",
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
+  "Sources/FaberDaemonCore/ReviewV2Engine+Open.swift": {
+    "role": "adapter",
+    "reason": "Split from ReviewV2Engine.swift; artifact opening, blade resolution, CAS storage, and magic-byte gate (Wave D, #3621).",
+    "sha256": "879e4d970ec737aed21a8eb35ec3abcb797f281249ce6670ea8476009263d204"
+  },
+  "Sources/FaberDaemonCore/ReviewV2Engine+Patch.swift": {
+    "role": "adapter",
+    "reason": "Split from ReviewV2Engine.swift; optimistic patch target resolution, dry-run/CAS patch staging, and digest checks (Wave D, #3621).",
+    "sha256": "f7ad4ee5958548a63e42109a0a1eee42d222ccdd28868c24c47116508c3e1878"
+  },
+  "Sources/FaberDaemonCore/ReviewV2Engine+Queries.swift": {
+    "role": "adapter",
+    "reason": "Split from ReviewV2Engine.swift; packet/context/list/attention/trace queries and ledger decoders (Wave D, #3621).",
+    "sha256": "bac46bb010399c61f5963bb3d19ad172bd0c2f030a7afe89f23ea6556c21c920"
+  },
+  "Sources/FaberDaemonCore/ReviewV2Engine+Scar.swift": {
+    "role": "adapter",
+    "reason": "Split from ReviewV2Engine.swift; anchor marking, review decisions, read-only blade actions, and scar promotion (Wave D, #3621).",
+    "sha256": "985e338187f7ac78baa6f47c37eedcd2184b20d6bc76413c5ea49ecb5d810d19"
+  },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Review v2 engine validating absolute NUL-free patch/scar paths (projectRoot/bad/good/clean), creating 0o700 scar inbox, passing --flag=value args, and sanitizing hig_flywheel Python env (Wave A R1, #3618).",
     "role": "adapter",
-    "sha256": "a735db27b4a3a295df597f266322ce918480f5ef98b7436411a760ab0cce3756"
+    "sha256": "e96034a94ddcad9ed4fecf2c6f79a6459cacb96b0a8bbe0bebcf94177d1b3dd2"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -927,7 +967,7 @@
   "Sources/FaberPluginHostUI/FaberHostMetrics.swift": {
     "reason": "Adds sheet sizing tokens for pin editor and Screen Sharing sheet (#3546).",
     "role": "presentation",
-    "sha256": "1bfd515491faaca266f033eab9290a9524fbe6fbd852fb192d8e41e83bb98bdb"
+    "sha256": "cfc22a36aa4a86de3cc44ac8511773d7a5e93a53a3699763a6b7228734d39624"
   },
   "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": {
     "reason": "Native macOS bookmark, system permission and settings integrations.",
@@ -937,17 +977,17 @@
   "Sources/FaberPluginHostUI/FaberPluginUI.swift": {
     "reason": "Lean Tier-2 FaberPluginUI core protocol, opt-in capability protocols, implicit-Shift-aware FaberShortcutChord, namespaced FaberPluginCommandResolver, host callbacks, and FaberPluginUIRegistry.",
     "role": "contract",
-    "sha256": "d9334fc15e666bca2e60deca8a26f8e8c095a864358b571e4e457439083440ef"
+    "sha256": "9c05fb48fdc9e1c01ca3a373d39cba8098dfb5d72fd2d0dac8d67b2684c1c07d"
   },
   "Sources/FaberPluginHostUI/FaberReviewFallbackProtocol.swift": {
     "reason": "Narrow FaberReviewFallbackProviding, FaberGUIErrorMirroring, and FaberDaemonUpdateProviding protocols decoupling FaberApp from FaberDaemonCore and FaberRuntime (Wave C, #3290).",
     "role": "contract",
-    "sha256": "6119215b02038c6d1067c2db65bf0edb95a2850050ed3e92166a33a3c0f50b6d"
+    "sha256": "07ed5390c1bc5d890930ad81ab2a5a5c6ef85e9f0390299eb50e425429fb74c8"
   },
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView (including fetchArtifactData(digest:)) from FaberPluginUICraft and LiveWall (Wave C, #3290).",
     "role": "contract",
-    "sha256": "b8edca3bfa6a735ac10276f06c3f4c205ddc46db1e6e53789928c705dcec989f"
+    "sha256": "42645987faa919fdc089b1b660f965390fba131fd129026bb8dbe8e799498ee8"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -977,7 +1017,7 @@
   "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberPluginUI adapter conforming explicitly to Icon Studio capability protocols (fixture, project sync, snapshot, live watch, dialogs, commands, tray icon, preview image).",
     "role": "presentation",
-    "sha256": "cb34bd7c4c6dae9c7b36bc08219c1abe79870b340dafbd3333e7d7127a9ead62"
+    "sha256": "5c39a5fab74b6768b3de2d3540b976a5f4e2ae6e90369137ac07378a3d7aeb1c"
   },
   "Sources/FaberPluginIconStudio/UI/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -987,7 +1027,7 @@
   "Sources/FaberPluginIconStudio/UI/CenterStageView.swift": {
     "reason": "Renders editor or comparison stage and adapts preview gestures.",
     "role": "presentation",
-    "sha256": "9bc2883f49e1e125d95fc429cfc3707f2ef77722499b3b9e5381a1e76825c7f3"
+    "sha256": "30264e93142c9d53b52b6cbaab399527abb20f1881e8bd7d7ff19ac3a4472303"
   },
   "Sources/FaberPluginIconStudio/UI/ContextNavigatorBar.swift": {
     "reason": "Context choice UI.",
@@ -1002,7 +1042,7 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/DesktopContextMetrics.swift": {
     "reason": "Desktop preview sizes and spacing.",
     "role": "presentation",
-    "sha256": "cd505ad576ab17740680be314a7ac2aebb568447eb49f6f0cb60024d3828c600"
+    "sha256": "64ba3ea8ebe2668db79ba3b28af628aea06d430881ca722300303486ed85ecad"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/FluentVectorIcons.swift": {
     "reason": "Draws Windows neighbor icon paths.",
@@ -1012,12 +1052,12 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/LinuxContextView.swift": {
     "reason": "Composes GNOME and KDE preview surfaces and tiles.",
     "role": "presentation",
-    "sha256": "6f8b99ba44a7e346d3b1a53fabfc74e8d7b2334b7bbcc174233f5c570c7386c0"
+    "sha256": "42cdc6b063a0a6852db8e7a6b27ffede36dd26e4aad2a9ef33113ce713439225"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/MacOSContextView.swift": {
     "reason": "Unifies menu bar SF Symbol weights to .medium and extracts menuBarAppLabels (#3546).",
     "role": "presentation",
-    "sha256": "955dce53da2dbfaf136538aaec67b67a26e57b9e116f38a9309ebe49ed67016b"
+    "sha256": "b4b025b68b18e842ef365bf78e1b8a1b7cafb42746df5e06d32186b4f90bb48a"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/SystemIconProvider.swift": {
     "reason": "Loads platform app icons from native bundles, caches and rasterizes them for previews.",
@@ -1027,12 +1067,12 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/WindowsContextView.swift": {
     "reason": "Extracts systemTrayClock helper to separate text weights from SF Symbols (#3546).",
     "role": "presentation",
-    "sha256": "5548ab2f80481be429dff07df945858b3fdfe110876fe2482124c40caf18a1f2"
+    "sha256": "08d6c3e975f82ad7be35dd063591d905892ba320a0fa5dcb6b545acd32520e95"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidHarmonyContextView.swift": {
     "reason": "Unifies status bar 5G badge weight to .semibold matching sibling SF Symbols (#3546).",
     "role": "presentation",
-    "sha256": "12fc3d556764b0e7d78a51566ffdd51aca9a7113f3dfd3c29dc9cd163c27955c"
+    "sha256": "17997e155012934e2b4b17034eab657788621ec8baf98bda03ef44b49066bccf"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidVectorIcons.swift": {
     "reason": "Draws material neighbor glyphs.",
@@ -1047,17 +1087,17 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/MobileWebContextMetrics.swift": {
     "reason": "Device and browser preview layout constants.",
     "role": "presentation",
-    "sha256": "7cf99084762ac6d5523de88b5399dc44f20023288821263a7fbfd33aa0410e3e"
+    "sha256": "46cb65771cbb04e860ed0062625ca5ef8d944dd1f4f17558088d48c191e8aadb"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/WebContextView.swift": {
     "reason": "Composes PWA, web clips, favicon and browser chrome previews.",
     "role": "presentation",
-    "sha256": "d0b2a231e764edd72ce87cf966539f363e184cce617a8f81249604373c64d03a"
+    "sha256": "d9aeb9e480cfdc2d7676b352f7c441f38366fc452e89bb84e73dbf8b89093d4f"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Shared/HardwareDeviceFrame.swift": {
     "reason": "Draws frame hardware, camera cutouts and metallic buttons.",
     "role": "presentation",
-    "sha256": "103160a28e711fc4b16a9d2babfdcf982d411e7b74766578df3ae8987d3d42c8"
+    "sha256": "441b856249b1f4253272265001afede097248dfb631a6d643bbcbe4313004aed"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Shared/WallpaperProvider.swift": {
     "reason": "Reads resource bundles and live wallpaper, decodes native thumbnails and creates fallback artwork.",
@@ -1072,12 +1112,12 @@
   "Sources/FaberPluginIconStudio/UI/ExportSheetView.swift": {
     "reason": "Binds folder selection and platform controls to ExportSheetSelectionState and invokes export.",
     "role": "presentation",
-    "sha256": "a3adcd3e722c22f1f5260082201cfee0fe6e538f88480e5425fe4fc871768ef6"
+    "sha256": "4f2ef8566a99a65cc3c7e1566d583591177cc6d1d748c8d7f552068ec2bd51da"
   },
   "Sources/FaberPluginIconStudio/UI/FullBleedMaskInspectorView.swift": {
     "reason": "Simulates platform masks, overlays and split wipe for inspection.",
     "role": "presentation",
-    "sha256": "fda270ec975e8279e55c1247e4fa4a0d9ab6131ad6ca2806b436d7f8262d0b67"
+    "sha256": "58dd910b05375fe158ba54347e20d4186d9287913474d6fb2115944a6ad37570"
   },
   "Sources/FaberPluginIconStudio/UI/IconCompareModels.swift": {
     "reason": "Native image handles, tile labels, display sizes and backgrounds for portable board records.",
@@ -1087,7 +1127,7 @@
   "Sources/FaberPluginIconStudio/UI/IconCompareStageView.swift": {
     "reason": "Renders the ordered comparison grid and dispatches file drops, selection and toolbar actions.",
     "role": "presentation",
-    "sha256": "9fcd4790095714f3a79904133d32f54f35954a63e578725c3e43d8fdaea2f62c"
+    "sha256": "e5dc26d78d7b4d03918a40f2710a46486b17162733e05a4ba54f5dc12af0c5c5"
   },
   "Sources/FaberPluginIconStudio/UI/IconStudioFileWatcher.swift": {
     "reason": "Parent-directory and Assets DispatchSource watcher with debounce and stat fallback; delegates reload decisions to Rust.",
@@ -1097,12 +1137,12 @@
   "Sources/FaberPluginIconStudio/UI/InspectorView.swift": {
     "reason": "SwiftUI controls and bindings to Studio edits, including metadata and platform appearance.",
     "role": "presentation",
-    "sha256": "e882d21090a935819a2d5780a16390e353067b4208beee05b30526b704622b61"
+    "sha256": "7818e09543a5452ead7e3eba08775d42e009e7e9edd018db00bed699d6c840aa"
   },
   "Sources/FaberPluginIconStudio/UI/SidebarView.swift": {
     "reason": "Layer list, native drag payload decoding, pointer hit testing, undo bindings and insertion indicators.",
     "role": "presentation",
-    "sha256": "93cb34ae0f19b5cd84bcefe2f8e4f8e8c22aa4f94594790bd9dbddf7a3cfe0b5"
+    "sha256": "2d0924b4823fa6eb1c8bc45dda7ca98edb5816dacadf217151fcfa1f20a14623"
   },
   "Sources/FaberPluginIconStudio/UI/StageEnvironmentBar.swift": {
     "reason": "Native pickers and tooltips for comparison and platform preview settings.",
@@ -1117,7 +1157,7 @@
   "Sources/FaberPluginIconStudio/UI/StudioMetrics.swift": {
     "reason": "Icon editor and adaptive comparison grid layout constants.",
     "role": "presentation",
-    "sha256": "b7ed266ea80d4fd61da2c94d9a43fe59e8d3dc353e09a52fb5a9eaa6bc2086dd"
+    "sha256": "854a621bcad68e12693e3647d08fb672fbf3f423db246349b76605c5aeeef478"
   },
   "Sources/FaberPluginIconStudio/UI/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
@@ -1127,7 +1167,7 @@
   "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift": {
     "reason": "Daemon RPC bridge forwarding daemon-managed sshTunnelHost/sshRemotePort/sshPort/proxyJump and optional allowHostWindow on session.connect_rfb (Wave A R1, #3618).",
     "role": "transport",
-    "sha256": "0509845b38c660b5923656523218e541511290ad99c5104e855ab3a3b8941f0c"
+    "sha256": "d0defd686b7277f850e7eafeb307cdde31c8ee41c267dbb63c1b63dbb78e70ff"
   },
   "Sources/FaberPluginUICraft/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -1162,12 +1202,12 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Doctor UI model keeping fast checks safe during live faberd lock (#3182).",
     "role": "presentation",
-    "sha256": "2aef38a677b80ca3429d7d5aa1fd60eb069891973c3c240a0c4e7b5fde7ca93a"
+    "sha256": "d81c3df37275ed95b4b1e67dd49b84f74990d7b2babd122cf35c18137666e5d8"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Adds .help() tooltips to dismiss icon buttons (#3546).",
     "role": "presentation",
-    "sha256": "ff9edf670a37f58de17f6fcb682a3e4f0e62872f6346340360f51d6f3ee70693"
+    "sha256": "360a128079ee1003a212b2493bddc4a2133312df42d8c950f9fdacf7399a5e89"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 including Physical Device mode, Scan Phones, and Linux/Web remote kind selectors (#3074).",
@@ -1192,7 +1232,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberWorkbenchHostUI adapter with zero unused capability stubs and capability-protocol casts for Icon Studio integrations.",
     "role": "presentation",
-    "sha256": "035600017ed03f9b091ea189f84ba098ecf15dc85cdd16ef673eba60e445db8a"
+    "sha256": "29b1bc7ce3f0772d023aa5fe8c27d209c4276c0e84a37ee6d53c6a1222549dcb"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1202,7 +1242,7 @@
   "Sources/FaberPluginUICraft/Workbench/BrowserParityStageView.swift": {
     "reason": "Adds explicit min/ideal sheet frame on pinEditor (#3546).",
     "role": "presentation",
-    "sha256": "e0e297a8c76050d8c05842849af414638913cf672d668dcfd90d245c1cd83b25"
+    "sha256": "39926df91d887ca9ebd314b6dd526cba927b02d92bc981d61ffedd43e13e9078"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityViewModel.swift": {
     "reason": "Aliases shared BrowserSession and BrowserViewportPreset without extra decisions.",
@@ -1212,7 +1252,7 @@
   "Sources/FaberPluginUICraft/Workbench/CompareStageView.swift": {
     "reason": "Adds .help() tooltip to remove-column icon button (#3546).",
     "role": "presentation",
-    "sha256": "edce40ec37132827f69ce45c9f5bd12744ce19a4a03c48183ac195b5808fd8cb"
+    "sha256": "20724929ab17607d4ed945b41f9f177e337a437101bc252351accb8ba686e983"
   },
   "Sources/FaberPluginUICraft/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
@@ -1222,7 +1262,7 @@
   "Sources/FaberPluginUICraft/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
     "role": "presentation",
-    "sha256": "094f6fcd3c127bcdf651429903b396ff4a0286661bde26d7eabfc811fab37cdf"
+    "sha256": "cfc15037c10f4a01ce8fb4d76e2f9a446c079924e48389b5154fcf0df6625561"
   },
   "Sources/FaberPluginUICraft/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -1232,22 +1272,22 @@
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays sidebar/stage via PreviewImagePlugin capability cast; passes isRemote + effectiveStatusWord to TargetReadinessBadge and renders foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "40934573a7c835092a3ec6b3be7dc435444d4fbf48c14f961d92ad16237ee5d0"
+    "sha256": "73dc7e07d61aa4741e01f36b9c508451816da62936bde39a1ba8740640f30965"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Adds .help() tooltips to runtime guidance and daemon error dismiss buttons (#3546).",
     "role": "presentation",
-    "sha256": "46b0503e97fb157c018abb564f62f964473b30478b6c21272ef0401299ba4402"
+    "sha256": "3f900a0183a15789d29f64f8e15e6c7f6db9a887c68a2beef6a2ebc28e97772c"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
     "role": "presentation",
-    "sha256": "f9b9fccb9a84d51bbffe44d309124441f5210608f3d571739d1ee8b3a297c5bd"
+    "sha256": "c50cedce40c16a4bfa8945e36b58f2c3687b0b99fd56f9b4ad87f891f641bd4f"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGInspectorCard.swift": {
     "reason": "Adds .help() tooltip to re-run audit icon button (#3546).",
     "role": "presentation",
-    "sha256": "6d5d987f893b002d092e94880f644f2cda346025be7bc1c364b4bbf510bb50ca"
+    "sha256": "7359db6df81c8aef386af6270e51df08a9063c138a8d8c51b218266b77a7e4a5"
   },
   "Sources/FaberPluginUICraft/Workbench/PNGReviewSession.swift": {
     "reason": "Adapts shared review state to ImageIO decoded pixels.",
@@ -1267,12 +1307,12 @@
   "Sources/FaberPluginUICraft/Workbench/ReviewStageView.swift": {
     "reason": "Delegates formal evidence status to ReviewEvidenceAvailability and renders diff images, badges and overlays.",
     "role": "presentation",
-    "sha256": "efbe33227419b7d044e9ec57868e534c5014affeb21ac070f794afd4a9f66bc1"
+    "sha256": "c3e36a4c55a6103be3c6197c848416b1cc76f29b9275e784ba889b848880f536"
   },
   "Sources/FaberPluginUICraft/Workbench/ReviewV2HostAdapters.swift": {
     "reason": "Live host adapters implementing FaberReviewFallbackProviding, FaberGUIErrorMirroring, and FaberDaemonUpdateProviding cleanly via ReviewV2Engine static helpers, DaemonUpdateSafety, and LiveWallStateStore (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "b50ed5e5a6af4a7b4a23d9698808407d4b0b2c7d9c1af63258dea7eb3ad2f697"
+    "sha256": "201df227a9b11834efcd571a550e20da9456eade7c3b71a61fb41329ff91ac9c"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
     "reason": "Delegates SSH-tunneled RFB connections to faberd-owned SSHPortTunnelLease and trims sshTunnelHost on Keychain save to match daemon lookup (Wave A Option A, #3618).",
@@ -1302,7 +1342,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "aa6e37835a12e75fc7783e8d63af36712d1d9212e75806ac00aad373c242c7af"
+    "sha256": "c81a30818f2f629e7c9c430694afcb8a41b9aedf4174446be19b18f09edf0669"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchStateWatcher.swift": {
     "reason": "Parent-directory DispatchSource watcher for workbench-state.json with debounce and stat fallback; delegates switch decisions to Rust.",
@@ -2192,17 +2232,17 @@
   "Sources/FaberStageRenderer/FaberStageSwiftUIRenderer.swift": {
     "reason": "Pure declarative macOS 26/27 SwiftUI renderer for all 22 stage.mock.v1 native control kinds.",
     "role": "presentation",
-    "sha256": "d35120295b33daef00e346649b87646aea6ceead179de4dee66c23756882a3d4"
+    "sha256": "64567a07e9ada3a9954e9c62fd93ed73669ebd09cd97dedd4f27815660e58aa9"
   },
   "Sources/FaberStageRenderer/FaberStageTokens.swift": {
     "reason": "Centralized layout, radius, typography, and opacity design tokens for FaberStage.",
     "role": "presentation",
-    "sha256": "4314b6a0901f7782ef3c2e4a63a9a5779fbfc54a5f7ef9d532d0e033055ae6e1"
+    "sha256": "bf7a41af3cfa6547b14175e5d41e8870b3e42b1f618570ec6db8083066c8fd06"
   },
   "Sources/FaberStageUI/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "af73dacdbaf65257b205832616a445ca8f1b8483922e7d46c5711b293af46b16"
+    "sha256": "eb3270241fe865759c29c36d686952099986e5c090f350d1e087d413b692d44e"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",
@@ -2222,7 +2262,7 @@
   "conformance/analyzers/common.py": {
     "reason": "Scans HTML/Vue/Svelte <script> blocks in JS mode, caps JS/TS/JSX/TSX single/double-quoted string scans at newlines so prose apostrophes do not swallow comments, and adds allow_prev_line option to allow helpers (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "02c278cdae3148f2e5912953a60b45e09f647dc8c17a912f7f21dcfd434d2654"
+    "sha256": "c4695dfe6e62ccd5c382feee5882ca72299dcf8a8fefcf60557c86ad8168a748"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Excludes dot-prefixed method call invocations (base./this.) from KeyDown handler declaration matching (Wave C R2, #3620).",
@@ -2312,7 +2352,7 @@
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "f3eddd970d7807f8b51175fd2eda36d76f896c2471fd9ec2c08b2442c39ea05f"
+    "sha256": "273e3863976237794e6aad61b9b6a0ca14662f431f28cb339a922d75b87a67c3"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",

@@ -477,6 +477,59 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         return try decodeValue(ReviewV2Receipt.self, from: value)
     }
 
+    func loadSourcePaths() async throws -> [String: String]? {
+        let value = try await call(method: "review.v2.source_paths.list", params: .object([:]))
+        guard case .object(let obj) = value,
+              case .object(let rawMap) = obj["sourcePaths"] else {
+            return nil
+        }
+        var out: [String: String] = [:]
+        for (k, v) in rawMap {
+            if case .string(let s) = v { out[k] = s }
+        }
+        return out
+    }
+
+    func persistSourcePath(outputId: String, path: String) async throws -> [String: String]? {
+        let value = try await call(
+            method: "review.v2.source_paths.set",
+            params: .object(["outputId": .string(outputId), "path": .string(path)])
+        )
+        guard case .object(let obj) = value,
+              case .object(let rawMap) = obj["sourcePaths"] else {
+            return nil
+        }
+        var out: [String: String] = [:]
+        for (k, v) in rawMap {
+            if case .string(let s) = v { out[k] = s }
+        }
+        return out
+    }
+
+    func verifyLocalSourcePath(
+        outputId: String,
+        sourceDigest: String,
+        sourceBytes: Int,
+        isBundle: Bool,
+        candidatePath: String?
+    ) async throws -> String? {
+        var params: [String: JSONValue] = [
+            "outputId": .string(outputId),
+            "sourceDigest": .string(sourceDigest),
+            "sourceBytes": .integer(Int64(sourceBytes)),
+            "isBundle": .bool(isBundle),
+        ]
+        if let candidatePath {
+            params["candidatePath"] = .string(candidatePath)
+        }
+        let value = try await call(method: "review.v2.verify_source", params: .object(params))
+        guard case .object(let obj) = value else { return nil }
+        if case .string(let verified) = obj["verifiedPath"] {
+            return verified
+        }
+        return nil
+    }
+
     func fetchArtifactData(digest: String) async throws -> Data? {
         guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
         let maxRawBytes = 10 * 1024 * 1024

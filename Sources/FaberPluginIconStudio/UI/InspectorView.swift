@@ -703,7 +703,7 @@ struct InspectorView: View {
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
-                .frame(height: 0.5)
+                .frame(height: StudioMetrics.separatorHairlineHeight)
         }
     }
 }

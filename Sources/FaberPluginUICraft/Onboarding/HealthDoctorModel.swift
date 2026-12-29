@@ -400,21 +400,90 @@ final class HealthDoctorModel {
         let resolvedAIService = aiService ?? AIProviderService(daemonRoot: daemonPaths.rootURL)
         self.aiService = resolvedAIService
         self.doctorRunner = doctorRunner ?? { options in
-            let doctor = try RuntimeDoctor(paths: daemonPaths)
-            return try doctor.diagnose(options)
+            let client = FaberDaemonClient(paths: daemonPaths, timeout: 15.0)
+            var params: [String: JSONValue] = [
+                "deep": .bool(options.deep),
+                "fix": .bool(options.fix),
+                "layer": .string(options.layer.rawValue),
+                "includeErrorLimit": .integer(Int64(options.includeErrorLimit)),
+            ]
+            if let platform = options.platform {
+                params["platform"] = .string(platform.rawValue)
+            }
+            if let projectDir = options.projectDir {
+                params["dir"] = .string(projectDir)
+            }
+            do {
+                let value = try client.call("doctor", params: .object(params), autoLaunch: false)
+                return try value.decode(DoctorReport.self)
+            } catch {
+                // Honest fallback: report daemon reachability failure cleanly while still permitting local diagnostics.
+                throw NSError(
+                    domain: "FaberHealthDoctorRPC",
+                    code: 3,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "faberd is unreachable for live doctor RPC (\(Self.formatError(error))). Start faberd or run 'faber doctor' in CLI.",
+                    ]
+                )
+            }
         }
         self.environmentRunner = environmentRunner ?? {
-            EnvironmentScanner().scan()
+            let client = FaberDaemonClient(paths: daemonPaths, timeout: 10.0)
+            if let value = try? client.call("environment.scan", params: .object([:]), autoLaunch: false),
+               let report = try? value.decode(EnvironmentScanReport.self) {
+                return report
+            }
+            #if arch(arm64)
+            let archName = "arm64"
+            #else
+            let archName = "x86_64"
+            #endif
+            return EnvironmentScanReport(
+                hostArch: archName,
+                diskFreeBytes: 0,
+                memoryCeilingBytes: 0,
+                virtualizationSupported: false,
+                artifacts: [],
+                readyPlatforms: [],
+                partialPlatforms: [],
+                missingPlatforms: FaberPlatform.allCases.map(\.rawValue),
+                totalEstimatedDownloadBytes: 0,
+                scannedAt: ISO8601DateFormatter().string(from: Date())
+            )
         }
         self.lanDiscoveryRunner = lanDiscoveryRunner ?? {
-            let options = LANDiscoveryOptions(bonjourTimeoutSeconds: HealthDoctorMetrics.bonjourTimeoutSeconds)
-            return LANDiscoveryService().discover(options: options)
+            let client = FaberDaemonClient(paths: daemonPaths, timeout: 10.0)
+            if let value = try? client.call(
+                "lan.discover",
+                params: .object(["bonjourTimeoutSeconds": .number(HealthDoctorMetrics.bonjourTimeoutSeconds)]),
+                autoLaunch: false
+            ),
+               let report = try? value.decode(LANDiscoveryReport.self) {
+                return report
+            }
+            return LANDiscoveryReport(
+                peers: [],
+                sourcesQueried: ["faberd-unreachable"],
+                scannedAt: ISO8601DateFormatter().string(from: Date())
+            )
         }
         self.pairRunner = pairRunner ?? { request in
-            RemotePairingService(
-                runnersConfigURL: daemonPaths.runnersConfigURL,
-                machinesConfigURL: resolvedMachinesURL
-            ).pair(request)
+            let client = FaberDaemonClient(paths: daemonPaths, timeout: 30.0)
+            do {
+                let value = try client.call("remote.pair", params: try JSONValue(encoding: request), autoLaunch: false)
+                return try value.decode(RemotePairingReport.self)
+            } catch {
+                return RemotePairingReport(
+                    ok: false,
+                    status: .unreachable,
+                    host: request.host,
+                    dryRun: request.dryRun,
+                    attestationStatus: AttestationStatus.needsSetup.rawValue,
+                    errorCode: "DAEMON_UNREACHABLE",
+                    remediation: "faberd is unreachable (\(Self.formatError(error))). Start faberd or run 'faber onboard pair --host \(request.host)'.",
+                    exitCode: 3
+                )
+            }
         }
         self.projectRunner = projectRunner ?? { repoPath, repair in
             try FaberProjectCLIClient.runProject(repoPath: repoPath, repair: repair, daemonPaths: daemonPaths)
@@ -855,7 +924,7 @@ final class HealthDoctorModel {
         }
     }
 
-    private static func formatError(_ error: Error, platform: FaberPlatform? = nil) -> String {
+    nonisolated private static func formatError(_ error: Error, platform: FaberPlatform? = nil) -> String {
         let presentation = FaberErrorCatalog.describe(error, platform: platform)
         if let remediation = presentation.remediation, !remediation.isEmpty {
             return "\(presentation.summary) \(remediation)"
@@ -1331,9 +1400,14 @@ final class HealthDoctorModel {
             scanner()
         }.value
         discoveredPeers = report.peers
-        statusMessage = report.peers.isEmpty
-            ? "No LAN or SSH config peers found."
-            : "Found \(report.peers.count) peer\(report.peers.count == 1 ? "" : "s") (none auto-connected)."
+        if report.sourcesQueried == ["faberd-unreachable"] {
+            errorMessage = "faberd is unreachable for LAN discovery. Start faberd or run 'faber onboard pair --discover'."
+            statusMessage = nil
+        } else {
+            statusMessage = report.peers.isEmpty
+                ? "No LAN or SSH config peers found."
+                : "Found \(report.peers.count) peer\(report.peers.count == 1 ? "" : "s") (none auto-connected)."
+        }
     }
 
     func pairHost(host: String, platforms: [String], installHelpers: Bool) async {

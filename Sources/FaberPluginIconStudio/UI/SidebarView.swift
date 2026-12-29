@@ -23,7 +23,7 @@ struct SidebarView: View {
                 foregroundLayersSection
                 traySourceSection
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: StudioMetrics.sidebarColumnFlexibleMinWidth, maxWidth: .infinity, alignment: .leading)
             .padding(.top, StudioMetrics.inspectorTopPadding)
             .padding(.horizontal, StudioMetrics.spaceLG)
             .padding(.bottom, StudioMetrics.spaceLG)
@@ -174,7 +174,9 @@ struct SidebarView: View {
                 imageFillControls
             }
 
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: StudioMetrics.separatorHairlineHeight)
 
             textureOverlayControls
         }

@@ -1,3 +1,4 @@
+import FaberPluginHostUI
 import FaberProtocol
 import Foundation
 import SwiftUI
@@ -148,7 +149,10 @@ struct PreviewInputLayer: View {
             ZStack {
                 if forwardsWheel {
                     ScrollView([.horizontal, .vertical]) {
-                        Color.clear.frame(width: 65536, height: 65536)
+                        Color.clear.frame(
+                            width: WorkbenchMetrics.scrollWheelCanvasExtent,
+                            height: WorkbenchMetrics.scrollWheelCanvasExtent
+                        )
                     }
                     .focusable(false)
                     .defaultScrollAnchor(.center)

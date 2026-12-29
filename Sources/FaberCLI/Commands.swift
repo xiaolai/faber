@@ -364,6 +364,8 @@ enum CLIRunner {
                 return PluginCommands.run(args)
             case .reviewServe(let outputId, let port):
                 return ReviewCommands.runServe(outputId: outputId, port: port)
+            case .reviewSourcePaths(let outputId, let path):
+                return ReviewCommands.runSourcePaths(outputId: outputId, path: path)
             case .logs(let options):
                 return try LogsCommand.run(options)
             case .design(let command):

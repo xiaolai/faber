@@ -221,8 +221,10 @@ struct PluginBoundaryTests {
 
     @Test("UniversalReviewView uses singular label for 1 artifact and 1 blade")
     func universalReviewSingularPluralCopy() throws {
-        let url = Self.repoRoot.appendingPathComponent("Sources/FaberApp/Workbench/UniversalReviewView.swift")
-        let source = try String(contentsOf: url, encoding: .utf8)
+        let dir = Self.repoRoot.appendingPathComponent("Sources/FaberApp/Workbench")
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("UniversalReview") && $0.pathExtension == "swift" }
+        let source = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         #expect(source.contains(#"model.packets.count == 1 ? "artifact" : "artifacts""#))
         #expect(source.contains(#"model.blades.count == 1 ? "blade" : "blades""#))
     }

@@ -116,8 +116,16 @@ struct FullBleedMaskInspectorView: View {
             splitBadgeLabel(maskEdgeLabel(for: platform))
                 .opacity(rightOpacity)
         }
-        .frame(width: heroSize + StudioMetrics.studioMatPadding * 2)
+        .frame(width: splitRowWidth(for: heroSize))
         .allowsHitTesting(false)
+    }
+
+    private func splitRowWidth(for size: CGFloat) -> CGFloat {
+        size + StudioMetrics.studioMatPadding * 2
+    }
+
+    private func extendedHitWidth(for size: CGFloat) -> CGFloat {
+        size + StudioMetrics.controlIconWidth
     }
 
     private func maskEdgeLabel(for platform: FullBleedMaskPlatform) -> String {
@@ -237,7 +245,7 @@ struct FullBleedMaskInspectorView: View {
         .overlay {
             // Extended horizontal hit target so the circular knob remains fully grabbable at 0% and 100%.
             Color.clear
-                .frame(width: heroSize + StudioMetrics.controlIconWidth, height: heroSize)
+                .frame(width: extendedHitWidth(for: heroSize), height: heroSize)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)

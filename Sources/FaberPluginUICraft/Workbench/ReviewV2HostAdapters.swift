@@ -10,7 +10,32 @@ public struct LocalReviewV2FallbackProvider: FaberReviewFallbackProviding {
     public init() {}
 
     public var defaultSourcePathsStoreURL: URL {
-        FaberRuntimeProfile.current.dataDir.appendingPathComponent("review-source-paths.json", isDirectory: false)
+        ReviewV2SourcePathsStore.storeURL(for: DaemonPaths.standard)
+    }
+
+    public func loadSourcePaths() -> [String: String] {
+        ReviewV2SourcePathsStore.load(paths: DaemonPaths.standard)
+    }
+
+    public func persistSourcePath(outputId: String, path: String) throws -> [String: String] {
+        try ReviewV2SourcePathsStore.persist(outputId: outputId, path: path, paths: DaemonPaths.standard)
+    }
+
+    public func verifyLocalSourcePath(
+        outputId: String,
+        sourceDigest: String,
+        sourceBytes: Int,
+        isBundle: Bool,
+        candidatePath: String?
+    ) -> String? {
+        ReviewV2Engine.verifyLocalSourcePath(
+            outputId: outputId,
+            sourceDigest: sourceDigest,
+            sourceBytes: sourceBytes,
+            isBundle: isBundle,
+            candidatePath: candidatePath,
+            paths: DaemonPaths.standard
+        )
     }
 
     public func loadLocalBlades(projectRoot: String?) async -> [BladeManifestV1] {

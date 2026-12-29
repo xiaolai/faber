@@ -201,6 +201,8 @@ struct FrozenConsole: View {
                     }
                     .padding(WorkbenchMetrics.spaceLG)
                     .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.consoleEditorHeight)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("faber.console.note-popover")
                 }
                 .onChange(of: editing) { _, value in
                     if !value { draft = nil }
@@ -295,6 +297,8 @@ struct ConsoleNotesSidebar: View {
                 }
                 .padding(WorkbenchMetrics.spaceLG)
                 .frame(width: WorkbenchMetrics.compareOverflowWidth, height: WorkbenchMetrics.compareOverflowHeight)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("faber.console.evidence-sheet")
             }
         }
     }

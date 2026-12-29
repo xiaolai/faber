@@ -39,7 +39,9 @@ struct ExportSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: StudioMetrics.separatorHairlineHeight)
 
             Form {
                 Section {
@@ -111,7 +113,9 @@ struct ExportSheetView: View {
             }
             .formStyle(.grouped)
 
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: StudioMetrics.separatorHairlineHeight)
             footer
         }
         // Give the sheet a container of its own so its identifier cannot replace
@@ -120,7 +124,7 @@ struct ExportSheetView: View {
         .accessibilityIdentifier(ExportSheetAccessibilityID.sheet)
         .overlay(alignment: .topLeading) {
             Text(ExportSheetAccessibilityID.routeValue)
-                .font(.system(size: 1))
+                .font(.system(size: StudioMetrics.axRouteHiddenFontSize))
                 .opacity(0.001)
                 .allowsHitTesting(false)
                 .accessibilityLabel(ExportSheetAccessibilityID.routeValue)

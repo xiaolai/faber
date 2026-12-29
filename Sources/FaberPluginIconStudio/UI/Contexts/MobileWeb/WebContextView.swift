@@ -470,7 +470,7 @@ struct WebContextView: View {
 
                         if let badgeText = viewModel.previewBadgeMode.badgeText {
                             pwaBadgePill(text: badgeText)
-                                .offset(x: badgeText.count > 1 ? 8 : 5, y: -5)
+                                .offset(x: badgeText.count > 1 ? 8 : 5, y: MobileWebMetrics.pwaGridBadgeOffsetY)
                         }
                     }
                     Text(viewModel.project.name)
@@ -580,18 +580,19 @@ struct WebContextView: View {
 
             if let badgeText = viewModel.previewBadgeMode.badgeText {
                 pwaBadgePill(text: badgeText)
-                    .offset(x: badgeText.count > 1 ? 7 : 4, y: -4)
+                    .offset(x: badgeText.count > 1 ? 7 : 4, y: MobileWebMetrics.pwaBadgeOffsetY)
             }
         }
     }
 
     private func pwaBadgePill(text: String) -> some View {
-        Text(text)
+        let hPad: CGFloat = text.count > 1 ? MobileWebMetrics.pwaBadgeHorizontalPadding : 0
+        return Text(text)
             .font(.system(size: MobileWebMetrics.pwaBadgeFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, text.count > 1 ? MobileWebMetrics.pwaBadgeHorizontalPadding : 0)
-            .frame(minWidth: 16, minHeight: 16)
+            .padding(.horizontal, hPad)
+            .frame(minWidth: MobileWebMetrics.pwaBadgeMinSize, minHeight: MobileWebMetrics.pwaBadgeMinSize)
             .background(Color.red, in: Capsule())
             .shadow(color: Color.black.opacity(0.24), radius: 2, y: 1)
     }

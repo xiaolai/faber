@@ -75,6 +75,9 @@ public enum WorkbenchMetrics {
     public static let filmstripTileHeight: CGFloat = 84
     public static let focusStageMinHeight: CGFloat = 360
     public static let compareColumnMinWidth: CGFloat = 240
+    public static let compareColumnFlexibleMinWidth: CGFloat = 0
+    public static let reviewFilterPickerWidth: CGFloat = 140
+    public static let scrollWheelCanvasExtent: CGFloat = 65536
     public static let compareMaxInlineColumns = Int(faber_compare_columns_v1())
     public static let reviewCellMinWidth: CGFloat = 216
     public static let reviewCellPreviewHeight: CGFloat = 132
@@ -161,6 +164,18 @@ public enum WorkbenchMetrics {
     public static let typeScaleDefault: Double = 1.0
     public static let typeScaleLarge: Double = 1.2
     public static let typeScaleLarger: Double = 1.45
+
+    // MARK: - Settings & Profile Chrome
+    public static let settingsMinWidth: CGFloat = 600
+    public static let settingsMinHeight: CGFloat = 540
+    public static let settingsIconSlotWidth: CGFloat = 26
+    public static let settingsIconSlotSmallWidth: CGFloat = 20
+    public static let settingsPermissionIconWidth: CGFloat = 22
+    public static let settingsSystemIconSize: CGFloat = 28
+    public static let settingsStatusDotSize: CGFloat = 7
+    public static let devBadgeStrokeWidth: CGFloat = 0.75
+    public static let devBadgeFillOpacity: Double = 0.16
+    public static let devBadgeStrokeOpacity: Double = 0.45
 
     // MARK: - Universal Artifact Reviewer
     public static let universalSheetMinWidth: CGFloat = 520

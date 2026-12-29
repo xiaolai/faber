@@ -220,4 +220,11 @@ enum StudioMetrics {
     static let dpiPickerMaxWidth: CGFloat = 168
     static let themePickerMaxWidth: CGFloat = 120
     static let browserPickerMaxWidth: CGFloat = 136
+    static let sidebarColumnFlexibleMinWidth: CGFloat = 0
+    static let separatorHairlineHeight: CGFloat = 0.5
+    static let axRouteHiddenFontSize: CGFloat = 1
+    static let notifyPreviewGlyphSize: CGFloat = 20
+    static let notifyPreviewTrayGlyphSize: CGFloat = 16
+    static let notifyPreviewSlotSize: CGFloat = 30
+    static let hardwareBadgeCornerOffset: CGFloat = -1
 }

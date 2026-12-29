@@ -284,6 +284,12 @@ public protocol FixtureCapablePlugin: FaberPluginUI {
     func applyFixtureIfActive()
 }
 
+/// Opt-in capability for plugins that expose an export sheet route target.
+@MainActor
+public protocol ExportSheetOpeningPlugin: FaberPluginUI {
+    func openExportSheet()
+}
+
 /// Opt-in capability for plugins that contribute dynamic macOS menu bar commands.
 @MainActor
 public protocol MenuCommandsPlugin: FaberPluginUI {

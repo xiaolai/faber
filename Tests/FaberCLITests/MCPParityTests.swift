@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import FaberCLI
 
-@Suite("Orthogonal CLI and 12-tool MCP parity")
+@Suite("Orthogonal CLI and 20-tool MCP parity")
 struct MCPParityTests {
     @Test("A malformed or rejected daemon list is never a successful empty list")
     func daemonInventoryEnvelope() throws {
@@ -32,8 +32,12 @@ struct MCPParityTests {
             let process = Process(), input = Pipe(), output = Pipe()
             process.executableURL = try Self.locateFaberBinary()
             process.arguments = mcp ? ["mcp"] : ["status", "--json"]
-            process.environment = ["FABER_CONTROL_MODE": "local", "FABER_HOME": root.path,
-                                   "FABER_WEB_TRANSPORT": "memory"]
+            process.environment = [
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                "FABER_CONTROL_MODE": "local",
+                "FABER_HOME": root.path,
+                "FABER_WEB_TRANSPORT": "memory",
+            ]
             process.standardInput = input
             process.standardOutput = output
             try process.run()
@@ -124,8 +128,8 @@ struct MCPParityTests {
         }
     }
 
-    @Test("tools/list exposes the twelve orthogonal tools")
-    func listsTwelveTools() throws {
+    @Test("tools/list exposes the twenty orthogonal tools")
+    func listsTwentyTools() throws {
         let data = try #require(MCPServer.handleMessageData(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)))
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let tools = try #require((object["result"] as? [String: Any])?["tools"] as? [[String: Any]])

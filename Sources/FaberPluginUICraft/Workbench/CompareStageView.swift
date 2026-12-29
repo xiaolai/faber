@@ -22,15 +22,19 @@ struct CompareStageView: View {
             HStack(spacing: WorkbenchMetrics.spaceMD) {
                 ForEach(viewModel.orderedCompareTargets) { target in
                     CompareColumn(viewModel: viewModel, target: target, inline: true)
-                        .frame(minWidth: 0, idealWidth: WorkbenchMetrics.compareColumnMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: WorkbenchMetrics.compareColumnFlexibleMinWidth, idealWidth: WorkbenchMetrics.compareColumnMinWidth, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, WorkbenchMetrics.spaceLG)
         .padding(.top, WorkbenchMetrics.spaceLG)
-        .padding(.bottom, WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight)
+        .padding(.bottom, bottomHUDClearance)
         .transaction { $0.animation = nil }
+    }
+
+    private var bottomHUDClearance: CGFloat {
+        WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight
     }
 
     private var compareHeaderBar: some View {
@@ -191,7 +195,9 @@ private struct CompareColumn: View {
                 viewModel.focusTarget(target.id)
             }
 
-            Divider()
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: WorkbenchMetrics.hairlineWidth)
 
             let fallbackImage = loadFallbackImage(path: target.fallbackImagePath)
             let hasFrame = target.lastGoodFrame != nil || fallbackImage != nil
@@ -282,6 +288,8 @@ private struct CompareColumn: View {
         ) {
             PinConfirmPopover(viewModel: viewModel)
                 .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("faber.workbench.pin-confirm-popover")
         }
     }
 

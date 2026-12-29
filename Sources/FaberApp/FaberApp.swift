@@ -42,17 +42,27 @@ enum FaberAppPreferences {
 @main
 struct FaberApp: App {
     private let fixtureOutcome: FaberPluginFixtureOutcome
+    private let initialRoute: FaberAppRoute?
     private let workbenchHost: any FaberWorkbenchHostUI
     private let shellState: FaberWorkspaceNavigationState
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @State private var updateController: FaberUpdateController
+    @State private var didDispatchInitialLaunchAction = false
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var userCustomizedWindowFrame: Bool
 
     init() {
+        let routeParsed = FaberAppRoute.parse(
+            arguments: ProcessInfo.processInfo.arguments,
+            environment: ProcessInfo.processInfo.environment
+        )
+        if let routeError = routeParsed.error {
+            FileHandle.standardError.write(Data("FaberApp: \(routeError)\n".utf8))
+            Foundation.exit(2)
+        }
         let registered = FaberPluginBootstrap.registerFirstPartyPlugins(fixtureMode: false)
         let fixturePlugins = FaberPluginUIRegistry.shared.allPlugins().compactMap { $0 as? any FixtureCapablePlugin }
         var outcome: FaberPluginFixtureOutcome = .inactive
@@ -96,6 +106,7 @@ struct FaberApp: App {
             registry: .shared
         )
         self.fixtureOutcome = outcome
+        self.initialRoute = routeParsed.route
         self.workbenchHost = primaryHost
         self.shellState = shell
         self.appStorageDefaults = defaults
@@ -258,18 +269,25 @@ struct FaberApp: App {
                             NSApp?.activate(ignoringOtherApps: true)
                             openSettings()
                         }
-                        if ProcessInfo.processInfo.environment["FABER_OPEN_SETTINGS"] == "1" {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                                NSApp?.activate(ignoringOtherApps: true)
-                                openSettings()
-                            }
-                        } else if let rawHealthTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"],
-                                  !rawHealthTab.isEmpty {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                                NSApp?.activate(ignoringOtherApps: true)
-                                workbenchHost.openOnboardingHealth()
-                            }
-                        }
+                    }
+                }
+            }
+            .task {
+                guard !didDispatchInitialLaunchAction else { return }
+                didDispatchInitialLaunchAction = true
+                // Yield once so SwiftUI scenes (Settings / sheets) finish registering before dispatch.
+                await Task.yield()
+                if let route = initialRoute {
+                    dispatchAppRoute(route)
+                } else if !fixtureOutcome.active {
+                    let env = ProcessInfo.processInfo.environment
+                    if env["FABER_OPEN_SETTINGS"] == "1" {
+                        NSApp?.activate(ignoringOtherApps: true)
+                        openSettings()
+                    } else if let rawHealthTab = env["FABER_OPEN_HEALTH_TAB"],
+                              !rawHealthTab.isEmpty {
+                        NSApp?.activate(ignoringOtherApps: true)
+                        workbenchHost.openOnboardingHealth(tab: rawHealthTab)
                     }
                 }
             }
@@ -341,49 +359,76 @@ struct FaberApp: App {
                 Divider()
 
                 ForEach(workbenchHost.availableLensDescriptors) { lens in
-                    Button(lens.displayName) {
-                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                        shellState.selectLens(lens.id)
-                        workbenchHost.selectLensID(lens.id)
-                    }
+                    Toggle(lens.displayName, isOn: Binding(
+                        get: {
+                            shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID
+                                && shellState.activeLensID == lens.id
+                        },
+                        set: { isSelected in
+                            guard isSelected else { return }
+                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                            shellState.selectLens(lens.id)
+                            workbenchHost.selectLensID(lens.id)
+                        }
+                    ))
                     .keyboardShortcut(KeyEquivalent(lens.shortcutDigit), modifiers: .command)
                 }
 
                 ForEach(secondaryTools, id: \.plugin.plugin.id) { entry in
+                    let isSelected = Binding(
+                        get: {
+                            shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID
+                                && shellState.activeLensID == entry.plugin.lensID
+                        },
+                        set: { next in
+                            guard next else { return }
+                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                            shellState.selectLens(entry.plugin.lensID)
+                        }
+                    )
                     if let digit = entry.digit {
-                        Button(entry.plugin.displayName) {
-                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                            shellState.selectLens(entry.plugin.lensID)
-                        }
-                        .keyboardShortcut(KeyEquivalent(digit), modifiers: .command)
+                        Toggle(entry.plugin.displayName, isOn: isSelected)
+                            .keyboardShortcut(KeyEquivalent(digit), modifiers: .command)
                     } else {
-                        Button(entry.plugin.displayName) {
-                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                            shellState.selectLens(entry.plugin.lensID)
-                        }
+                        Toggle(entry.plugin.displayName, isOn: isSelected)
                     }
                 }
 
                 Divider()
 
-                Button("Workbench") {
-                    shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                }
+                Toggle("Workbench", isOn: Binding(
+                    get: { shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID },
+                    set: { isSelected in
+                        guard isSelected else { return }
+                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                    }
+                ))
                 .keyboardShortcut("0", modifiers: .command)
 
                 if let iconTool = FaberPluginUIRegistry.shared.plugin(forLensID: "icon") {
-                    Button(iconTool.displayName) {
-                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-                        shellState.selectLens(iconTool.lensID)
-                    }
+                    Toggle(iconTool.displayName, isOn: Binding(
+                        get: {
+                            shellState.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID
+                                && shellState.activeLensID == iconTool.lensID
+                        },
+                        set: { isSelected in
+                            guard isSelected else { return }
+                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                            shellState.selectLens(iconTool.lensID)
+                        }
+                    ))
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                 }
 
-                Button {
-                    shellState.selectWorkspace(FaberWorkspaceNavigationState.designAtlasWorkspaceID)
-                } label: {
+                Toggle(isOn: Binding(
+                    get: { shellState.activeWorkspaceID == FaberWorkspaceNavigationState.designAtlasWorkspaceID },
+                    set: { isSelected in
+                        guard isSelected else { return }
+                        shellState.selectWorkspace(FaberWorkspaceNavigationState.designAtlasWorkspaceID)
+                    }
+                )) {
                     if workbenchHost.higAtlasNeedsAttention {
-                        Label("Design Atlas", systemImage: "circle.fill")
+                        Label("Design Atlas", systemImage: "exclamationmark.circle")
                     } else {
                         Text("Design Atlas")
                     }
@@ -469,8 +514,41 @@ struct FaberApp: App {
             FaberSettingsView(
                 permissionsManager: workbenchHost.permissionsManager,
                 workbenchHost: workbenchHost,
-                updateController: updateController
+                updateController: updateController,
+                requestedTab: Binding(
+                    get: { shellState.requestedSettingsTab },
+                    set: { shellState.requestedSettingsTab = $0 }
+                )
             )
+        }
+    }
+
+    private func dispatchAppRoute(_ route: FaberAppRoute) {
+        shellState.applyRoute(route)
+        switch route {
+        case .workspace:
+            workbenchHost.selectLensID(FaberWorkspaceNavigationState.defaultLensID)
+        case .settingsPermissions, .settingsUpdates:
+            NSApp?.activate(ignoringOtherApps: true)
+            openSettings()
+        case .healthDoctorSheet:
+            NSApp?.activate(ignoringOtherApps: true)
+            workbenchHost.openOnboardingHealth(tab: ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"])
+        case .exportSheet:
+            if let iconPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: "icon") as? any FixtureCapablePlugin {
+                iconPlugin.applyFixtureIfActive()
+            }
+            if let openExport = (FaberPluginUIRegistry.shared.plugin(forLensID: "icon") as? any ExportSheetOpeningPlugin) {
+                openExport.openExportSheet()
+            }
+        case .patchPreviewSheet, .scarPromotionSheet, .tracePopover:
+            if let artifactsPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: "artifacts") as? ArtifactsReviewPluginUI {
+                artifactsPlugin.openRouteOverlay(route)
+            }
+        case .browserPinEditorSheet, .browserBoardsPopover, .pinConfirmPopover, .consoleEvidenceSheet, .consoleNotePopover, .screenSharingSheet:
+            workbenchHost.handleAppRoute(route.rawValue)
+        case .stageRenderer, .designAtlas:
+            break
         }
     }
 }

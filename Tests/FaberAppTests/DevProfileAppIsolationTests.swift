@@ -46,12 +46,22 @@ struct DevProfileAppIsolationTests {
     @Test("Dev profile updates applicationDisplayTitle and recovery paths")
     @MainActor
     func devProfileTitleAndRecoveryPaths() {
+        let fakeHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-dev-app-iso-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+
         FaberRuntimeProfile.$currentOverride.withValue(.dev) {
             #expect(WorkbenchMode.applicationDisplayTitle == "Faber Dev")
-            if ProcessInfo.processInfo.environment["FABER_HOME"]?.isEmpty != false {
-                #expect(StudioViewModel.pendingUpdateRecoveryDirectoryURL.path.contains("/.faber-dev/"))
-                #expect(WorkbenchViewModel.pendingUpdatePinsURL.path.contains("/.faber-dev/"))
-            }
+            let prodDev = FaberEnvironment.resolve(
+                profile: .dev,
+                environment: [:],
+                explicitHomeDirectory: fakeHome,
+                isTestProcess: false
+            )
+            #expect(prodDev.dataDir.path == fakeHome.appendingPathComponent(".faber-dev", isDirectory: true).path)
+            let activeRoot = FaberEnvironment.current.dataDir.path
+            #expect(StudioViewModel.pendingUpdateRecoveryDirectoryURL.path.hasPrefix(activeRoot))
+            #expect(WorkbenchViewModel.pendingUpdatePinsURL.path.hasPrefix(activeRoot))
         }
     }
 

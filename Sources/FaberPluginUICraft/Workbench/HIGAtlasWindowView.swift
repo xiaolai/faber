@@ -138,6 +138,8 @@ struct DesignAtlasDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("faber.design-atlas.root")
     }
 
     private func patternDetailView(_ pattern: CrosswalkPattern) -> some View {

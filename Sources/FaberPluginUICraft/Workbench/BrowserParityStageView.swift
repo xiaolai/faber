@@ -91,6 +91,8 @@ struct BrowserParityStageView: View {
                     idealHeight: WorkbenchMetrics.pinEditorIdealHeight
                 )
                 .interactiveDismissDisabled(model.isWorking)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("faber.browser.pin-editor-sheet")
         }
         .task(id: scrollDraft) {
             guard let draft = scrollDraft else { return }
@@ -136,6 +138,8 @@ struct BrowserParityStageView: View {
             .popover(isPresented: $showingBoards, arrowEdge: .bottom) {
                 boardsPopover
                     .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("faber.browser.boards-popover")
             }
             .disabled(model.isWorking || model.pinDraft != nil)
         }

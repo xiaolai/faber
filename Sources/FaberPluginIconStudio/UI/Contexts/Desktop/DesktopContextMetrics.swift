@@ -149,4 +149,13 @@ enum DesktopContextMetrics {
     static let winBadgeSingleFontSize: CGFloat = 8.5
     static let winBadgeMultiFontSize: CGFloat = 7.5
     static let winBadgeHorizontalPadding: CGFloat = 3
+    static let gnomeBadgeMinSize: CGFloat = 16
+    static let gnomeBadgeOffsetX: CGFloat = 4
+    static let gnomeBadgeOffsetY: CGFloat = -4
+    static let macDockBadgeMinSize: CGFloat = 18
+    static let macDockBadgeOffsetX: CGFloat = -1
+    static let macDockBadgeOffsetY: CGFloat = 1
+    static let winBadgeMinSize: CGFloat = 14
+    static let winBadgeOffsetX: CGFloat = 5
+    static let winBadgeOffsetY: CGFloat = 4
 }

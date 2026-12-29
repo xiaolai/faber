@@ -73,50 +73,52 @@ struct Wave3CheckReceiptTests {
         let headSHA = try Self.runGit(["rev-parse", "HEAD"], cwd: repo)
         #expect(baseSHA != headSHA)
 
-        let out = CheckCommands.run(CheckCommand(
-            directory: repo.path,
-            platform: "macos",
-            noAssets: true,
-            strict: false,
-            evidenceReceipt: proofURL.path,
-            json: true
-        ))
-        let receipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(out.stdout.utf8))
-        #expect(receipt.headSha == headSHA)
-        #expect(receipt.visualEvidenceSha == baseSHA)
-        #expect(receipt.surfaceCoverage?.sheetCount == 1)
-        #expect(receipt.surfaceCoverage?.coveredSurfaces == 0)
-        #expect(receipt.surfaceCoverage?.status == "UNCOVERED")
-        #expect(receipt.evidenceFreshness?.status == "STALE")
-        #expect(receipt.evidenceFreshness?.findings.contains { $0.ruleId == "AUD-STALE-EVIDENCE" } == true)
-        #expect(receipt.remediation.contains { $0.contains("WARNING: AUD-SURFACE-COVERAGE") })
-        #expect(receipt.remediation.contains { $0.contains("AUD-STALE-EVIDENCE") })
+        try TestFaberEnvironment.withIsolated(root: repo, controlMode: "local") { _ in
+            let out = CheckCommands.run(CheckCommand(
+                directory: repo.path,
+                platform: "macos",
+                noAssets: true,
+                strict: false,
+                evidenceReceipt: proofURL.path,
+                json: true
+            ))
+            let receipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(out.stdout.utf8))
+            #expect(receipt.headSha == headSHA)
+            #expect(receipt.visualEvidenceSha == baseSHA)
+            #expect(receipt.surfaceCoverage?.sheetCount == 1)
+            #expect(receipt.surfaceCoverage?.coveredSurfaces == 0)
+            #expect(receipt.surfaceCoverage?.status == "UNCOVERED")
+            #expect(receipt.evidenceFreshness?.status == "STALE")
+            #expect(receipt.evidenceFreshness?.findings.contains { $0.ruleId == "AUD-STALE-EVIDENCE" } == true)
+            #expect(receipt.remediation.contains { $0.contains("WARNING: AUD-SURFACE-COVERAGE") })
+            #expect(receipt.remediation.contains { $0.contains("AUD-STALE-EVIDENCE") })
 
-        // Under --strict, stale evidence promotes to FAIL (exitCode == 1).
-        let strictOut = CheckCommands.run(CheckCommand(
-            directory: repo.path,
-            platform: "macos",
-            noAssets: true,
-            strict: true,
-            evidenceReceipt: proofURL.path,
-            json: true
-        ))
-        #expect(strictOut.exitCode == 1)
-        let strictReceipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(strictOut.stdout.utf8))
-        #expect(strictReceipt.overallVerdict == "FAIL")
+            // Under --strict, stale evidence promotes to FAIL (exitCode == 1).
+            let strictOut = CheckCommands.run(CheckCommand(
+                directory: repo.path,
+                platform: "macos",
+                noAssets: true,
+                strict: true,
+                evidenceReceipt: proofURL.path,
+                json: true
+            ))
+            #expect(strictOut.exitCode == 1)
+            let strictReceipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(strictOut.stdout.utf8))
+            #expect(strictReceipt.overallVerdict == "FAIL")
 
-        // NO_VISUAL_EVIDENCE also fails under --strict (R2 #13).
-        let noVisURL = repo.appendingPathComponent("contracts/proofs/no-vis.json")
-        try #"{"headSha":"\#(headSHA)"}"#.write(to: noVisURL, atomically: true, encoding: .utf8)
-        let noVisStrictOut = CheckCommands.run(CheckCommand(
-            directory: repo.path,
-            platform: "macos",
-            noAssets: true,
-            strict: true,
-            evidenceReceipt: noVisURL.path,
-            json: true
-        ))
-        #expect(noVisStrictOut.exitCode == 1)
+            // NO_VISUAL_EVIDENCE also fails under --strict (R2 #13).
+            let noVisURL = repo.appendingPathComponent("contracts/proofs/no-vis.json")
+            try #"{"headSha":"\#(headSHA)"}"#.write(to: noVisURL, atomically: true, encoding: .utf8)
+            let noVisStrictOut = CheckCommands.run(CheckCommand(
+                directory: repo.path,
+                platform: "macos",
+                noAssets: true,
+                strict: true,
+                evidenceReceipt: noVisURL.path,
+                json: true
+            ))
+            #expect(noVisStrictOut.exitCode == 1)
+        }
 
         // UnifiedAuditBridge SurfaceCoverageSummary.warningMessage fires whenever missingSurfaces is non-empty (R2 #8).
         let partialCov = SurfaceCoverageSummary(
