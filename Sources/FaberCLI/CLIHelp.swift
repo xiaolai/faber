@@ -193,7 +193,7 @@ extension CLIParser {
             """
         case "check":
             return """
-            Usage: faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
+            Usage: faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--evidence-receipt <file>] [--strict] [--json]
 
             Unified honest UI check running:
               1. Static HIG & token audit (with faber.yaml token_prefixes and suppression budget ratchet)
@@ -204,7 +204,7 @@ extension CLIParser {
             return """
             Usage:
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--baseline <file>] [--changed-only] [--max-suppressions <N>] [--require-full] [--strict] [--include-inferred] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--baseline <file>] [--changed-only] [--max-suppressions <N>] [--require-full] [--evidence-receipt <file>] [--critique] [--require-critique] [--author-family <fam>] [--strict] [--include-inferred] [--json]
               faber audit --live|--rubric [--bundle <dir> | --inspect-json <file> [--image <png>]] [--platform <os>] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
               faber audit --assets --path <dir> [--platform macos|ios|windows|android|harmonyos|linux|web] [--json]
@@ -354,10 +354,10 @@ extension CLIParser {
               faber targets [--json]
 
             Living Spec & Conformance Commands:
-              faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--strict] [--json]
+              faber check [dir] [--platform <p>] [--host <ssh-alias>] [--changed-only] [--no-assets] [--native] [--update-snapshots] [--max-suppressions <N>] [--evidence-receipt <file>] [--strict] [--json]
               faber spec list | inspect <platform> | status | lock | check-freshness | harvest | refresh [--json]
               faber gate <target-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--max-suppressions <N>] [--require-full] [--strict] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--max-suppressions <N>] [--require-full] [--evidence-receipt <file>] [--critique] [--require-critique] [--author-family <fam>] [--strict] [--json]
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Operate Runtime & Verification Commands:
@@ -379,7 +379,7 @@ extension CLIParser {
               faber app launch|kill|route|open [--target <id>] [--manifest <faber.yaml>] [--workspace workbench|designAtlas] [--lens focus|compare|review|icon] [--json]
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--mode fast|evidence] [--include-image|--no-image] [--image-format png|jpeg|webp] [--scale <0.1-2.0>] [--roi x,y,w,h] [--since-snapshot <pN>] [--cache-ttl-ms <0-30000>] [--json]
               faber act --target <id> (<tap|type|key|swipe|scroll|back|wait> | --steps <json|->) [--mode fast|evidence] [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
-              faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+              faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--critique] [--require-critique] [--author-family <fam>] [--json]
               faber matrix --parity <json|-|http(s)://URL> --json
               faber hig eras|list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]
               faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]

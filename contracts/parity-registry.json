@@ -289,7 +289,39 @@
         "--path": "path",
         "--manifest": "manifest",
         "--mode": "mode",
-        "--baseline": "baseline"
+        "--baseline": "baseline",
+        "--evidence-receipt": "evidenceReceipt",
+        "--critique": "critique",
+        "--require-critique": "requireCritique",
+        "--author-family": "authorFamily"
+      }
+    },
+    {
+      "id": "check",
+      "cli_command": "check",
+      "cli_parser_file": "Sources/FaberCLI/CheckCommands.swift",
+      "cli_parser_func": "parse",
+      "mcp_tool": "faber_check",
+      "mcp_op": null,
+      "flags": {
+        "--platform": "platform",
+        "--host": "host",
+        "--max-suppressions": "maxSuppressions",
+        "--evidence-receipt": "evidenceReceipt"
+      }
+    },
+    {
+      "id": "matrix",
+      "cli_command": "matrix",
+      "cli_parser_file": "Sources/FaberCLI/InteractCommands.swift",
+      "cli_parser_func": "parseMatrix",
+      "mcp_tool": "faber_matrix",
+      "mcp_op": null,
+      "flags": {
+        "--manifest": "manifest",
+        "--critique": "critique",
+        "--require-critique": "requireCritique",
+        "--author-family": "authorFamily"
       }
     },
     {

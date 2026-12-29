@@ -16,6 +16,7 @@ struct CheckCommand: Equatable, Sendable {
     var updateSnapshots: Bool = false
     var maxSuppressions: Int? = nil
     var strict: Bool = false
+    var evidenceReceipt: String? = nil
     var json: Bool = false
 }
 
@@ -101,6 +102,46 @@ struct FaberCheckReceipt: Codable, Equatable, Sendable {
     let assetResult: CheckAssetResult?
     let nativeResults: [CheckNativeResult]
     let remediation: [String]
+    let headSha: String?
+    let visualEvidenceSha: String?
+    let surfaceCoverage: SurfaceCoverageSummary?
+    let evidenceFreshness: EvidenceFreshnessSummary?
+
+    init(
+        schemaVersion: String,
+        target: String,
+        overallVerdict: String,
+        exitCode: Int,
+        coverageStatus: String,
+        unmeasuredTiers: [String],
+        updateSnapshotsRequested: Bool,
+        suppressionSummary: CheckSuppressionSummary,
+        staticResults: [UnifiedAuditReceipt],
+        assetResult: CheckAssetResult?,
+        nativeResults: [CheckNativeResult],
+        remediation: [String],
+        headSha: String? = nil,
+        visualEvidenceSha: String? = nil,
+        surfaceCoverage: SurfaceCoverageSummary? = nil,
+        evidenceFreshness: EvidenceFreshnessSummary? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.target = target
+        self.overallVerdict = overallVerdict
+        self.exitCode = exitCode
+        self.coverageStatus = coverageStatus
+        self.unmeasuredTiers = unmeasuredTiers
+        self.updateSnapshotsRequested = updateSnapshotsRequested
+        self.suppressionSummary = suppressionSummary
+        self.staticResults = staticResults
+        self.assetResult = assetResult
+        self.nativeResults = nativeResults
+        self.remediation = remediation
+        self.headSha = headSha
+        self.visualEvidenceSha = visualEvidenceSha
+        self.surfaceCoverage = surfaceCoverage
+        self.evidenceFreshness = evidenceFreshness
+    }
 }
 
 // MARK: - `faber check` Parser & Runner
@@ -116,6 +157,7 @@ enum CheckCommands {
         var updateSnapshots = false
         var maxSuppressions: Int?
         var strict = false
+        var evidenceReceipt: String?
         var json = false
         var i = 0
         while i < args.count {
@@ -146,6 +188,8 @@ enum CheckCommands {
                         throw CLIError.usage("Option '--max-suppressions' requires a non-negative integer (got '\(value)').")
                     }
                     maxSuppressions = parsed
+                case "--evidence-receipt":
+                    evidenceReceipt = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 default:
                     throw CLIError.usage("Unknown option '\(flag)' for 'check'.")
                 }
@@ -166,6 +210,7 @@ enum CheckCommands {
             updateSnapshots: updateSnapshots,
             maxSuppressions: maxSuppressions,
             strict: strict,
+            evidenceReceipt: evidenceReceipt,
             json: json
         ))
     }
@@ -496,6 +541,33 @@ enum CheckCommands {
             }
         }
 
+        let headSha = RubricCritiqueCommands.gitHeadSHA(at: baseDir)
+        let surfaceCoverage = RubricCritiqueCommands.runSurfaceCoverage(
+            at: baseDir,
+            platform: command.platform
+        )
+        let evidenceFreshness = RubricCritiqueCommands.runEvidenceFreshness(
+            at: baseDir,
+            evidenceReceipt: command.evidenceReceipt.map { URL(fileURLWithPath: $0) },
+            strict: command.strict,
+            requireFull: false
+        )
+        if let surfWarning = surfaceCoverage?.warningMessage {
+            remediation.append(surfWarning)
+        }
+        if let freshness = evidenceFreshness, freshness.status == "STALE" {
+            for finding in freshness.findings {
+                remediation.append("WARNING: \(finding.ruleId) (\(finding.severity)) — \(finding.message)")
+            }
+            if command.strict {
+                hadFail = true
+            }
+        }
+        let nativeCaptured = !nativeResults.isEmpty && nativeResults.contains {
+            $0.status != "UNMEASURED" && $0.cellsMeasured > 0
+        }
+        let visualEvidenceSha = nativeCaptured ? headSha : evidenceFreshness?.visualEvidenceSha
+
         let overallVerdict: String
         let exitCode: Int
         if hadFail {
@@ -521,7 +593,11 @@ enum CheckCommands {
             staticResults: staticResults,
             assetResult: assetResult,
             nativeResults: nativeResults,
-            remediation: remediation
+            remediation: remediation,
+            headSha: headSha,
+            visualEvidenceSha: visualEvidenceSha,
+            surfaceCoverage: surfaceCoverage,
+            evidenceFreshness: evidenceFreshness
         )
         return render(receipt, json: command.json)
     }
@@ -573,6 +649,14 @@ enum CheckCommands {
                 warnParts.append("\(receipt.suppressionSummary.totalSuppressed) faber-allow suppressions active\(capNote)\(overNote)")
             }
             lines.append("WARNING: \(receipt.coverageStatus) — \(warnParts.joined(separator: "; "))")
+        }
+        if let surfWarning = receipt.surfaceCoverage?.warningMessage {
+            lines.append(surfWarning)
+        }
+        if let freshness = receipt.evidenceFreshness, freshness.status == "STALE" {
+            for f in freshness.findings {
+                lines.append("WARNING: \(f.ruleId) (\(f.severity)) \(f.path): \(f.message)")
+            }
         }
         for sr in receipt.staticResults {
             lines.append("  [static:\(sr.platform)] \(sr.verdict.rawValue) findings=\(sr.summary.totalFindings) suppressed=\(sr.summary.suppressedCount) files=\(sr.summary.filesScanned)")

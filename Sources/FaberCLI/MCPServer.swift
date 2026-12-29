@@ -678,13 +678,18 @@ enum MCPServer {
                 return .matrix(MatrixCommand(manifest: nil, scenarios: [], targets: [], json: true,
                                              parity: try ParityCommands.decodeObject(parity)))
             }
+            let isRequireCritique = (try MCPTransport.strictBoolArg(arguments["requireCritique"], name: "requireCritique")) == true
+            let isCritique = (try MCPTransport.strictBoolArg(arguments["critique"], name: "critique")) == true || isRequireCritique
             return .matrix(MatrixCommand(
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
                 scenarios: (try MCPTransport.stringArrayArg(arguments["scenarios"], name: "scenarios")) ?? [],
                 targets: (try MCPTransport.stringArrayArg(arguments["targets"], name: "targets")) ?? [],
                 json: true,
                 webObserve: MCPTransport.nonEmptyString(arguments["webObserve"]),
-                webRun: MCPTransport.nonEmptyString(arguments["webRun"])
+                webRun: MCPTransport.nonEmptyString(arguments["webRun"]),
+                critique: isCritique,
+                requireCritique: isRequireCritique,
+                authorFamily: MCPTransport.nonEmptyString(arguments["authorFamily"])
             ))
 
         case "faber_diff":

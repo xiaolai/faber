@@ -422,8 +422,9 @@ enum CLIParser {
     // MARK: - Helpers
 
     static func isOrthogonalAudit(_ args: [String]) -> Bool {
-        args.contains("--static") || args.contains("--live") || args.contains("--rubric") || args.contains("--require-full")
-            || args.contains { ["--platform", "--bundle", "--inspect-json", "--geometry-json", "--image", "--max-suppressions"].contains(splitFlag($0)?.flag ?? "") }
+        args.contains("--static") || args.contains("--live") || args.contains("--rubric")
+            || args.contains("--require-full") || args.contains("--critique") || args.contains("--require-critique")
+            || args.contains { ["--platform", "--bundle", "--inspect-json", "--geometry-json", "--image", "--max-suppressions", "--evidence-receipt", "--author-family"].contains(splitFlag($0)?.flag ?? "") }
     }
 
     static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {

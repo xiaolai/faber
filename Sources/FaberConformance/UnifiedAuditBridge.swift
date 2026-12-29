@@ -176,6 +176,67 @@ public struct UnifiedAuditSuppressionBudget: Codable, Equatable, Hashable, Senda
     }
 }
 
+public struct SurfaceCoverageSummary: Codable, Equatable, Hashable, Sendable {
+    public let declaredSurfaces: Int
+    public let coveredSurfaces: Int
+    public let sheetCount: Int
+    public let popoverCount: Int
+    public let settingsCount: Int
+    public let missingSurfaces: [String]
+    public let missingEmptyStates: [String]
+    public let status: String
+
+    public init(
+        declaredSurfaces: Int,
+        coveredSurfaces: Int,
+        sheetCount: Int,
+        popoverCount: Int,
+        settingsCount: Int,
+        missingSurfaces: [String] = [],
+        missingEmptyStates: [String] = [],
+        status: String
+    ) {
+        self.declaredSurfaces = declaredSurfaces
+        self.coveredSurfaces = coveredSurfaces
+        self.sheetCount = sheetCount
+        self.popoverCount = popoverCount
+        self.settingsCount = settingsCount
+        self.missingSurfaces = missingSurfaces
+        self.missingEmptyStates = missingEmptyStates
+        self.status = status
+    }
+
+    public var warningMessage: String? {
+        let interactive = sheetCount + popoverCount + settingsCount
+        var parts: [String] = []
+        if interactive > 0 && coveredSurfaces == 0 {
+            parts.append("\(interactive) declared sheet/popover/settings surface(s) with 0 covered in faber.yaml")
+        }
+        if !missingEmptyStates.isEmpty {
+            parts.append("missing empty-state fixtures for: \(missingEmptyStates.joined(separator: ", "))")
+        }
+        guard !parts.isEmpty else { return nil }
+        return "WARNING: AUD-SURFACE-COVERAGE (\(status)) — \(parts.joined(separator: "; "))"
+    }
+}
+
+public struct StaleEvidenceReceiptItem: Codable, Equatable, Hashable, Sendable {
+    public let receipt: String
+    public let visualEvidenceSha: String
+    public let headSha: String
+    public let changedUIFiles: [String]
+}
+
+public struct EvidenceFreshnessSummary: Codable, Equatable, Hashable, Sendable {
+    public let status: String
+    public let headSha: String?
+    public let visualEvidenceSha: String?
+    public let receiptsChecked: Int
+    public let staleReceipts: [StaleEvidenceReceiptItem]
+    public let reason: String?
+    public let findings: [UnifiedAuditFinding]
+}
+
 public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let schemaVersion: String
     public let verdict: AuditVerdict
@@ -194,6 +255,11 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let baseline: UnifiedAuditBaselineInfo?
     public let reason: String?
     public let rubric: JSONValue?
+    public let surfaceCoverage: SurfaceCoverageSummary?
+    public let evidenceFreshness: EvidenceFreshnessSummary?
+    public let headSha: String?
+    public let visualEvidenceSha: String?
+    public let critique: JSONValue?
     public let targetId: String?
     public let desktop: LinuxDesktop?
     public let toolkit: String?
@@ -222,6 +288,11 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         baseline: UnifiedAuditBaselineInfo? = nil,
         reason: String? = nil,
         rubric: JSONValue? = nil,
+        surfaceCoverage: SurfaceCoverageSummary? = nil,
+        evidenceFreshness: EvidenceFreshnessSummary? = nil,
+        headSha: String? = nil,
+        visualEvidenceSha: String? = nil,
+        critique: JSONValue? = nil,
         targetId: String? = nil,
         desktop: LinuxDesktop? = nil,
         sourceEvidence: [DesktopSourceEvidence]? = nil
@@ -243,6 +314,11 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         self.baseline = baseline
         self.reason = reason
         self.rubric = rubric
+        self.surfaceCoverage = surfaceCoverage
+        self.evidenceFreshness = evidenceFreshness
+        self.headSha = headSha
+        self.visualEvidenceSha = visualEvidenceSha
+        self.critique = critique
         self.targetId = targetId
         self.desktop = desktop
         self.toolkit = desktop?.toolkit
@@ -269,6 +345,10 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
     public let allowlistURL: URL?
     public let maxSuppressions: Int?
     public let requireFull: Bool
+    public let evidenceReceiptURL: URL?
+    public let critique: Bool
+    public let requireCritique: Bool
+    public let authorFamily: String?
 
     public init(
         targetPath: URL? = nil,
@@ -286,7 +366,11 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         baselineURL: URL? = nil,
         allowlistURL: URL? = nil,
         maxSuppressions: Int? = nil,
-        requireFull: Bool = false
+        requireFull: Bool = false,
+        evidenceReceiptURL: URL? = nil,
+        critique: Bool = false,
+        requireCritique: Bool = false,
+        authorFamily: String? = nil
     ) {
         self.targetPath = targetPath
         self.inspectJSONURL = inspectJSONURL
@@ -304,6 +388,10 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         self.allowlistURL = allowlistURL
         self.maxSuppressions = maxSuppressions
         self.requireFull = requireFull
+        self.evidenceReceiptURL = evidenceReceiptURL
+        self.critique = critique
+        self.requireCritique = requireCritique
+        self.authorFamily = authorFamily
     }
 }
 
@@ -390,6 +478,18 @@ public struct UnifiedAuditBridge: Sendable {
         }
         if options.requireFull {
             args.append("--require-full")
+        }
+        if let evidenceReceiptURL = options.evidenceReceiptURL {
+            args.append(contentsOf: ["--evidence-receipt", evidenceReceiptURL.path])
+        }
+        if options.critique {
+            args.append("--critique")
+        }
+        if options.requireCritique {
+            args.append("--require-critique")
+        }
+        if let authorFamily = options.authorFamily, !authorFamily.isEmpty {
+            args.append(contentsOf: ["--author-family", authorFamily])
         }
 
         let output = try runner.run(scriptName: "audit.py", arguments: args)

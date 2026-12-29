@@ -290,6 +290,8 @@ extension MCPServer {
             throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
         }
         let isLive = (try MCPTransport.strictBoolArg(arguments["live"], name: "live")) == true
+        let isRequireCritique = (try MCPTransport.strictBoolArg(arguments["requireCritique"], name: "requireCritique")) == true
+        let isCritique = (try MCPTransport.strictBoolArg(arguments["critique"], name: "critique")) == true || isRequireCritique
         let manifestTarget = scope == 4 && !isLive
         return .higAudit(HIGAuditCommand(
             targetPath: path,
@@ -315,6 +317,10 @@ extension MCPServer {
                 return val
             }(),
             requireFull: (try MCPTransport.strictBoolArg(arguments["requireFull"], name: "requireFull")) == true,
+            evidenceReceipt: MCPTransport.nonEmptyString(arguments["evidenceReceipt"]),
+            critique: isCritique,
+            requireCritique: isRequireCritique,
+            authorFamily: MCPTransport.nonEmptyString(arguments["authorFamily"]),
             json: true,
             mode: auditMode
         ))
@@ -344,6 +350,7 @@ extension MCPServer {
             updateSnapshots: (try MCPTransport.strictBoolArg(arguments["updateSnapshots"], name: "updateSnapshots")) == true,
             maxSuppressions: maxSuppressions,
             strict: (try MCPTransport.strictBoolArg(arguments["strict"], name: "strict")) == true,
+            evidenceReceipt: MCPTransport.nonEmptyString(arguments["evidenceReceipt"]),
             json: true
         ))
     }

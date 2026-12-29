@@ -59,6 +59,9 @@ struct MatrixCommand: Equatable, Sendable {
     var webObserve: String? = nil
     var webRun: String? = nil
     var parity: ParityRequest? = nil
+    var critique: Bool = false
+    var requireCritique: Bool = false
+    var authorFamily: String? = nil
 }
 
 enum AppVerb: Equatable, Sendable {
@@ -412,13 +415,88 @@ extension OrthogonalCommands {
             var params: [String: Any] = ["manifestPath": manifestPath]
             if !command.scenarios.isEmpty { params["scenarios"] = command.scenarios }
             if !command.targets.isEmpty { params["targets"] = command.targets }
-            if let forwarded = try forward(method: "matrix.run", params: params, timeoutMs: 120_000) { return forwarded }
+            if let forwarded = try forward(method: "matrix.run", params: params, timeoutMs: 120_000) {
+                if !command.critique {
+                    return forwarded
+                }
+                let repoURL = URL(fileURLWithPath: manifestPath).deletingLastPathComponent()
+                let headSha = RubricCritiqueCommands.gitHeadSHA(at: repoURL)
+                let (critiqueJSON, critiqueExit) = try RubricCritiqueCommands.runCritique(
+                    platform: "web",
+                    repo: repoURL,
+                    panelsJSON: nil,
+                    authorFamily: command.authorFamily,
+                    requireCritique: command.requireCritique
+                )
+                var mergedExit = forwarded.exitCode
+                if command.requireCritique && critiqueExit != 0 { mergedExit = 1 }
+                if command.json,
+                   let baseObj = (try? JSONSerialization.jsonObject(with: Data(forwarded.stdout.utf8))) as? [String: Any],
+                   let critiqueData = try? JSONEncoder().encode(critiqueJSON),
+                   let critiqueObj = try? JSONSerialization.jsonObject(with: critiqueData) {
+                    var copy = baseObj
+                    if let headSha {
+                        copy["headSha"] = headSha
+                        if (baseObj["ok"] as? Bool) == true { copy["visualEvidenceSha"] = headSha }
+                    }
+                    copy["critique"] = critiqueObj
+                    if let outData = try? JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys]),
+                       let outStr = String(data: outData, encoding: .utf8) {
+                        return CLIOutput(stdout: outStr + "\n", stderr: forwarded.stderr, exitCode: mergedExit)
+                    }
+                }
+                return CLIOutput(stdout: forwarded.stdout, stderr: forwarded.stderr, exitCode: mergedExit)
+            }
         }
         let loaded = try manifest(at: command.manifest)
+        let repoURL: URL = {
+            if let explicit = resolvedManifestPathIfPresent(explicit: command.manifest) {
+                return URL(fileURLWithPath: explicit).deletingLastPathComponent()
+            }
+            return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).standardizedFileURL
+        }()
         let plane = try SharedWebControl.plane()
         let cells = try SyncBridge.wait { try await plane.runMatrix(manifest: loaded, onlyScenarios: command.scenarios, onlyTargets: command.targets) }
-        let receipt = MatrixReceipt(ok: cells.allSatisfy(\.ok), cells: cells, count: cells.count)
-        return emit(receipt, exit: receipt.ok ? 0 : 1, json: command.json, plain: "\(cells.count) cell(s)")
+        let allOK = cells.allSatisfy(\.ok)
+        let headSha = RubricCritiqueCommands.gitHeadSHA(at: repoURL)
+        let visualEvidenceSha = allOK ? headSha : nil
+        var critiqueJSON: JSONValue?
+        var critiqueExit: Int32 = 0
+        if command.critique {
+            let panels: [[String: Any]] = cells.map { cell in
+                [
+                    "panelId": cell.id,
+                    "route": cell.route,
+                    "theme": cell.theme,
+                    "snapshot": cell.snapshot,
+                ]
+            }
+            let tmpPanels = FileManager.default.temporaryDirectory
+                .appendingPathComponent("faber-matrix-panels-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: tmpPanels) }
+            let panelData = try JSONSerialization.data(withJSONObject: ["panels": panels])
+            try panelData.write(to: tmpPanels)
+            let platform = loaded.targets[cells.first?.target ?? ""]?.platform.rawValue ?? "web"
+            let res = try RubricCritiqueCommands.runCritique(
+                platform: platform,
+                repo: repoURL,
+                panelsJSON: tmpPanels,
+                authorFamily: command.authorFamily,
+                requireCritique: command.requireCritique
+            )
+            critiqueJSON = res.output
+            critiqueExit = res.exitCode
+        }
+        let receipt = MatrixReceipt(
+            ok: allOK,
+            cells: cells,
+            count: cells.count,
+            headSha: headSha,
+            visualEvidenceSha: visualEvidenceSha,
+            critique: critiqueJSON
+        )
+        let exitCode: Int32 = (!receipt.ok || (command.requireCritique && critiqueExit != 0)) ? 1 : 0
+        return emit(receipt, exit: exitCode, json: command.json, plain: "\(cells.count) cell(s)")
     }
 }
 
@@ -705,11 +783,16 @@ extension CLIParser {
         var scenarios: [String] = []
         var targets: [String] = []
         var hasOtherOptions = false
+        var critique = false
+        var requireCritique = false
+        var authorFamily: String?
         var json = false
         var i = 0
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--critique" { critique = true; hasOtherOptions = true; i += 1; continue }
+            if arg == "--require-critique" { requireCritique = true; critique = true; hasOtherOptions = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "matrix") }
             guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'matrix'.") }
             switch flag {
@@ -724,6 +807,7 @@ extension CLIParser {
             case "--web-observe" where webObserve == nil: webObserve = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--web-run" where webRun == nil: webRun = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--author-family": authorFamily = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--scenarios":
                 scenarios = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             case "--targets":
@@ -740,7 +824,8 @@ extension CLIParser {
                                          parity: try ParityCommands.parse(parity)))
         }
         return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json,
-                                     webObserve: webObserve, webRun: webRun))
+                                     webObserve: webObserve, webRun: webRun,
+                                     critique: critique, requireCritique: requireCritique, authorFamily: authorFamily))
     }
 }
 
@@ -798,10 +883,13 @@ private struct AppCommandReceipt: Codable {
     var detail: String
 }
 
-private struct MatrixReceipt: Codable {
+struct MatrixReceipt: Codable, Equatable, Sendable {
     var ok: Bool
     var cells: [MatrixCellReceipt]
     var count: Int
+    var headSha: String? = nil
+    var visualEvidenceSha: String? = nil
+    var critique: JSONValue? = nil
 }
 
 private struct AppOpenReceipt: Codable {

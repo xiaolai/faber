@@ -24,6 +24,10 @@ struct HIGAuditCommand: Equatable, Sendable {
     var baseline: String?
     var maxSuppressions: Int? = nil
     var requireFull: Bool = false
+    var evidenceReceipt: String? = nil
+    var critique: Bool = false
+    var requireCritique: Bool = false
+    var authorFamily: String? = nil
     var json: Bool
     var mode: String? = nil
 }
@@ -169,7 +173,8 @@ extension OrthogonalCommands {
         // Fast in-process static audit path ONLY when explicitly requested via `mode: "fast"`
         // and no pinned project rule pack, suppression cap, live/rubric mode, or git/baseline filters apply.
         if command.mode == "fast" && command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence
-            && !command.changedOnly && command.baseline == nil && command.maxSuppressions == nil,
+            && !command.changedOnly && command.baseline == nil && command.maxSuppressions == nil
+            && !command.critique && !command.requireCritique && command.evidenceReceipt == nil,
            let baseDir = resolvedBaseDir,
            let platform = FaberPlatform(rawValue: command.platform.lowercased() == "harmonyos" ? "harmony" : command.platform.lowercased()),
            InProcessStaticAuditor.isEligibleForUnpinnedStaticAudit(target: baseDir, platform: platform) {
@@ -252,7 +257,8 @@ extension OrthogonalCommands {
             )
         }
 
-        if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence {
+        if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence
+            && !command.critique && !command.requireCritique && command.evidenceReceipt == nil {
             var resolvedStaticDir = command.targetPath.map { URL(fileURLWithPath: $0).path }
                 ?? command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
             if command.staticAudit && resolvedStaticDir == nil {
@@ -339,7 +345,11 @@ extension OrthogonalCommands {
             changedOnly: command.changedOnly,
             baselineURL: command.baseline.map { URL(fileURLWithPath: $0) },
             maxSuppressions: command.maxSuppressions,
-            requireFull: command.requireFull
+            requireFull: command.requireFull,
+            evidenceReceiptURL: command.evidenceReceipt.map { URL(fileURLWithPath: $0) },
+            critique: command.critique,
+            requireCritique: command.requireCritique,
+            authorFamily: command.authorFamily
         ))
         let exit = Int32(receipt.exitCode)
         var lines = ["\(receipt.verdict.rawValue) exit \(receipt.exitCode)"]
@@ -357,6 +367,12 @@ extension OrthogonalCommands {
                 clauses.append("\(supCount) faber-allow suppressions active")
             }
             lines.append("WARNING: \(covStatus) — \(clauses.joined(separator: "; "))")
+        }
+        if let surfWarning = receipt.surfaceCoverage?.warningMessage {
+            lines.append(surfWarning)
+        }
+        if let freshness = receipt.evidenceFreshness, freshness.status == "STALE" {
+            lines.append("WARNING: AUD-STALE-EVIDENCE — \(freshness.staleReceipts.count) stale visual receipt(s) against HEAD")
         }
         if let reason = receipt.reason { lines.append(reason) }
         if command.rubric {
@@ -1100,6 +1116,10 @@ extension CLIParser {
         var baseline: String?
         var maxSuppressions: Int?
         var requireFull = false
+        var evidenceReceipt: String?
+        var critique = false
+        var requireCritique = false
+        var authorFamily: String?
         var mode: String?
         var json = false
         var i = 0
@@ -1113,6 +1133,8 @@ extension CLIParser {
             if arg == "--strict" { strict = true; i += 1; continue }
             if arg == "--changed-only" { changedOnly = true; i += 1; continue }
             if arg == "--require-full" { requireFull = true; i += 1; continue }
+            if arg == "--critique" { critique = true; i += 1; continue }
+            if arg == "--require-critique" { requireCritique = true; critique = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "audit") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
@@ -1120,6 +1142,8 @@ extension CLIParser {
                     platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     platformExplicit = true
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--evidence-receipt": evidenceReceipt = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--author-family": authorFamily = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--max-suppressions":
                     let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     guard let parsed = Int(raw), parsed >= 0 else {
@@ -1181,6 +1205,10 @@ extension CLIParser {
             baseline: baseline,
             maxSuppressions: maxSuppressions,
             requireFull: requireFull,
+            evidenceReceipt: evidenceReceipt,
+            critique: critique,
+            requireCritique: requireCritique,
+            authorFamily: authorFamily,
             json: json,
             mode: mode
         ))

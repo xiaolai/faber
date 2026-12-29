@@ -718,6 +718,9 @@ enum MCPToolRegistry {
                     "manifest": stringProp("Path to faber.yaml."),
                     "scenarios": arrayProp("Scenario ids."),
                     "targets": arrayProp("Target ids."),
+                    "critique": boolProp("Run opt-in decoupled 2-step Analyze-then-Judge critique.", defaultValue: false),
+                    "requireCritique": boolProp("Fail if critique is UNMEASURED or reports FAIL items.", defaultValue: false),
+                    "authorFamily": stringProp("Author model family (google|openai|anthropic|xai) for cross-family critique enforcement."),
                     "webObserve": stringProp("Exclusive. JSON plan path. Starts isolated sessions, dispatches input and freezes results."),
                     "webRun": stringProp("Exclusive. Recheck a frozen browser run by ID."),
                     "parity": parityInputSchema(),
@@ -783,6 +786,10 @@ enum MCPToolRegistry {
                     "baseline": stringProp("Ratchet baseline file."),
                     "maxSuppressions": intProp("Fail if active faber-allow/allowlist suppressions exceed N.", min: 0),
                     "requireFull": boolProp("Fail if coverageStatus != FULL.", defaultValue: false),
+                    "evidenceReceipt": stringProp("Saved visual/matrix receipt JSON path for AUD-STALE-EVIDENCE check."),
+                    "critique": boolProp("Run opt-in decoupled 2-step Analyze-then-Judge critique.", defaultValue: false),
+                    "requireCritique": boolProp("Fail if critique is UNMEASURED or reports FAIL items.", defaultValue: false),
+                    "authorFamily": stringProp("Author model family (google|openai|anthropic|xai) for cross-family critique enforcement."),
                 ],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
             ),
@@ -799,6 +806,7 @@ enum MCPToolRegistry {
                     "native": boolProp("Run Stage 3 native OS audit drivers (honestly UNMEASURED if runner/tooling absent).", defaultValue: false),
                     "updateSnapshots": boolProp("Write/update .faber/snapshots/**/*.tree.yaml baselines when running --native.", defaultValue: false),
                     "maxSuppressions": intProp("Fail if active faber-allow/allowlist suppressions exceed N.", min: 0),
+                    "evidenceReceipt": stringProp("Saved visual/matrix receipt JSON path for AUD-STALE-EVIDENCE check."),
                     "strict": boolProp("Treat measured warnings as failures.", defaultValue: false),
                 ],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)

@@ -317,8 +317,8 @@ final class NativeObservations: Sendable {
             regions.append(contentsOf: extraIgnoreRegions.map { IgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
             return regions
         }()
-        let settleIgnores = combinedIgnores.map { SettleIgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
-        if !settleIgnores.isEmpty || structuralStable {
+        if !extraIgnoreRegions.isEmpty || (structuralStable && tickingNodes == nil) {
+            let settleIgnores = combinedIgnores.map { SettleIgnoreRegion(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
             let verdict = SettleStabilityEvaluator.evaluateRGBA(
                 beforeRGBA: lhs,
                 afterRGBA: rhs,
@@ -477,6 +477,7 @@ final class NativeObservations: Sendable {
         }
         let clock = ContinuousClock()
         let configuredIgnores = SettleStabilityEvaluator.parseIgnoreRegions(from: live.metadata["settleIgnoreRegions"])
+        let allowLocalizedTick = live.metadata["settleAllowLocalizedTick"] == "1"
         var began = DispatchTime.now().uptimeNanoseconds
         var first = try source.inspectionFrame(live)
         var firstSize = try dimensions(first)
@@ -491,10 +492,12 @@ final class NativeObservations: Sendable {
             let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)
             let exactSemantic = tree == next
             let tickNodes = exactSemantic ? nil : Self.dynamicTickBounds(tree, next)
-            let structuralStable = exactSemantic || tickNodes != nil || SettleStabilityEvaluator.isStructurallyEquivalent(tree, next)
-            let semantic = exactSemantic || tickNodes != nil || (!configuredIgnores.isEmpty && structuralStable)
+            let optInStructural = (!configuredIgnores.isEmpty || allowLocalizedTick)
+                ? SettleStabilityEvaluator.isStructurallyEquivalent(tree, next)
+                : false
+            let semantic = exactSemantic || tickNodes != nil || optInStructural
             let exact = sameGeometry && exactSemantic && first.png == last.png
-            let similarity: (stable: Bool, usedTickFallback: Bool) = sameGeometry && structuralStable
+            let similarity: (stable: Bool, usedTickFallback: Bool) = sameGeometry && semantic
                 ? try similar(
                     first.png,
                     last.png,
@@ -502,14 +505,14 @@ final class NativeObservations: Sendable {
                     scale: last.scale,
                     tickingNodes: tickNodes,
                     extraIgnoreRegions: configuredIgnores,
-                    structuralStable: structuralStable
+                    structuralStable: optInStructural
                 )
                 : (false, false)
             let pixels = similarity.stable
             let now = clock.now
-            let stable = faber_observe_sample_stable_v1(sameGeometry, semantic || similarity.usedTickFallback, pixels, now <= deadline)
+            let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
             let settled = faber_observe_scene_frame_v1(stable, !exact)
-            let tickingOnly = pixels && (!exactSemantic || similarity.usedTickFallback)
+            let tickingOnly = pixels && ((semantic && !exactSemantic) || similarity.usedTickFallback)
             if faber_observe_sample_finish_v1(retry, (live.platform == .linux && !tickingOnly) ? settled : stable, now >= deadline) {
                 let normalizedNodes = try AXNormalizer.normalize(next)
                 let rawEvidence: NativeObservationMetadata?
