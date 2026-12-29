@@ -106,10 +106,26 @@ struct WaveASecurityHardeningTests {
         }
         #expect(spy.lock.withLock { spy.commands.isEmpty })
 
-        // Explicit per-request consent detaches/forgets cleanly without calling desktop.stop or cleanQuit.
-        let outcome = try runtime.stop(session, allowHostWindow: true)
-        #expect(outcome == .detached)
+        // Explicit per-request consent detaches/forgets cleanly via ResourceControl/DaemonRouter
+        // and settles the SQLite ledger for a sole non-web host-bound session without calling desktop.stop or cleanQuit.
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: runtime
+        )
+        let stopReply = try router.handle("session.stop", .object([
+            "session": .string(session.session),
+            "allowHostWindow": .bool(true),
+        ]))
+        guard case .object(let stopFields) = stopReply else {
+            Issue.record("Unexpected session.stop reply: \(stopReply)")
+            return
+        }
+        #expect(stopFields["ok"] == .bool(true))
+        #expect(stopFields["detached"] == .bool(true))
+        #expect(stopFields["verifiedDead"] == .bool(false))
         #expect(spy.lock.withLock { spy.commands.isEmpty })
+        let activeSessions = try router.ledger.sessions(includeSuspended: true)
+        #expect(!activeSessions.contains { $0.session == session.session })
         let remaining = try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: paths.liveSessionsURL))
         #expect(remaining.isEmpty)
     }
@@ -238,6 +254,20 @@ struct WaveASecurityHardeningTests {
 
         _ = try tunnelRouter.handle("session.stop", .object(["session": .string(sid)]))
         #expect(!RealMachineRFBTunnelRegistry.shared.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
+
+        // Registry shutdown guard refuses late in-flight registrations and closes the lease immediately.
+        let lateLease = try SSHPortTunnelLease.open(
+            host: "lab-mini",
+            remotePort: 5900,
+            startupTimeout: 5.0,
+            executablePath: mockSSH.path
+        )
+        let registry = RealMachineRFBTunnelRegistry()
+        registry.beginShutdown()
+        let lateEP = try RealMachineRFBEndpoint(host: lateLease.localHost, port: lateLease.localPort)
+        #expect(!registry.registerTunnel(lateLease, forSession: "late-rfb", endpoint: lateEP))
+        #expect(!lateLease.isActive)
+        #expect(!registry.isLoopbackAuthorized(sessionId: "late-rfb", endpoint: lateEP))
     }
 
     @Test("ReviewServeServer allowlists /api/action, rejects duplicate CL/TE smuggling, and parses suffix byte ranges")
@@ -269,17 +299,28 @@ struct WaveASecurityHardeningTests {
         let listReq = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nContent-Length: \(listBody.utf8.count)\r\nConnection: close\r\n\r\n\(listBody)"
         #expect(try sendHTTP(server.port, raw: listReq).hasPrefix("HTTP/1.1 200 OK\r\n"))
 
-        // 2. Duplicate Content-Length and Transfer-Encoding: chunked rejected with 400 Bad Request.
-        let dupCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
-        #expect(try sendHTTP(server.port, raw: dupCL).hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
-        let commaCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Length: 2, 2\r\nConnection: close\r\n\r\n{}"
-        #expect(try sendHTTP(server.port, raw: commaCL).hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
-        let teReq = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n"
-        #expect(try sendHTTP(server.port, raw: teReq).hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
-        let clTeReq = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n"
-        #expect(try sendHTTP(server.port, raw: clTeReq).hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
-        let plusCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Length: +5\r\nConnection: close\r\n\r\n12345"
-        #expect(try sendHTTP(server.port, raw: plusCL).hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        // 2. Duplicate Content-Length, Transfer-Encoding, and signed-length rejected with specific error codes (valid JSON bodies).
+        let validList = "{\"op\":\"list\"}"
+        let dupCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nContent-Length: \(validList.utf8.count)\r\nContent-Length: \(validList.utf8.count)\r\nConnection: close\r\n\r\n\(validList)"
+        let dupResp = try sendHTTP(server.port, raw: dupCL)
+        #expect(dupResp.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        #expect(dupResp.contains("\"code\":\"duplicateContentLength\""))
+        let commaCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nContent-Length: \(validList.utf8.count), \(validList.utf8.count)\r\nConnection: close\r\n\r\n\(validList)"
+        let commaResp = try sendHTTP(server.port, raw: commaCL)
+        #expect(commaResp.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        #expect(commaResp.contains("\"code\":\"duplicateContentLength\""))
+        let teReq = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\(String(validList.utf8.count, radix: 16))\r\n\(validList)\r\n0\r\n\r\n"
+        let teResp = try sendHTTP(server.port, raw: teReq)
+        #expect(teResp.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        #expect(teResp.contains("\"code\":\"unsupportedTransferEncoding\""))
+        let clTeReq = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nContent-Length: \(validList.utf8.count)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\(validList)"
+        let clTeResp = try sendHTTP(server.port, raw: clTeReq)
+        #expect(clTeResp.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        #expect(clTeResp.contains("\"code\":\"unsupportedTransferEncoding\""))
+        let plusCL = "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nContent-Type: application/json\r\nContent-Length: +\(validList.utf8.count)\r\nConnection: close\r\n\r\n\(validList)"
+        let plusResp = try sendHTTP(server.port, raw: plusCL)
+        #expect(plusResp.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
+        #expect(plusResp.contains("\"code\":\"invalidContentLength\""))
 
         // 3. Suffix byte range bytes=-6 returns last 6 bytes ("abcdef").
         let suffixReq = "GET /api/artifact/\(digest) HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(server.sessionToken)\r\nRange: bytes=-6\r\nConnection: close\r\n\r\n"
@@ -435,7 +476,7 @@ struct WaveASecurityHardeningTests {
         try manifestJSON.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
         try "pass\n".write(to: bladeDir.appendingPathComponent("blade.py"), atomically: true, encoding: .utf8)
         let digest = try BladeMerkleDigest.computeDirectoryDigest(directory: bladeDir)
-        try JSONEncoder().encode(["acme.exec": digest]).write(to: trustURL)
+        try JSONEncoder().encode(["acme.exec": digest, "acme.execdir": digest]).write(to: trustURL)
 
         let configNoAllow = BladeSandboxConfig(
             bladeId: "acme.exec",
@@ -476,11 +517,14 @@ struct WaveASecurityHardeningTests {
         let pool = BladeWorkerPool()
         defer { pool.shutdownAll() }
         let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
-        #expect(throws: BladeRegistryError.self) {
+        do {
             _ = try registry.invoke(blade: blade, method: "ping", params: [:])
+            Issue.record("Expected sandboxDenied for missing execPaths")
+        } catch BladeRegistryError.sandboxDenied(let msg) {
+            #expect(msg.contains("execPaths"))
         }
 
-        // Directory with +x traverse bit in execPaths MUST be rejected fail-closed.
+        // Directory with +x traverse bit in execPaths MUST be rejected fail-closed with sandboxDenied.
         let execDir = dir.appendingPathComponent("exec-dir", isDirectory: true)
         try FileManager.default.createDirectory(at: execDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         let dirManifestJSON = """
@@ -495,29 +539,34 @@ struct WaveASecurityHardeningTests {
             origin: "user",
             pinStatus: .pinned
         )
-        #expect(throws: BladeRegistryError.self) {
+        do {
             _ = try registry.invoke(blade: dirBlade, method: "ping", params: [:])
+            Issue.record("Expected sandboxDenied for directory in execPaths")
+        } catch BladeRegistryError.sandboxDenied(let msg) {
+            #expect(msg.contains("execPaths"))
         }
         // Anchored Homebrew opt metadata regex check.
         let nodeProfile = try SeatbeltSandboxRunner.buildProfile(config: configSafe, resolvedExe: "/opt/homebrew/Cellar/node/22.0.0/bin/node")
         #expect(nodeProfile.contains("/opt/[^/]+(/lib(/|$))?$\""))
     }
 
-    @Test("DaemonServer rejects group/world-readable parent directory and creates 0o600 sockets")
+    @Test("DaemonServer rejects group/world-readable parent directory with EACCES and creates 0o600 sockets")
     func daemonServerSocketDirPermissions() throws {
-        let dir = try makeTempDir("faber-wavea-sock")
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let openDir = dir.appendingPathComponent("open", isDirectory: true)
+        // Short parent dirs to stay well under macOS 104-byte sun_path limit.
+        let openDir = URL(fileURLWithPath: "/tmp/fbo-\(String(UUID().uuidString.prefix(8).lowercased()))", isDirectory: true)
         try FileManager.default.createDirectory(at: openDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: openDir) }
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: openDir.path)
         let openServer = DaemonServer(
             controlURL: openDir.appendingPathComponent("c.sock"),
             mediaURL: openDir.appendingPathComponent("m.sock"),
             handler: { _, _ in .object([:]) }
         )
-        #expect(throws: POSIXError.self) {
+        do {
             try openServer.start()
+            Issue.record("Expected DaemonServer.start() to reject 0o755 parent directory")
+        } catch let err as POSIXError {
+            #expect(err.code == .EACCES)
         }
 
         // Short private dir to stay safely under macOS 104-byte sun_path limit.

@@ -136,6 +136,7 @@ public final class FaberDaemonService: Sendable {
 
     public func start() throws {
         do {
+            RealMachineRFBTunnelRegistry.shared.resetForStart()
             try server.start {
                 try router.acquireWriterLease()
                 try router.ledger.beginBoot()
@@ -174,8 +175,9 @@ public final class FaberDaemonService: Sendable {
         linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
-        RealMachineRFBTunnelRegistry.shared.closeAll()
+        RealMachineRFBTunnelRegistry.shared.beginShutdown()
         server.stop()
+        RealMachineRFBTunnelRegistry.shared.closeAll()
         // Wait for any in-flight open, then release the owned browser sessions
         // under their normal per-board locks, including real guest WebDrivers.
         router.serialized("parity-boards") {
@@ -1926,11 +1928,16 @@ final class DaemonRouter: Sendable {
             height: rfbResult.height
         )
         if let lease = ownedTunnel {
-            RealMachineRFBTunnelRegistry.shared.registerTunnel(lease, forSession: live.sessionId, endpoint: endpoint)
+            guard RealMachineRFBTunnelRegistry.shared.registerTunnel(lease, forSession: live.sessionId, endpoint: endpoint) else {
+                ownedTunnel = nil
+                throw JSONRPCError.offline("Daemon is shutting down; refusing new SSH RFB tunnel.")
+            }
             ownedTunnel = nil
             registeredLoopbackAuth = true
         } else if endpoint.isLoopback && explicitAllowHost {
-            RealMachineRFBTunnelRegistry.shared.authorizeLoopback(forSession: live.sessionId, endpoint: endpoint)
+            guard RealMachineRFBTunnelRegistry.shared.authorizeLoopback(forSession: live.sessionId, endpoint: endpoint) else {
+                throw JSONRPCError.offline("Daemon is shutting down; refusing loopback RFB session.")
+            }
             registeredLoopbackAuth = true
         } else {
             registeredLoopbackAuth = true

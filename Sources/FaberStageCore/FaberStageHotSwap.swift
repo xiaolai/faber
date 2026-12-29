@@ -530,13 +530,13 @@ public enum FaberStageHotSwap {
 
         let childPID = pid
         let done = DispatchSemaphore(value: 0)
-        let statusBox = WaitStatusBox()
+        // Use waitid(WNOWAIT) so the child remains an unreaped zombie until any timeout
+        // escalation finishes killing -childPID, preventing PGID reuse races.
         DispatchQueue.global(qos: .userInitiated).async {
-            var status: Int32 = 0
+            var info = siginfo_t()
             while true {
-                let waited = waitpid(childPID, &status, 0)
+                let waited = waitid(P_PID, id_t(childPID), &info, WEXITED | WNOWAIT)
                 if waited < 0 && errno == EINTR { continue }
-                statusBox.store(waited == childPID ? status : -1)
                 break
             }
             done.signal()
@@ -547,33 +547,31 @@ public enum FaberStageHotSwap {
         if waitResult == .timedOut {
             timedOut = true
             _ = kill(-childPID, SIGTERM)
-            if done.wait(timeout: .now() + 2) == .timedOut {
-                _ = kill(-childPID, SIGKILL)
-                _ = done.wait(timeout: .now() + 1)
-            }
+            _ = done.wait(timeout: .now() + 2)
+            // Always escalate SIGKILL to the full process group on timeout so descendants
+            // that ignore SIGTERM cannot outlive a leader that exited on SIGTERM.
+            _ = kill(-childPID, SIGKILL)
+            _ = done.wait(timeout: .now() + 1)
+        }
+        var rawStatus: Int32 = -1
+        while true {
+            let reaped = waitpid(childPID, &rawStatus, 0)
+            if reaped < 0 && errno == EINTR { continue }
+            if reaped != childPID { rawStatus = -1 }
+            break
         }
         let exitCode: Int32
         if timedOut {
             exitCode = -1
+        } else if rawStatus < 0 {
+            exitCode = -1
+        } else if (rawStatus & 0x7f) == 0 {
+            exitCode = (rawStatus >> 8) & 0xff
         } else {
-            let rawStatus = statusBox.load()
-            if rawStatus < 0 {
-                exitCode = -1
-            } else if (rawStatus & 0x7f) == 0 {
-                exitCode = (rawStatus >> 8) & 0xff
-            } else {
-                exitCode = 128 + (rawStatus & 0x7f)
-            }
+            exitCode = 128 + (rawStatus & 0x7f)
         }
         let output = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
         return ProcessOutcome(exitCode: exitCode, timedOut: timedOut, output: output)
-    }
-
-    private final class WaitStatusBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: Int32 = -1
-        func store(_ status: Int32) { lock.withLock { value = status } }
-        func load() -> Int32 { lock.withLock { value } }
     }
 
     private static func failure(

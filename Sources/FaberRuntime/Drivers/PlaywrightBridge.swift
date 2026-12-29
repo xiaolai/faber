@@ -169,7 +169,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey],
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
             options: []
         ) else {
             return 0
@@ -179,11 +179,13 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         for url in items {
             let name = url.lastPathComponent
             guard name.hasPrefix("faber-webdriver-") else { continue }
-            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]),
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]),
+                  vals.isSymbolicLink != true,
                   let modified = vals.contentModificationDate,
                   modified < cutoff else { continue }
+            let suffix = String(name.dropFirst("faber-webdriver-".count))
             let isLegacyFile = (vals.isRegularFile == true && name.hasSuffix(".cjs"))
-            let isPrivateDir = (vals.isDirectory == true)
+            let isPrivateDir = (vals.isDirectory == true && UUID(uuidString: suffix) != nil)
             guard isLegacyFile || isPrivateDir else { continue }
             if (try? fm.removeItem(at: url)) != nil {
                 removed += 1

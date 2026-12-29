@@ -494,23 +494,22 @@ struct StageCLITests {
         #expect(profile.contains("/.faber"))
         #expect(profile.contains("/etc/passwd"))
 
-        // 3. runWithTimeout creates 0o600 log file and kills spawned grandchild in process group on timeout.
+        // 3. runWithTimeout creates 0o600 log file and kills a SIGTERM-ignoring grandchild even after leader exits on SIGTERM.
         let logURL = dir.appendingPathComponent("timeout.log")
         let pidFile = dir.appendingPathComponent("grandchild.pid")
         let outcome = FaberStageHotSwap.runWithTimeout(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 30 & echo $! > '\(pidFile.path)'; wait"],
+            arguments: ["-c", "trap 'exit 0' TERM; (trap '' TERM; sleep 30) & echo $! > '\(pidFile.path)'; wait"],
             logURL: logURL,
             timeoutSeconds: 0.4
         )
         #expect(outcome.timedOut)
         let logMode = ((try FileManager.default.attributesOfItem(atPath: logURL.path)[.posixPermissions]) as? NSNumber)?.intValue
         #expect(logMode == 0o600)
-        if let rawPID = try? String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-           let childPID = pid_t(rawPID) {
-            usleep(100_000)
-            #expect(kill(childPID, 0) != 0)
-        }
+        let rawPID = try #require(try String(contentsOf: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let childPID = try #require(pid_t(rawPID))
+        usleep(100_000)
+        #expect(kill(childPID, 0) != 0)
 
         // 4. Real compileOnly: false ImageRenderer render with fonts + CoreGraphics inside hardened (deny default) sandbox.
         let richView = dir.appendingPathComponent("RichView.swift")
@@ -575,6 +574,7 @@ struct StageCLITests {
             "PATH": "/usr/bin:/bin",
             "HOME": "/tmp/h",
             "FABER_HOME": "/tmp/f",
+            "FABER_CORE_ARCHIVE": "/tmp/libfaber_ffi.a",
             "OPENAI_API_KEY": "sk-secret",
             "ANTHROPIC_API_KEY": "sk-ant",
             "DEEPSEEK_API_KEY": "sk-ds",
@@ -584,6 +584,7 @@ struct StageCLITests {
         #expect(env["PATH"] == "/usr/bin:/bin")
         #expect(env["HOME"] == "/tmp/h")
         #expect(env["FABER_HOME"] == "/tmp/f")
+        #expect(env["FABER_CORE_ARCHIVE"] == "/tmp/libfaber_ffi.a")
         #expect(env["PYTHONDONTWRITEBYTECODE"] == "1")
         #expect(env["OPENAI_API_KEY"] == nil)
         #expect(env["ANTHROPIC_API_KEY"] == nil)

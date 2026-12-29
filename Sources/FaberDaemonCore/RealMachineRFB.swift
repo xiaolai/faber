@@ -190,31 +190,61 @@ public final class RealMachineRFBTunnelRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
+    private var shuttingDown = false
 
     public init() {}
 
-    public func registerTunnel(_ lease: SSHPortTunnelLease, forSession sessionId: String, endpoint: RealMachineRFBEndpoint) {
-        let prior: SSHPortTunnelLease? = lock.withLock {
-            let old = entries.removeValue(forKey: sessionId)?.tunnel
-            entries[sessionId] = Entry(host: endpoint.host.lowercased(), port: endpoint.port, tunnel: lease)
-            return old
-        }
-        prior?.close()
+    /// Re-opens the registry when a daemon instance starts.
+    public func resetForStart() {
+        lock.withLock { shuttingDown = false }
     }
 
-    public func authorizeLoopback(forSession sessionId: String, endpoint: RealMachineRFBEndpoint) {
-        let prior: SSHPortTunnelLease? = lock.withLock {
+    /// Marks the registry shutting down so any in-flight connect handler closes its lease immediately.
+    public func beginShutdown() {
+        let leases: [SSHPortTunnelLease] = lock.withLock {
+            shuttingDown = true
+            let all = entries.values.compactMap(\.tunnel)
+            entries.removeAll()
+            return all
+        }
+        for lease in leases {
+            lease.close()
+        }
+    }
+
+    @discardableResult
+    public func registerTunnel(_ lease: SSHPortTunnelLease, forSession sessionId: String, endpoint: RealMachineRFBEndpoint) -> Bool {
+        let result: (accepted: Bool, toClose: SSHPortTunnelLease?) = lock.withLock {
+            if shuttingDown {
+                return (false, lease)
+            }
+            let old = entries.removeValue(forKey: sessionId)?.tunnel
+            entries[sessionId] = Entry(host: endpoint.host.lowercased(), port: endpoint.port, tunnel: lease)
+            return (true, old)
+        }
+        result.toClose?.close()
+        return result.accepted
+    }
+
+    @discardableResult
+    public func authorizeLoopback(forSession sessionId: String, endpoint: RealMachineRFBEndpoint) -> Bool {
+        let result: (accepted: Bool, toClose: SSHPortTunnelLease?) = lock.withLock {
+            if shuttingDown {
+                return (false, nil)
+            }
             let old = entries.removeValue(forKey: sessionId)?.tunnel
             entries[sessionId] = Entry(host: endpoint.host.lowercased(), port: endpoint.port, tunnel: nil)
-            return old
+            return (true, old)
         }
-        prior?.close()
+        result.toClose?.close()
+        return result.accepted
     }
 
     public func isLoopbackAuthorized(sessionId: String?, endpoint: RealMachineRFBEndpoint) -> Bool {
         guard let sessionId, !sessionId.isEmpty else { return false }
         return lock.withLock {
-            guard let entry = entries[sessionId],
+            guard !shuttingDown,
+                  let entry = entries[sessionId],
                   entry.host == endpoint.host.lowercased(),
                   entry.port == endpoint.port else {
                 return false

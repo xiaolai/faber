@@ -1035,8 +1035,9 @@ struct RuntimeSessions: SessionRuntime {
                 guard hostDecision == .host else {
                     throw JSONRPCError.offline("Refusing host-bound session stop without explicit allowHostWindow consent.")
                 }
+                // Consented host-bound stop detaches cleanly without killing the host or leaving a dangling ledger entry.
                 try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
-                return .detached
+                return .physicalDetached
             }
             try native.close(live)
         }
@@ -1070,7 +1071,7 @@ struct RuntimeSessions: SessionRuntime {
                         throw JSONRPCError.offline("Refusing host-bound session stop without explicit allowHostWindow consent.")
                     }
                     try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
-                    return .detached
+                    return .physicalDetached
                 }
                 let managed = hostDecision == .guest && AdapterWorkflow.isolatedGuest(local: live.host == "local",
                     opted: isHostBound, matching: name != nil && name == session.device)

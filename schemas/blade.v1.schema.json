@@ -85,7 +85,7 @@
         "exec": { "type": "boolean" },
         "execPaths": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "type": "string", "pattern": "^/[^\\u0000\\r\\n]*$" }
         }
       }
     },

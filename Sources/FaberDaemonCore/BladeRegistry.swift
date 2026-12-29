@@ -396,6 +396,9 @@ public final class BladeWorkerPool: @unchecked Sendable {
                         repoRoot: repoRoot,
                         maxWaitSeconds: remaining
                     )
+                } catch let err as BladeRegistryError {
+                    recordFailure(for: key.bladeId)
+                    throw err
                 } catch let err as BladeSandboxError {
                     recordFailure(for: key.bladeId)
                     throw BladeRegistryError.sandboxDenied(err.localizedDescription)

@@ -239,7 +239,7 @@ def validate_blade_manifest(manifest: Dict[str, Any]) -> List[str]:
         for pk in ("network", "exec"):
             if not isinstance(perms.get(pk), bool):
                 errors.append(f"permissions.{pk} must be a boolean.")
-        if "execPaths" in perms and perms["execPaths"] is not None:
+        if "execPaths" in perms:
             ep = perms["execPaths"]
             if not isinstance(ep, list) or not all(
                 isinstance(p, str) and p.startswith("/") and "\x00" not in p and "\n" not in p and "\r" not in p

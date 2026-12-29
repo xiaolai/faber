@@ -355,15 +355,19 @@ struct WarmGuestHelpersTests {
         let (_, freshDir) = try PlaywrightBridge.writePrivateDriverScript(baseDirectory: sweepRoot)
         let legacyStale = sweepRoot.appendingPathComponent("faber-webdriver-legacy.cjs")
         try "legacy".write(to: legacyStale, atomically: true, encoding: .utf8)
+        let unrelatedDir = sweepRoot.appendingPathComponent("faber-webdriver-reports", isDirectory: true)
+        try FileManager.default.createDirectory(at: unrelatedDir, withIntermediateDirectories: true)
         let oldDate = Date().addingTimeInterval(-600)
         try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: staleDir.path)
         try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: legacyStale.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: unrelatedDir.path)
         #expect(FileManager.default.fileExists(atPath: staleScript.path))
         let reaped = PlaywrightBridge.sweepStaleScripts(in: sweepRoot, olderThan: 300)
         #expect(reaped == 2)
         #expect(!FileManager.default.fileExists(atPath: staleDir.path))
         #expect(!FileManager.default.fileExists(atPath: legacyStale.path))
         #expect(FileManager.default.fileExists(atPath: freshDir.path))
+        #expect(FileManager.default.fileExists(atPath: unrelatedDir.path))
 
         let vmSession = LiveSession(
             sessionId: "mac-vm",

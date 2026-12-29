@@ -215,9 +215,9 @@
     "sha256": "579678d1518c4c9dbf20e79f0a514ac60f0b617b356cbcd7df48f615cbca2d65"
   },
   "Sources/FaberCLI/PluginCommands.swift": {
-    "reason": "Rejects all symlinks cleanly in copyCleanBladeDirectory and passes a minimal sanitized environment allowlist to runPythonScript (Wave A, #3618).",
+    "reason": "Rejects all symlinks in copyCleanBladeDirectory and sanitizes runPythonScript env while preserving FABER_CORE_ARCHIVE for SDK template builds (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "6a08a08578f7a7d84a739615e68e6915c1aade050422c5532614b15f5c17a2b7"
+    "sha256": "d1fcb21e8bf5ed6a40cebfdd03c88d1280ef62091ebec882f9215e559893b1f6"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
@@ -480,9 +480,9 @@
     "sha256": "4b8e2c82e8c929066d9450610082743ba7c2923e5e885878d7e4e135b7322d10"
   },
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
-    "reason": "Manages Merkle-pinned blade worker pool and requires explicit validated regular-file executable permissions.execPaths allowlist for third-party exec=true blades (Wave A R1, #3618).",
+    "reason": "Requires validated regular-file executable permissions.execPaths for third-party exec=true blades and preserves BladeRegistryError.sandboxDenied verbatim (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "3ba306acd8d0ff75804a072245dbf141deff0b9d689a77e9fc9633a3a57ce166"
+    "sha256": "467d34b049d37b79bac18824a95aae5ca785b56171f5c4e0cd2ade073363b32d"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Seatbelt sandbox failing closed when exec=true lacks allowedExecPaths, narrowing file-read-metadata with anchored Homebrew opt lib regexes, and accumulating stageRequestParams maxBytes across requests (Wave A R1, #3618).",
@@ -540,9 +540,9 @@
     "sha256": "9e3c180889ab0b035add0b08a9a710e48df29b96e4251d8b8fca44438f5d095d"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Daemon RPC router owning SSHPortTunnelLease for SSH-tunneled RFB sessions, closing tunnels on stop, requiring opt-in for unowned loopback RFB, plumbing allowHostWindow, firing onReviewMutated only on mutations, and bounding artifact.read (Wave A R1, #3618).",
+    "reason": "Daemon RPC router owning SSHPortTunnelLease, bracketing server.stop() with RealMachineRFBTunnelRegistry beginShutdown/closeAll and resetting on start (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "93f120f4392f24b3592d29225d00747921ba2eac47537116abb6c8d508d6c685"
+    "sha256": "08488e22e4f30d14c3c02cbcdd191a5f14d2bc8b87a4400f04db37583a01627a"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -655,9 +655,9 @@
     "sha256": "27824f1a4b6826d5dcebf84c56d7d7098d49d8c9f848bd1a132e9bd339efe258"
   },
   "Sources/FaberDaemonCore/RealMachineRFB.swift": {
-    "reason": "Validates RFB endpoints with trailing-dot loopback detection, manages process-local RealMachineRFBTunnelRegistry, bridges faber_rfb_tcp_exchange_v2 allow_loopback, and strips sticky host-window metadata (Wave A R1, #3618).",
+    "reason": "Validates RFB endpoints with trailing-dot loopback detection, guards RealMachineRFBTunnelRegistry with shuttingDown flag rejecting late registrations, and bridges faber_rfb_tcp_exchange_v2 (Wave A Codex R1, #3618).",
     "role": "transport",
-    "sha256": "545ea723c62b2c56aeaf3155dadb71c9217609b6ce87e15f039111d26101d151"
+    "sha256": "e5cd8390c8451332736b48861671db3e96b27b1ab1e4744b38a9434676376e20"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Plumbs explicit per-request allowHostWindow consent through stop and checkpoint runtime invocations (Wave A, #3618).",
@@ -705,9 +705,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Enforces T2-3 non-sticky allowHostWindow consent before native.close(live) in stop, explicitly detaches consented host-bound stops, closes daemon-owned RFB tunnel leases, and accepts caller consent in registerExternalRFBSession (Wave A R1, #3618).",
+    "reason": "Enforces T2-3 non-sticky allowHostWindow consent before native.close(live) and returns .physicalDetached for consented host-bound stops to settle the ledger cleanly (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "d9c3647f7012077c681e680e123183889ec5e6c2fcc867e74c31ead436633370"
+    "sha256": "1542437c3f7c2cf951369186f9c5fbd8215bb81c3238bcde50e60da5ea254d92"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1775,9 +1775,9 @@
     "sha256": "84f4df093af0edad7cdc4deed4b5720e8ea347bbde9dc5bcca04e1011ce2a8e8"
   },
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
-    "reason": "Creates Node helper in private 0o700 dir with 0o600 O_NOFOLLOW|O_EXCL file, cleans up dir on teardown, and reaps stale faber-webdriver-<uuid>/ dirs in sweepStaleScripts (Wave A R1, #3618).",
+    "reason": "Creates Node helper in private 0o700 dir with 0o600 O_NOFOLLOW|O_EXCL file, cleans up dir on teardown, and restricts sweepStaleScripts directory deletion to exact UUID suffixes (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "567cf9cc36c494955cfd158dd75fb01a880bae6cfef2fae51cc684591328dae3"
+    "sha256": "df1a5f9021b53a9989178fb5a218772e4b64227b5022375c3ffaa7dacee67f5c"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",
@@ -2170,9 +2170,9 @@
     "sha256": "05b5392d72632fac4a4a0c5d09373f40e3200c86666b7c411cdfbe011e102179"
   },
   "Sources/FaberStageCore/FaberStageHotSwap.swift": {
-    "reason": "SwiftUI hot-swap wrapper enforcing O_NOFOLLOW fd reads, 0o700 workdir and 0o600 logs/snapshots, (deny default) Seatbelt profile, and posix_spawn process-group SIGKILL on timeout (Wave A, #3618).",
+    "reason": "SwiftUI hot-swap wrapper enforcing O_NOFOLLOW fd reads, 0o700/0o600 temp files, (deny default) Seatbelt, and waitid(WNOWAIT) + unconditional -pgid SIGKILL escalation on timeout (Wave A Codex R1, #3618).",
     "role": "adapter",
-    "sha256": "148adcd10165f7a3bc0b6103c24e2f95f90ab26d990e3d60f590826b4765c4c6"
+    "sha256": "792b2793ebd881e567c13acb3d20b58e44c74a7b6fc27f524524ca486bbac8ae"
   },
   "Sources/FaberStageCore/FaberStageSwiftUICodegen.swift": {
     "reason": "Deterministic SwiftUI source emitter gated by proved stage_export_purity_guard.",
@@ -2300,9 +2300,9 @@
     "sha256": "12f1c5e752f984905f498100564750168ea3683cd1438917b456b296e4770f9e"
   },
   "conformance/blades/protocol.py": {
-    "reason": "Shared blade JSON-RPC protocol helper validating optional permissions.execPaths list entries as absolute paths without NUL/newlines (Wave A R1, #3618).",
+    "reason": "Shared blade JSON-RPC protocol helper validating optional permissions.execPaths as a non-null list of absolute paths without NUL or newline characters (Wave A Codex R1, #3618).",
     "role": "contract",
-    "sha256": "102d8d03be48ddfe9f5eb8732b4b43563c9e926cd4d60829792904bd62feb756"
+    "sha256": "3197c31e9e6860f580934677cd84b48155839a6bc8dbc251715bf85a0d5132e2"
   },
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",

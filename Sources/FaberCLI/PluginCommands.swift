@@ -702,7 +702,7 @@ enum PluginCommands {
             "PATH": source["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
             "PYTHONDONTWRITEBYTECODE": "1",
         ]
-        for key in ["HOME", "FABER_HOME", "TMPDIR", "LANG", "LC_ALL"] {
+        for key in ["HOME", "FABER_HOME", "FABER_CORE_ARCHIVE", "TMPDIR", "LANG", "LC_ALL"] {
             if let value = source[key], !value.isEmpty {
                 env[key] = value
             }
