@@ -1,3 +1,7 @@
+# NOTE: Runtime route automation (--faber-route / universal ready selectors) is NOT yet wired
+# in FaberApp (follow-up). Only `export.sheet` currently exposes a real accessibilityIdentifier.
+# `open:` values document the actual manual UI entry point for each surface; no unimplemented
+# CLI flags or pretend `faber.*` ready selectors are declared.
 version: 1
 project:
   id: "faber"
@@ -24,140 +28,124 @@ targets:
       - "Sources/FaberPluginUICraft"
       - "Sources/FaberPluginHostUI"
       - "Sources/FaberPluginIconStudio"
+      - "Sources/FaberStageRenderer"
       - "Sources/FaberStageUI"
 fixtures:
   empty:
-    macos:
-      ready: "faber.shell.empty"
+    macos: {}
   populated:
-    macos:
-      ready: "faber.shell.populated"
+    macos: {}
 routes:
   workspace:
     title: "Faber Split Workspace Shell"
     macos:
-      open: "--faber-route workspace"
-      ready: "faber.workspace.shell"
+      open: "manual:FaberMainWindowView (FaberSplitWorkspaceShell)"
       fixtures:
         empty: { description: "Empty project workspace state" }
         populated: { description: "Populated project workspace state" }
   stage-renderer:
     title: "Faber Stage SwiftUI Renderer"
     macos:
-      open: "--faber-route stage-renderer"
-      ready: "faber.stage.renderer"
+      open: "manual:StageStudioPluginUI -> FaberStageSwiftUIRenderer"
       fixtures:
         empty: { description: "Empty stage renderer state" }
         populated: { description: "Populated stage renderer state" }
   settings-permissions:
     title: "Settings — Permissions"
     macos:
-      open: "--faber-route settings-permissions"
-      ready: "faber.settings.permissions"
+      open: "manual:FaberApp Settings -> Permissions tab"
       fixtures:
         empty: { description: "No saved project bookmarks or granted permissions" }
         populated: { description: "Granted permissions and saved project bookmarks" }
   settings-updates:
     title: "Settings — Updates"
     macos:
-      open: "--faber-route settings-updates"
-      ready: "faber.settings.updates"
+      open: "manual:FaberApp Settings -> Updates tab"
       fixtures:
         empty: { description: "Idle update check state" }
         populated: { description: "Update status and channel details" }
   patch-preview-sheet:
     title: "Dry-Run Patch Preview Sheet"
     macos:
-      open: "--faber-route patch-preview-sheet"
-      ready: "faber.review.patch"
+      open: "manual:UniversalReviewView ($model.showPatchSheet)"
       fixtures:
         empty: { description: "No pending patch preview" }
         populated: { description: "Pending dry-run patch diff preview" }
   scar-promotion-sheet:
     title: "Promote Issue to Scar Sheet"
     macos:
-      open: "--faber-route scar-promotion-sheet"
-      ready: "faber.review.scar"
+      open: "manual:UniversalReviewView ($model.showScarSheet)"
       fixtures:
         empty: { description: "Blank scar promotion form" }
         populated: { description: "Pre-filled scar promotion form" }
   trace-popover:
     title: "Trace Timeline Popover"
     macos:
-      open: "--faber-route trace-popover"
-      ready: "faber.review.trace"
+      open: "manual:UniversalReviewView ($model.showTracePopover)"
       fixtures:
         empty: { description: "No trace events recorded" }
         populated: { description: "Populated operation trace timeline" }
   export-sheet:
     title: "Icon Studio Export Sheet"
     macos:
-      open: "--faber-route export-sheet"
-      ready: "faber.icon.export"
+      open: "manual:IconStudioPluginUI ($viewModel.isShowingExportSheet)"
+      ready: "export.sheet"
       fixtures:
         empty: { description: "No export targets selected" }
         populated: { description: "Configured multi-platform export sheet" }
   health-doctor-sheet:
     title: "Onboarding & Health Doctor Sheet"
     macos:
-      open: "--faber-route health-doctor-sheet"
-      ready: "faber.health.doctor"
+      open: "manual:UICraftPluginUI ($workbenchViewModel.healthModel.isPresented)"
       fixtures:
         empty: { description: "No recorded doctor issues or local VMs" }
         populated: { description: "Populated daemon, VM, and project health diagnostics" }
   design-atlas:
     title: "Design Atlas Window"
     macos:
-      open: "--faber-route design-atlas"
-      ready: "faber.design.atlas"
+      open: "manual:HIGAtlasWindowView (DesignAtlasSidebarView)"
       fixtures:
         empty: { description: "Empty design atlas filter result" }
         populated: { description: "Populated design atlas sidebar and rules" }
   browser-pin-editor-sheet:
     title: "Browser Pin Editor Sheet"
     macos:
-      open: "--faber-route browser-pin-editor-sheet"
-      ready: "faber.browser.pin.binding"
+      open: "manual:BrowserParityStageView (pinDraft Binding)"
       fixtures:
         empty: { description: "Blank browser pin note editor" }
         populated: { description: "Drafted browser pin note with active board" }
   browser-boards-popover:
     title: "Browser Boards Popover"
     macos:
-      open: "--faber-route browser-boards-popover"
-      ready: "faber.browser.boards"
+      open: "manual:BrowserParityStageView ($showingBoards)"
       fixtures:
         empty: { description: "No saved browser boards" }
         populated: { description: "Open and saved browser boards list" }
   pin-confirm-popover:
     title: "Pin Confirm Popover"
     macos:
-      open: "--faber-route pin-confirm-popover"
-      ready: "faber.stage.pin.confirm"
+      open: "manual:FocusStageView/CompareStageView (pinConfirmPopover)"
       fixtures:
         empty: { description: "Blank pin confirmation note" }
         populated: { description: "Drafted pin confirmation with crop thumbnail" }
   console-evidence-sheet:
     title: "Console Mark Evidence Sheet"
     macos:
-      open: "--faber-route console-evidence-sheet"
-      ready: "faber.console.mark.evidence"
+      open: "manual:ConsoleSurface (ConsoleMark evidence sheet)"
       fixtures:
         empty: { description: "No console note image attached" }
         populated: { description: "Console evidence image with mark overlay" }
   console-note-popover:
     title: "Console Visual Note Popover"
     macos:
-      open: "--faber-route console-note-popover"
-      ready: "faber.console.note.text-field"
+      open: "manual:ConsoleSurface (visual note TextField popover)"
       fixtures:
         empty: { description: "Empty visual note text field" }
         populated: { description: "Drafted visual note text field" }
   screen-sharing-sheet:
     title: "Screen Sharing Destination Sheet"
     macos:
-      open: "--faber-route screen-sharing-sheet"
-      ready: "faber.workbench.sharing.destination"
+      open: "manual:FaberWorkbenchSidebarView ($viewModel.sharingDestination)"
       fixtures:
         empty: { description: "No saved machines configured" }
         populated: { description: "Saved machine list and active connection form" }

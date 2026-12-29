@@ -252,45 +252,48 @@ struct ScreenSharingSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
-            switch destination {
-            case .machine, .remoteMachine:
-                Text(sheetTitle).font(.headline)
-                if let tunnelLease {
-                    activeTunnelView(tunnelLease)
-                } else {
-                    remoteMachineForm
-                }
-            case .guest(_, _, _, _, let name, _, _):
-                Text(sheetTitle).font(.headline)
-                Text(name).foregroundStyle(.secondary)
-                if let lease {
-                    if !codeExpired {
-                        Text("Enter this code in Screen Sharing within 60 seconds.")
-                        Text(verbatim: lease.password).font(.title.monospaced()).privacySensitive()
-                            .task {
-                                try? await Task.sleep(for: .seconds(60))
-                                if !Task.isCancelled { codeExpired = true }
-                            }
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
+                switch destination {
+                case .machine, .remoteMachine:
+                    Text(sheetTitle).font(.headline)
+                    if let tunnelLease {
+                        activeTunnelView(tunnelLease)
+                    } else {
+                        remoteMachineForm
                     }
-                    Text("Keep this sheet open while connected.")
-                    Button("Disconnect") { disconnect() }.keyboardShortcut(.cancelAction)
-                } else {
-                    Text("Open this local virtual machine in a separate Screen Sharing window.")
-                    guestActions
+                case .guest(_, _, _, _, let name, _, _):
+                    Text(sheetTitle).font(.headline)
+                    Text(name).foregroundStyle(.secondary)
+                    if let lease {
+                        if !codeExpired {
+                            Text("Enter this code in Screen Sharing within 60 seconds.")
+                            Text(verbatim: lease.password).font(.title.monospaced()).privacySensitive()
+                                .task {
+                                    try? await Task.sleep(for: .seconds(60))
+                                    if !Task.isCancelled { codeExpired = true }
+                                }
+                        }
+                        Text("Keep this sheet open while connected.")
+                        Button("Disconnect") { disconnect() }.keyboardShortcut(.cancelAction)
+                    } else {
+                        Text("Open this local virtual machine in a separate Screen Sharing window.")
+                        guestActions
+                    }
+                }
+
+                if suggestExternalFallback {
+                    externalFallbackCallout
+                }
+
+                if let failurePresentation,
+                   !(suggestExternalFallback && failurePresentation.code == "RFB_APPLEDH_EXTERNAL") {
+                    failureCallout(failurePresentation)
                 }
             }
-
-            if suggestExternalFallback {
-                externalFallbackCallout
-            }
-
-            if let failurePresentation,
-               !(suggestExternalFallback && failurePresentation.code == "RFB_APPLEDH_EXTERNAL") {
-                failureCallout(failurePresentation)
-            }
+            .padding(WorkbenchMetrics.spaceXL)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(WorkbenchMetrics.spaceXL)
         .frame(
             minWidth: WorkbenchMetrics.screenSharingSheetMinWidth,
             idealWidth: WorkbenchMetrics.screenSharingSheetIdealWidth,

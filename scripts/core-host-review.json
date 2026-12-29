@@ -1275,9 +1275,9 @@
     "sha256": "b50ed5e5a6af4a7b4a23d9698808407d4b0b2c7d9c1af63258dea7eb3ad2f697"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
-    "reason": "Adds explicit min/ideal sheet frame using WorkbenchMetrics tokens (#3546).",
+    "reason": "Wraps sheet body in ScrollView and adds explicit min/ideal sheet frame using WorkbenchMetrics tokens (#3546).",
     "role": "presentation",
-    "sha256": "ea6b5a3b85f92c313aa0ef98add1116680a63af096595748257d78ea5502db85"
+    "sha256": "15601784aa7de56df9f488c9d5925a754728771ddb474dec29a2f0e2df007163"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
