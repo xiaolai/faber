@@ -175,9 +175,10 @@ public final class FaberDaemonService: Sendable {
         linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
-        router.rfbTunnelRegistry.beginShutdown()
+        let initialRFBSessions = router.rfbTunnelRegistry.beginShutdown()
         server.stop()
-        router.rfbTunnelRegistry.closeAll()
+        let trailingRFBSessions = router.rfbTunnelRegistry.closeAll()
+        router.retireOwnedRFBSessions(Array(Set(initialRFBSessions + trailingRFBSessions)))
         // Wait for any in-flight open, then release the owned browser sessions
         // under their normal per-board locks, including real guest WebDrivers.
         router.serialized("parity-boards") {
@@ -1815,6 +1816,24 @@ final class DaemonRouter: Sendable {
         let allowHostWindow: Bool?
     }
 
+    /// Retires live registrations, ephemeral secrets, media streams, and SQLite ledger rows
+    /// for RFB sessions previously owned by `rfbTunnelRegistry` so restarts never resurrect dead tunnels.
+    func retireOwnedRFBSessions(_ sessionIds: [String]) {
+        guard !sessionIds.isEmpty else { return }
+        for sid in sessionIds {
+            RealMachineRFBEphemeralSecrets.shared.clear(for: sid)
+            if let record = (try? ledger.sessions(includeSuspended: true))?.first(where: { $0.session == sid }) {
+                if let sessions = runtime as? RuntimeSessions,
+                   let livePlatform = LivePlatform(rawValue: record.platform.rawValue) {
+                    try? sessions.forgetRegisteredSession(platform: livePlatform, sessionId: sid)
+                }
+                try? ledger.stopSession(sid)
+                media.end(session: sid)
+            }
+        }
+        exportLiveSessionsSnapshot()
+    }
+
     /// Connects to an external real-machine VNC/RFB endpoint, registers the `tcp-rfb` session
     /// with zero credential persistence, and publishes the initial decoded frame into `MediaHub`.
     /// When `sshTunnelHost` is provided, the daemon itself opens and owns the `SSHPortTunnelLease`
@@ -1884,13 +1903,26 @@ final class DaemonRouter: Sendable {
             (frame, rfbResult) = try rfbClient.exchange(
                 endpoint: endpoint,
                 ephemeralPassword: request.ephemeralPassword,
-                allowLoopback: allowLoopback
+                allowLoopback: allowLoopback,
+                keychainHost: extraMetadata["sshTunnelHost"],
+                keychainPort: extraMetadata["sshRemotePort"].flatMap(Int.init)
             )
         } catch let err as RealMachineRFBError {
             if case .invalidInput(let detail) = err {
                 throw JSONRPCError.invalid(detail)
             }
             throw err
+        }
+
+        // Retire any previous active tcp-rfb session targeting the same targetId so repeated
+        // reconnects never orphan an older SSH tunnel lease or stale ledger row.
+        if ownedTunnel != nil, let sessions = runtime as? RuntimeSessions {
+            let existing = (try? ledger.sessions(targetId: targetId, platform: nil, includeSuspended: true)) ?? []
+            for prior in existing {
+                if (try? sessions.nativeGuest(prior))?.metadata["transport"] == RealMachineRFBClient.transportTag {
+                    _ = try? stop(prior)
+                }
+            }
         }
 
         let live = RealMachineRFBClient.makeExternalSession(
@@ -1903,15 +1935,26 @@ final class DaemonRouter: Sendable {
         if let password = request.ephemeralPassword, !password.isEmpty {
             RealMachineRFBEphemeralSecrets.shared.store(password, for: live.sessionId)
         }
+        var registeredLiveSession = false
+        var persistedLedgerSession = false
         var registeredLoopbackAuth = false
         defer {
             if !registeredLoopbackAuth {
                 RealMachineRFBEphemeralSecrets.shared.clear(for: live.sessionId)
                 rfbTunnelRegistry.closeAndRemove(forSession: live.sessionId)
+                if registeredLiveSession, let sessions = runtime as? RuntimeSessions {
+                    try? sessions.forgetRegisteredSession(platform: livePlatform, sessionId: live.sessionId)
+                }
+                if persistedLedgerSession {
+                    try? ledger.stopSession(live.sessionId)
+                    media.end(session: live.sessionId)
+                    exportLiveSessionsSnapshot()
+                }
             }
         }
         if let sessions = runtime as? RuntimeSessions {
             try sessions.registerExternalRFBSession(live, targetId: targetId, allowHostWindow: explicitAllowHost && ownedTunnel == nil)
+            registeredLiveSession = true
         }
 
         let record = try ledger.startSession(
@@ -1923,6 +1966,7 @@ final class DaemonRouter: Sendable {
             sessionId: live.sessionId,
             manifestPath: request.manifestPath
         )
+        persistedLedgerSession = true
         exportLiveSessionsSnapshot()
         let now = DispatchTime.now().uptimeNanoseconds
         try rfbClient.publishFrame(

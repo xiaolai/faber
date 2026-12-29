@@ -1008,11 +1008,16 @@ struct RuntimeSessions: SessionRuntime {
         )
     }
 
+    func forgetRegisteredSession(platform: LivePlatform, sessionId: String) throws {
+        try manager().forgetStoppedSession(platform: platform, sessionId: sessionId)
+    }
+
     func stop(_ session: Session) throws -> StopOutcome {
         try stop(session, allowHostWindow: false)
     }
 
     func stop(_ session: Session, allowHostWindow: Bool) throws -> StopOutcome {
+        rfbTunnelRegistry.closeAndRemove(forSession: session.session)
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
         // Validate lease ownership/epoch and host-bound consent BEFORE observable native.close(live) teardown.
@@ -1024,7 +1029,6 @@ struct RuntimeSessions: SessionRuntime {
             }
             if live.metadata["transport"] == RealMachineRFBClient.transportTag {
                 RealMachineRFBEphemeralSecrets.shared.clear(for: session.session)
-                rfbTunnelRegistry.closeAndRemove(forSession: session.session)
                 try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
                 return .remoteDetached
             }

@@ -609,7 +609,7 @@ struct ScreenSharingSheet: View {
                     return
                 }
                 if shouldSave && !enteredPassword.isEmpty {
-                    let saveHost = tunnelEnabled ? address : connectHost
+                    let saveHost = tunnelEnabled ? address.trimmingCharacters(in: .whitespacesAndNewlines) : connectHost
                     let savePort = tunnelEnabled ? parsedPort : connectPort
                     let warning = await Task.detached {
                         Self.persistVNCPasswordBestEffort(

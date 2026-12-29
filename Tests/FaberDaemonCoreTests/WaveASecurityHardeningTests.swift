@@ -2,6 +2,7 @@ import Darwin
 import FaberProtocol
 import FaberRuntime
 import Foundation
+import os
 import Testing
 @testable import FaberDaemonCore
 
@@ -252,24 +253,67 @@ struct WaveASecurityHardeningTests {
         let boundEndpoint = try RealMachineRFBClient.endpoint(from: live)
         #expect(tunnelRouter.rfbTunnelRegistry.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
 
-        _ = try tunnelRouter.handle("session.stop", .object(["session": .string(sid)]))
+        // Repeated reconnect to the same SSH host:port retires the previous tunnel lease and ledger session.
+        let tunneled2 = try tunnelRouter.handle("session.connect_rfb", .object([
+            "host": .string("127.0.0.1"),
+            "port": .integer(5900),
+            "sshTunnelHost": .string("lab-mini"),
+            "sshRemotePort": .integer(5900),
+        ]))
+        guard case .object(let fields2) = tunneled2,
+              case .string(let sid2) = fields2["session"] else {
+            Issue.record("Unexpected second tunneled connect_rfb reply: \(tunneled2)")
+            return
+        }
+        #expect(sid2 != sid)
         #expect(!tunnelRouter.rfbTunnelRegistry.isLoopbackAuthorized(sessionId: sid, endpoint: boundEndpoint))
+        let afterReconnect = try tunnelRouter.ledger.sessions(targetId: "real-machine-lab-mini-5900", platform: nil, includeSuspended: true)
+        #expect(afterReconnect.map(\.session) == [sid2])
 
-        // Registry shutdown guard is instance-scoped: shutting down one router/registry
-        // refuses late registrations on that instance without poisoning a sibling router.
-        let lateLease = try SSHPortTunnelLease.open(
-            host: "lab-mini",
-            remotePort: 5900,
-            startupTimeout: 5.0,
-            executablePath: mockSSH.path
+        // Daemon shutdown retires owned SSH RFB sessions from both live registry and SQLite ledger.
+        let ownedIds = tunnelRouter.rfbTunnelRegistry.beginShutdown()
+        #expect(ownedIds.contains(sid2))
+        tunnelRouter.retireOwnedRFBSessions(ownedIds)
+        #expect((try tunnelRouter.ledger.sessions(includeSuspended: true)).filter { $0.session == sid2 }.isEmpty)
+        let liveAfterShutdown = try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: paths.liveSessionsURL))
+        #expect(!liveAfterShutdown.contains { $0.sessionId == sid2 })
+
+        // Late in-flight SSH connect during shutdown rolls back both live registration and SQLite ledger row.
+        let lateCapturedLease = OSAllocatedUnfairLock<SSHPortTunnelLease?>(initialState: nil)
+        let shutdownRouter = try DaemonRouter(
+            paths: paths,
+            runtime: RuntimeSessions(paths: paths),
+            rfbTunnelOpener: { host, remotePort, sshPort, proxyJump in
+                let l = try SSHPortTunnelLease.open(
+                    host: host,
+                    remotePort: remotePort,
+                    sshPort: sshPort,
+                    proxyJump: proxyJump,
+                    startupTimeout: 5.0,
+                    executablePath: mockSSH.path
+                )
+                lateCapturedLease.withLock { $0 = l }
+                return l
+            }
         )
-        let registry = RealMachineRFBTunnelRegistry()
-        registry.beginShutdown()
-        let lateEP = try RealMachineRFBEndpoint(host: lateLease.localHost, port: lateLease.localPort)
-        #expect(!registry.registerTunnel(lateLease, forSession: "late-rfb", endpoint: lateEP))
-        #expect(!lateLease.isActive)
-        #expect(!registry.isLoopbackAuthorized(sessionId: "late-rfb", endpoint: lateEP))
+        _ = shutdownRouter.rfbTunnelRegistry.beginShutdown()
+        do {
+            _ = try shutdownRouter.handle("session.connect_rfb", .object([
+                "host": .string("127.0.0.1"),
+                "port": .integer(5900),
+                "sshTunnelHost": .string("lab-mini"),
+                "sshRemotePort": .integer(5900),
+            ]))
+            Issue.record("Expected shutting-down router to reject late SSH RFB registration")
+        } catch let err as JSONRPCError {
+            #expect(err.code == -32003)
+        }
+        #expect(lateCapturedLease.withLock { $0 }?.isActive == false)
+        #expect((try shutdownRouter.ledger.sessions(includeSuspended: true)).filter { $0.targetId == "real-machine-lab-mini-5900" }.isEmpty)
+        let liveAfterRollback = try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: paths.liveSessionsURL))
+        #expect(!liveAfterRollback.contains { $0.metadata["targetId"] == "real-machine-lab-mini-5900" })
 
+        // Sibling router remains unaffected by shutdownRouter's beginShutdown().
         let siblingLease = try SSHPortTunnelLease.open(
             host: "lab-mini",
             remotePort: 5900,
@@ -281,6 +325,74 @@ struct WaveASecurityHardeningTests {
         let siblingEP = try RealMachineRFBEndpoint(host: siblingLease.localHost, port: siblingLease.localPort)
         #expect(siblingRegistry.registerTunnel(siblingLease, forSession: "sibling-rfb", endpoint: siblingEP))
         #expect(siblingRegistry.isLoopbackAuthorized(sessionId: "sibling-rfb", endpoint: siblingEP))
+
+        // Keychain lookup uses (sshTunnelHost, sshRemotePort) rather than ephemeral loopback port.
+        let kcBackend = InMemoryVNCKeychainBackend()
+        let kcStore = VNCKeychainStore(backend: kcBackend)
+        try kcStore.savePassword("tunnel-pw", host: "lab-mini", port: 5900)
+        let mockAuthSSH = dir.appendingPathComponent("mock-ssh-rfb-auth.py")
+        let mockAuthScript = """
+        #!/usr/bin/env python3
+        import socket, sys, threading
+        fwd = sys.argv[sys.argv.index("-L") + 1]
+        local_port = int(fwd.split(":")[1])
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", local_port))
+        srv.listen(4)
+        def serve(conn):
+            try:
+                conn.sendall(b"RFB 003.008\\n")
+                conn.recv(12)
+                conn.sendall(bytes([1, 2]))  # Require VncAuth
+                conn.recv(1)
+                conn.sendall(bytes([0x11] * 16))
+                resp = conn.recv(16)
+                # Accept any 16-byte response (proves non-empty Keychain secret was found under lab-mini:5900).
+                conn.sendall(bytes([0, 0, 0, 0 if len(resp) == 16 else 1]))
+                if len(resp) == 16:
+                    conn.recv(1)
+                    conn.sendall(bytes([0, 1, 0, 1]) + bytes(20))
+                    conn.recv(20)
+                    conn.recv(8)
+                    conn.recv(10)
+                    conn.sendall(bytes([0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 90, 90, 90, 0]))
+            except Exception:
+                pass
+            finally:
+                conn.close()
+        while True:
+            c, _ = srv.accept()
+            threading.Thread(target=serve, args=(c,), daemon=True).start()
+        """
+        try mockAuthScript.write(to: mockAuthSSH, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mockAuthSSH.path)
+        let kcRouter = try DaemonRouter(
+            paths: paths,
+            runtime: RuntimeSessions(paths: paths),
+            rfbClient: RealMachineRFBClient(keychain: kcStore),
+            rfbTunnelOpener: { host, remotePort, sshPort, proxyJump in
+                try SSHPortTunnelLease.open(
+                    host: host,
+                    remotePort: remotePort,
+                    sshPort: sshPort,
+                    proxyJump: proxyJump,
+                    startupTimeout: 5.0,
+                    executablePath: mockAuthSSH.path
+                )
+            }
+        )
+        let kcReply = try kcRouter.handle("session.connect_rfb", .object([
+            "host": .string("127.0.0.1"),
+            "port": .integer(5900),
+            "sshTunnelHost": .string("lab-mini"),
+            "sshRemotePort": .integer(5900),
+        ]))
+        guard case .object(let kcFields) = kcReply, case .string(let kcSid) = kcFields["session"] else {
+            Issue.record("Expected SSH-tunneled VncAuth connect to use lab-mini:5900 Keychain key, got \(kcReply)")
+            return
+        }
+        _ = try kcRouter.handle("session.stop", .object(["session": .string(kcSid)]))
     }
 
     @Test("ReviewServeServer allowlists /api/action, rejects duplicate CL/TE smuggling, and parses suffix byte ranges")

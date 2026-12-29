@@ -801,7 +801,9 @@ final class NativeObservations: Sendable {
                 sessionId: live.sessionId,
                 width: width,
                 height: height,
-                action: command(1)
+                action: command(1),
+                keychainHost: live.metadata["sshTunnelHost"],
+                keychainPort: live.metadata["sshRemotePort"].flatMap(Int.init)
             )
             return
         }
@@ -822,7 +824,12 @@ final class NativeObservations: Sendable {
     func preview(_ live: LiveSession) throws -> NativeFrame {
         if live.metadata["transport"] == RealMachineRFBClient.transportTag {
             let endpoint = try RealMachineRFBClient.endpoint(from: live)
-            return try RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry).exchange(endpoint: endpoint, sessionId: live.sessionId).frame
+            return try RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry).exchange(
+                endpoint: endpoint,
+                sessionId: live.sessionId,
+                keychainHost: live.metadata["sshTunnelHost"],
+                keychainPort: live.metadata["sshRemotePort"].flatMap(Int.init)
+            ).frame
         }
         if live.metadata["transport"] == "qemu-rfb" {
             guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }

@@ -540,9 +540,9 @@
     "sha256": "9e3c180889ab0b035add0b08a9a710e48df29b96e4251d8b8fca44438f5d095d"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Daemon RPC router owning instance-scoped RealMachineRFBTunnelRegistry and SSHPortTunnelLease, bracketing server.stop() with beginShutdown/closeAll and resetting on start (Wave A, #3618).",
+    "reason": "Daemon RPC router owning instance-scoped RealMachineRFBTunnelRegistry and SSHPortTunnelLease; retires owned RFB sessions on shutdown, rolls back late/failed connects, retires prior tcp-rfb session on reconnect, and passes SSH Keychain keys (Wave A Option A, #3618).",
     "role": "adapter",
-    "sha256": "c8c94078f128d2677fd5b8a678baeda9b5b52ab1e340cf9aa9fa31f8cd275a59"
+    "sha256": "3978f436b5a3a412a06e7edc7fbe261da7cbcc1ea5cbf010c955bf7070d4c27f"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -605,14 +605,14 @@
     "sha256": "d7682010cd0accd30ff995e80cb684c3fbdccff085b3780cf3fbe141d2571fb1"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Passes instance-scoped rfbTunnelRegistry into RealMachineRFBClient for preview capture and input calls (Wave A, #3618).",
+    "reason": "Passes instance-scoped rfbTunnelRegistry and SSH tunnel Keychain host/port metadata into RealMachineRFBClient preview capture and input calls (Wave A Option A, #3618).",
     "role": "adapter",
-    "sha256": "37eecbabe518ebfc28a515472ec5686584591b0664ef3475bcc533e67d1404f4"
+    "sha256": "12a2b4bdd5c71aecd889f96afa34ebfd64e2d1970b2dbe7f8e001caac35dc3de"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
-    "reason": "Passes instance-scoped rfbTunnelRegistry into RealMachineRFBClient for direct tcp-rfb preview input (Wave A, #3618).",
+    "reason": "Passes instance-scoped rfbTunnelRegistry and SSH tunnel Keychain host/port metadata into RealMachineRFBClient direct tcp-rfb preview input calls (Wave A Option A, #3618).",
     "role": "adapter",
-    "sha256": "6923f79c8decb35e2e44121b03431be9bab000e428186e83f6a904444b042520"
+    "sha256": "3036bdbfe5b1632e73b04c05cf8c8aabe4884de0a86cfa18d5b0cc438472dd77"
   },
   "Sources/FaberDaemonCore/OnboardingService.swift": {
     "reason": "Atomic 0600 OnboardingStateStore and OnboardingService delegating probing directly to RuntimeDoctor.diagnose (zero duplicate probes).",
@@ -655,9 +655,9 @@
     "sha256": "27824f1a4b6826d5dcebf84c56d7d7098d49d8c9f848bd1a132e9bd339efe258"
   },
   "Sources/FaberDaemonCore/RealMachineRFB.swift": {
-    "reason": "Validates RFB endpoints with trailing-dot loopback detection, instance-scoped RealMachineRFBTunnelRegistry with shuttingDown guard, and bridges faber_rfb_tcp_exchange_v2 (Wave A, #3618).",
+    "reason": "Validates RFB endpoints with trailing-dot loopback detection, returns owned session IDs from beginShutdown/closeAll, supports SSH Keychain lookup host/port override, and bridges faber_rfb_tcp_exchange_v2 (Wave A Option A, #3618).",
     "role": "transport",
-    "sha256": "6a355bcf4b24cb18bef76befc541c2e7a56ada54179541755a52e3452bef1d11"
+    "sha256": "9ab308333e63a98571e3a44e88562f1f496ab402aaf342267157b56eecbf0bd6"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Plumbs explicit per-request allowHostWindow consent through stop and checkpoint runtime invocations (Wave A, #3618).",
@@ -705,9 +705,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Owns instance-scoped rfbTunnelRegistry, enforces T2-3 non-sticky allowHostWindow consent before native.close(live), and returns .physicalDetached for consented host-bound stops (Wave A, #3618).",
+    "reason": "Owns instance-scoped rfbTunnelRegistry, closes tunnel leases unconditionally on stop, adds forgetRegisteredSession helper, enforces T2-3 non-sticky allowHostWindow consent, and returns .physicalDetached for consented host-bound stops (Wave A Option A, #3618).",
     "role": "adapter",
-    "sha256": "726deafad67b90be0635325e44d4613da902141c9c6640ded1d8b87938e954f9"
+    "sha256": "fb2bedaae0fc1424d5a968b09e4a0d6e0feff6bbcb83ac24907f08ab21c20e4d"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1275,9 +1275,9 @@
     "sha256": "b50ed5e5a6af4a7b4a23d9698808407d4b0b2c7d9c1af63258dea7eb3ad2f697"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
-    "reason": "Delegates SSH-tunneled RFB connections to faberd-owned SSHPortTunnelLease instead of passing unowned GUI loopback endpoints (Wave A R1, #3618).",
+    "reason": "Delegates SSH-tunneled RFB connections to faberd-owned SSHPortTunnelLease and trims sshTunnelHost on Keychain save to match daemon lookup (Wave A Option A, #3618).",
     "role": "presentation",
-    "sha256": "3b93393bde4b402bf84e0f1f0602694211def0a575c6029f8651c23a3d1539dd"
+    "sha256": "d0ce3f7a880f43fd3e32d0d7cc2622943192756cc26a278853f87d0725faa120"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Coordinates session.connect_rfb with optional daemon-managed SSH tunnel parameters and explicit allowHostWindow opt-in (Wave A R1, #3618).",
@@ -2170,9 +2170,9 @@
     "sha256": "05b5392d72632fac4a4a0c5d09373f40e3200c86666b7c411cdfbe011e102179"
   },
   "Sources/FaberStageCore/FaberStageHotSwap.swift": {
-    "reason": "SwiftUI hot-swap wrapper enforcing O_NOFOLLOW fd reads, 0o700/0o600 temp files, (deny default) Seatbelt, and waitid(WNOWAIT) + unconditional -pgid SIGKILL escalation on timeout (Wave A Codex R1, #3618).",
+    "reason": "SwiftUI hot-swap wrapper enforcing O_NOFOLLOW fd reads, 0o700/0o600 temp files, (deny default) Seatbelt, and waitid(WNOWAIT) + unconditional -pgid SIGKILL escalation skipping extra 1s wait when leader already exited on SIGTERM (Wave A Option A, #3618).",
     "role": "adapter",
-    "sha256": "792b2793ebd881e567c13acb3d20b58e44c74a7b6fc27f524524ca486bbac8ae"
+    "sha256": "aa13f03a8c11e78e17ff8f646973f1b32b830b5600e1f8a43baddbae9859c2a5"
   },
   "Sources/FaberStageCore/FaberStageSwiftUICodegen.swift": {
     "reason": "Deterministic SwiftUI source emitter gated by proved stage_export_purity_guard.",

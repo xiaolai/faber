@@ -547,11 +547,13 @@ public enum FaberStageHotSwap {
         if waitResult == .timedOut {
             timedOut = true
             _ = kill(-childPID, SIGTERM)
-            _ = done.wait(timeout: .now() + 2)
+            let leaderExitedOnTerm = (done.wait(timeout: .now() + 2) == .success)
             // Always escalate SIGKILL to the full process group on timeout so descendants
             // that ignore SIGTERM cannot outlive a leader that exited on SIGTERM.
             _ = kill(-childPID, SIGKILL)
-            _ = done.wait(timeout: .now() + 1)
+            if !leaderExitedOnTerm {
+                _ = done.wait(timeout: .now() + 1)
+            }
         }
         var rawStatus: Int32 = -1
         while true {

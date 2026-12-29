@@ -19,13 +19,17 @@ extension RuntimeSessions {
             }
             let endpoint = try RealMachineRFBClient.endpoint(from: live)
             let client = RealMachineRFBClient(tunnelRegistry: rfbTunnelRegistry)
+            let keychainHost = live.metadata["sshTunnelHost"]
+            let keychainPort = live.metadata["sshRemotePort"].flatMap(Int.init)
             if request.action.op == .scroll {
                 _ = try client.exchange(
                     endpoint: endpoint,
                     sessionId: live.sessionId,
                     width: request.width,
                     height: request.height,
-                    wheel: request.action
+                    wheel: request.action,
+                    keychainHost: keychainHost,
+                    keychainPort: keychainPort
                 )
             } else {
                 let action = try request.nativeAction(platform: live.platform, scale: 1)
@@ -34,7 +38,9 @@ extension RuntimeSessions {
                     sessionId: live.sessionId,
                     width: request.width,
                     height: request.height,
-                    action: action
+                    action: action,
+                    keychainHost: keychainHost,
+                    keychainPort: keychainPort
                 )
             }
             return

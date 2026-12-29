@@ -200,16 +200,20 @@ public final class RealMachineRFBTunnelRegistry: @unchecked Sendable {
     }
 
     /// Marks the registry shutting down so any in-flight connect handler closes its lease immediately.
-    public func beginShutdown() {
-        let leases: [SSHPortTunnelLease] = lock.withLock {
+    /// Returns all session IDs previously owned by the registry so shutdown can retire their ledger rows.
+    @discardableResult
+    public func beginShutdown() -> [String] {
+        let (sessionIds, leases): ([String], [SSHPortTunnelLease]) = lock.withLock {
             shuttingDown = true
+            let ids = Array(entries.keys)
             let all = entries.values.compactMap(\.tunnel)
             entries.removeAll()
-            return all
+            return (ids, all)
         }
         for lease in leases {
             lease.close()
         }
+        return sessionIds
     }
 
     @discardableResult
@@ -263,15 +267,18 @@ public final class RealMachineRFBTunnelRegistry: @unchecked Sendable {
         lease?.close()
     }
 
-    public func closeAll() {
-        let leases: [SSHPortTunnelLease] = lock.withLock {
+    @discardableResult
+    public func closeAll() -> [String] {
+        let (sessionIds, leases): ([String], [SSHPortTunnelLease]) = lock.withLock {
+            let ids = Array(entries.keys)
             let all = entries.values.compactMap(\.tunnel)
             entries.removeAll()
-            return all
+            return (ids, all)
         }
         for lease in leases {
             lease.close()
         }
+        return sessionIds
     }
 }
 
@@ -366,7 +373,9 @@ public struct RealMachineRFBClient: Sendable {
         height: Int = 0,
         action: LiveInputAction? = nil,
         wheel: ActRequest.Action? = nil,
-        allowLoopback: Bool = false
+        allowLoopback: Bool = false,
+        keychainHost: String? = nil,
+        keychainPort: Int? = nil
     ) throws -> (frame: NativeFrame, result: FaberRFBResult) {
         var command = FaberRFBAction()
         guard let w = UInt32(exactly: width), let h = UInt32(exactly: height) else {
@@ -417,7 +426,10 @@ public struct RealMachineRFBClient: Sendable {
         } else if let sessionId, let cached = RealMachineRFBEphemeralSecrets.shared.load(for: sessionId), !cached.isEmpty {
             secretBytes = cached
         } else {
-            secretBytes = (try? keychain.loadPasswordBytes(host: endpoint.host, port: endpoint.port)) ?? []
+            let lookupHost = keychainHost?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveHost = (lookupHost?.isEmpty == false) ? lookupHost! : endpoint.host
+            let effectivePort = keychainPort ?? endpoint.port
+            secretBytes = (try? keychain.loadPasswordBytes(host: effectiveHost, port: effectivePort)) ?? []
         }
         defer { VNCKeychainStore.zeroize(&secretBytes) }
 
