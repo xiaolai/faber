@@ -472,23 +472,47 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
             if val not in mapping:
                 mapping[val] = target
 
-    # First keep only top-level copies that are NOT duplicates of an already-retained embedded child.
-    # Cloned embedded subtrees are collected strictly from retained canonical nodes.
+    # 2-pass order-independent deduplication: clone top-level nodes and collect each owner's
+    # embedded subtree, then discard flat duplicates matching an embedded child of another
+    # surviving canonical owner (root containers without parentRef first so discarded duplicates
+    # can never register or suppress via phantom children regardless of input order).
+    clones = [_clone_tree(item) for item in dicts]
+    embedded_by_owner: List[List[Tuple[Set[str], Dict[str, Any]]]] = []
+    for cloned in clones:
+        owner_embedded: List[Tuple[Set[str], Dict[str, Any]]] = []
+        _collect_retained_embedded(cloned, owner_embedded)
+        embedded_by_owner.append(owner_embedded)
+
+    alive = [True] * len(clones)
+
+    def _is_dup_of_alive_owner(idx: int, *, root_owners_only: bool) -> bool:
+        item = clones[idx]
+        item_pref = _parent_ref(item)
+        for j, owner_embedded in enumerate(embedded_by_owner):
+            if j == idx or not alive[j]:
+                continue
+            if root_owners_only and _parent_ref(clones[j]):
+                continue
+            for emb_parent_keys, emb_node in owner_embedded:
+                parent_matches = (item_pref in emb_parent_keys) if item_pref else (not _parent_ref(emb_node))
+                if parent_matches and _same_node_identity(item, emb_node):
+                    return True
+        return False
+
+    for i in range(len(clones)):
+        if alive[i] and _is_dup_of_alive_owner(i, root_owners_only=True):
+            alive[i] = False
+    for i in range(len(clones)):
+        if alive[i] and _is_dup_of_alive_owner(i, root_owners_only=False):
+            alive[i] = False
+
     retained_copies: List[Dict[str, Any]] = []
     retained_embedded: List[Tuple[Set[str], Dict[str, Any]]] = []
-    for item in dicts:
-        item_pref = _parent_ref(item)
-        is_dup = False
-        for emb_parent_keys, emb_node in retained_embedded:
-            parent_matches = (item_pref in emb_parent_keys) if item_pref else (not _parent_ref(emb_node))
-            if parent_matches and _same_node_identity(item, emb_node):
-                is_dup = True
-                break
-        if is_dup:
+    for i, ok in enumerate(alive):
+        if not ok:
             continue
-        cloned = _clone_tree(item)
-        retained_copies.append(cloned)
-        _collect_retained_embedded(cloned, retained_embedded)
+        retained_copies.append(clones[i])
+        retained_embedded.extend(embedded_by_owner[i])
 
     by_key: Dict[str, Dict[str, Any]] = {}
     # Register retained canonical nodes and their embedded descendants only (never discarded duplicates).

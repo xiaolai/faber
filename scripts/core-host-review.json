@@ -2255,9 +2255,9 @@
     "sha256": "c1204c5a3079759565512ceed55038cb0fc9578266dde1fe8578eb0e18221267"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Applies trailing inline XAML waivers strictly to the current line (never L+1) while allowing standalone preceding comment waivers, and permits WebView2 inside secondary SplitView/NavigationView panes alongside native chrome (Wave C R2, #3620).",
+    "reason": "Applies trailing inline XAML waivers strictly to the current line, permits WebView2 only in secondary SplitView/NavigationView panes alongside real non-property native siblings (Wave C R2 delta, #3620).",
     "role": "adapter",
-    "sha256": "fbdfb96c16bb0eafdad9c3d2ba937a83df613e9431973b16287574649eb7b76d"
+    "sha256": "c8fc4bdb21a1b83bbc6beba48812f406a75452023a45f315d165beddde0e48b7"
   },
   "conformance/asset_gate.py": {
     "reason": "Excludes hidden group/layer image names from _first_png fallback and checks standalone opacity / fill-opacity without matching stroke-opacity (Wave C R1, #3620).",
@@ -2440,9 +2440,9 @@
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
   },
   "conformance/semantic_tree.py": {
-    "reason": "Deduplicates flat entries strictly against retained canonical embedded nodes scoped by parent and primary ref so discarded duplicates drop phantom children and distinct refs sharing nativeId remain intact (Wave C R2, #3620).",
+    "reason": "Runs 2-pass order-independent deduplication against surviving canonical embedded nodes (root containers first) scoped by parent and primary ref so flat duplicates before containers still drop phantom children (Wave C R2 delta, #3620).",
     "role": "adapter",
-    "sha256": "6d4f857f13446a45b942afced8eec9a516e6d64c5086746437dfac37c78d8bf7"
+    "sha256": "721f73b294d74f776a2288d363fee1e1725d48fb07d385081079fde83fc03850"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

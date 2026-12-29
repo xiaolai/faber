@@ -209,7 +209,8 @@ def analyze_xaml(
                     container = chain[idx - 1]
                     direct_children = [ch for ch in container]
                     has_native_sibling = any(
-                        _local_tag(ch.tag) != "WebView2"
+                        "." not in _local_tag(ch.tag)
+                        and _local_tag(ch.tag) != "WebView2"
                         and not any(_local_tag(d.tag) == "WebView2" for d in ch.iter())
                         for ch in direct_children
                     )

@@ -884,6 +884,23 @@ def test_wave_c_codex_r2_fixes() -> None:
     )
     assert any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("NavPrimary.xaml"), xaml_nav_primary))
 
+    # Property elements (<Grid.RowDefinitions>, <Grid.ColumnDefinitions>, <Grid.Resources>) must NOT count as native siblings
+    xaml_nav_prop_elems = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        "<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n"
+        "<NavigationView>\n"
+        '<NavigationView.MenuItems><NavigationViewItem Content="Home"/></NavigationView.MenuItems>\n'
+        "<Grid>\n"
+        "<Grid.RowDefinitions><RowDefinition/></Grid.RowDefinitions>\n"
+        "<Grid.ColumnDefinitions><ColumnDefinition/></Grid.ColumnDefinitions>\n"
+        "<Grid.Resources/>\n"
+        "<WebView2/>\n"
+        "</Grid>\n"
+        "</NavigationView>\n"
+        "</Window>\n"
+    )
+    assert any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("NavPropElems.xaml"), xaml_nav_prop_elems))
+
     # R2 #7: C# dot-prefixed method calls (base./this.) are not KeyDown handler declarations
     cs_calls = (
         "class Child : Base {\n"
@@ -962,6 +979,18 @@ def test_wave_c_codex_r2_fixes() -> None:
     assert len(canonical_rows) == 1
     assert [c.get("name") for c in canonical_rows[0]["children"]] == ["Save"]
     assert all(n.get("id") != "phantom-1" for n in _walk(tree_phantom["children"]))
+
+    # Reversed input order: flat duplicate appears BEFORE its embedding container
+    tree_rev = semantic_tree.normalize_semantic_tree(
+        [row_dup_phantom, panel_emb, child_under_phantom, save_under_row],
+        platform="macos",
+    )
+    rev_names = [n.get("name") for n in _walk(tree_rev["children"])]
+    assert "Phantom" not in rev_names
+    assert all(n.get("id") != "phantom-1" for n in _walk(tree_rev["children"]))
+    rev_panel = next(n for n in tree_rev["children"] if n.get("id") == "panel-1")
+    assert len(rev_panel["children"]) == 1
+    assert [c.get("name") for c in rev_panel["children"][0]["children"]] == ["Save"]
 
     # Distinct refs @e2 and @e4 sharing nativeId="delete" (both across rows and under same parent) must BOTH be retained
     row_a = {"ref": "row-a", "role": "row", "children": [{"ref": "@e2", "nativeId": "delete", "role": "button", "name": "Delete A"}]}
