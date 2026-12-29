@@ -74,15 +74,94 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         case pass = "PASS", fail = "FAIL", skipped = "SKIPPED"
     }
 
+    public struct SuppressionBudget: Codable, Hashable, Sendable {
+        public let inlineCount: Int
+        public let allowlistCount: Int
+        public let totalSuppressed: Int
+        public let maxAllowed: Int?
+        public let exceeded: Bool
+        public let byRule: [String: Int]
+
+        public init(
+            inlineCount: Int,
+            allowlistCount: Int,
+            totalSuppressed: Int,
+            maxAllowed: Int? = nil,
+            exceeded: Bool = false,
+            byRule: [String: Int] = [:]
+        ) {
+            self.inlineCount = inlineCount
+            self.allowlistCount = allowlistCount
+            self.totalSuppressed = totalSuppressed
+            self.maxAllowed = maxAllowed
+            self.exceeded = exceeded
+            self.byRule = byRule
+        }
+    }
+
+    public struct Summary: Codable, Hashable, Sendable {
+        public let totalFindings: Int
+        public let measuredCount: Int
+        public let inferredCount: Int
+        public let advisoryCount: Int
+        public let suppressedCount: Int
+        public let filesScanned: Int
+        public let elementsInspected: Int
+
+        public init(
+            totalFindings: Int,
+            measuredCount: Int,
+            inferredCount: Int,
+            advisoryCount: Int,
+            suppressedCount: Int,
+            filesScanned: Int,
+            elementsInspected: Int
+        ) {
+            self.totalFindings = totalFindings
+            self.measuredCount = measuredCount
+            self.inferredCount = inferredCount
+            self.advisoryCount = advisoryCount
+            self.suppressedCount = suppressedCount
+            self.filesScanned = filesScanned
+            self.elementsInspected = elementsInspected
+        }
+    }
+
+    public struct SuppressedItem: Codable, Hashable, Sendable {
+        public let ruleId: String
+        public let reason: String
+        public let source: String
+        public let path: String
+        public let line: Int
+
+        public init(ruleId: String, reason: String, source: String, path: String = "", line: Int = 0) {
+            self.ruleId = ruleId
+            self.reason = reason
+            self.source = source
+            self.path = path
+            self.line = line
+        }
+    }
+
     public let platform: FaberPlatform
     public let findings: [AuditFinding]
     public let skipReason: String?
     public let rubric: JSONValue?
     public let status: Status
     public let exitCode: Int
+    public let coverageStatus: String?
+    public let unmeasuredTiers: [String]?
+    public let suppressionBudget: SuppressionBudget?
+    public let summary: Summary?
+    public let suppressed: [SuppressedItem]?
 
     public init(platform: FaberPlatform, findings: [AuditFinding], skipReason: String? = nil,
-                rubric: JSONValue? = nil) throws {
+                rubric: JSONValue? = nil,
+                coverageStatus: String? = nil,
+                unmeasuredTiers: [String]? = nil,
+                suppressionBudget: SuppressionBudget? = nil,
+                summary: Summary? = nil,
+                suppressed: [SuppressedItem]? = nil) throws {
         guard skipReason?.allSatisfy(\.isWhitespace) != true else {
             throw AgentContractError.invalid("a skipped audit requires a reason")
         }
@@ -90,6 +169,11 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         self.findings = findings
         self.skipReason = skipReason
         self.rubric = rubric
+        self.coverageStatus = coverageStatus
+        self.unmeasuredTiers = unmeasuredTiers
+        self.suppressionBudget = suppressionBudget
+        self.summary = summary
+        self.suppressed = suppressed
         let code = faber_audit_result_v1(skipReason == nil ? 0 : 1, findings.contains(where: \.isBlocking) ? 1 : 0)
         switch code {
         case 0: status = .pass
@@ -105,7 +189,12 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         try self.init(platform: c.decode(FaberPlatform.self, forKey: .platform),
                       findings: c.decode([AuditFinding].self, forKey: .findings),
                       skipReason: c.decodeIfPresent(String.self, forKey: .skipReason),
-                      rubric: c.decodeIfPresent(JSONValue.self, forKey: .rubric))
+                      rubric: c.decodeIfPresent(JSONValue.self, forKey: .rubric),
+                      coverageStatus: c.decodeIfPresent(String.self, forKey: .coverageStatus),
+                      unmeasuredTiers: c.decodeIfPresent([String].self, forKey: .unmeasuredTiers),
+                      suppressionBudget: c.decodeIfPresent(SuppressionBudget.self, forKey: .suppressionBudget),
+                      summary: c.decodeIfPresent(Summary.self, forKey: .summary),
+                      suppressed: c.decodeIfPresent([SuppressedItem].self, forKey: .suppressed))
         guard try c.decode(Status.self, forKey: .status) == status,
               try c.decode(Int.self, forKey: .exitCode) == exitCode else {
             throw AgentContractError.invalid("audit status does not match the findings")

@@ -87,6 +87,26 @@ extension OrthogonalCommands {
                     desktopVerdict = .fail
                     desktopExit = 1
                 }
+                let desktopSuppressed = receipt.suppressed
+                let desktopMaxAllowed = command.maxSuppressions ?? project.audit?.maxSuppressions
+                var desktopByRule: [String: Int] = [:]
+                for item in desktopSuppressed {
+                    desktopByRule[item.ruleId, default: 0] += 1
+                }
+                let desktopExceeded = desktopMaxAllowed.map { desktopSuppressed.count > $0 } ?? false
+                if desktopExceeded {
+                    desktopFindings.append(UnifiedAuditFinding(
+                        ruleId: "AUD-SUPPRESSION-BUDGET",
+                        source: "static",
+                        tier: "static",
+                        severity: "error",
+                        confidence: "measured",
+                        message: "Suppression budget exceeded: \(desktopSuppressed.count) active suppression(s) > max allowed \(desktopMaxAllowed ?? 0).",
+                        nativeFix: "Remove faber-allow comments/allowlist entries or raise audit.max_suppressions in faber.yaml."
+                    ))
+                    desktopVerdict = .fail
+                    desktopExit = 1
+                }
                 let desktopMeasured = desktopFindings.filter { $0.confidence == "measured" }.count
                 receipt = UnifiedAuditReceipt(
                     verdict: desktopVerdict,
@@ -97,17 +117,25 @@ extension OrthogonalCommands {
                     coverageStatus: desktopStatus,
                     unmeasuredTiers: desktopUnmeasured,
                     coverage: receipt.coverage,
-                    suppressionBudget: .init(inlineCount: 0, allowlistCount: 0, totalSuppressed: 0, maxAllowed: command.maxSuppressions, exceeded: false, byRule: [:]),
+                    suppressionBudget: .init(
+                        inlineCount: desktopSuppressed.count,
+                        allowlistCount: 0,
+                        totalSuppressed: desktopSuppressed.count,
+                        maxAllowed: desktopMaxAllowed,
+                        exceeded: desktopExceeded,
+                        byRule: desktopByRule
+                    ),
                     summary: .init(
                         totalFindings: desktopFindings.count,
                         measuredCount: desktopMeasured,
                         inferredCount: receipt.summary.inferredCount,
                         advisoryCount: receipt.summary.advisoryCount,
-                        suppressedCount: 0,
+                        suppressedCount: desktopSuppressed.count,
                         filesScanned: receipt.summary.filesScanned,
                         elementsInspected: 0
                     ),
                     findings: desktopFindings,
+                    suppressed: desktopSuppressed,
                     reason: receipt.reason,
                     targetId: receipt.targetId,
                     desktop: receipt.desktop,
@@ -530,6 +558,21 @@ extension OrthogonalCommands {
         targets: [StaticPlatformTarget],
         command: HIGAuditCommand
     ) throws -> CLIOutput {
+        func coveragePair(staticExecuted: Bool, assetsMeasured: Bool) -> (String, [String]) {
+            var unm = ["runtime"]
+            if !staticExecuted { unm.append("static") }
+            if !assetsMeasured { unm.append("assets") }
+            unm.sort()
+            if staticExecuted && assetsMeasured {
+                return ("STATIC_AND_ASSETS_PARTIAL", unm)
+            } else if staticExecuted {
+                return ("STATIC_ONLY_PARTIAL", unm)
+            } else if assetsMeasured {
+                return ("ASSETS_ONLY_PARTIAL", unm)
+            }
+            return ("UNMEASURED", unm)
+        }
+
         struct CollectedPlatformResult {
             let item: StaticPlatformTarget
             var findings: [[String: Any]]
@@ -537,6 +580,7 @@ extension OrthogonalCommands {
             var suppressed: [[String: Any]]
             var totalFilesScanned: Int
             var anyStaticExecuted: Bool
+            var anyAssetsMeasured: Bool
             var resolvedMaxAllowed: Int?
             var hadFail: Bool
             var hadInfra: Bool
@@ -562,6 +606,7 @@ extension OrthogonalCommands {
             var seenSuppressedKeys = Set<String>()
             var totalFilesScanned = 0
             var anyStaticExecuted = false
+            var anyAssetsMeasured = false
             var resolvedMaxAllowed = command.maxSuppressions
             var hadFail = false
             var hadInfra = false
@@ -608,6 +653,11 @@ extension OrthogonalCommands {
                     "findings": [] as [Any],
                 ]
                 lastObj = obj
+                if let unm = obj["unmeasuredTiers"] as? [String], output.exitCode != 3 {
+                    if !unm.contains("assets") {
+                        anyAssetsMeasured = true
+                    }
+                }
                 if let summary = obj["summary"] as? [String: Any],
                    let fsCount = summary["filesScanned"] as? Int {
                     totalFilesScanned += fsCount
@@ -630,8 +680,7 @@ extension OrthogonalCommands {
                         sup["path"] = relPath
                         let line = (sup["line"] as? Int) ?? 0
                         let ruleId = (sup["ruleId"] as? String) ?? ""
-                        let reason = (sup["reason"] as? String) ?? ""
-                        let key = "\(relPath)|\(line)|\(ruleId)|\(reason)"
+                        let key = "\(relPath)|\(line)|\(ruleId)"
                         if seenSuppressedKeys.insert(key).inserted {
                             mergedSuppressed.append(sup)
                         }
@@ -674,10 +723,13 @@ extension OrthogonalCommands {
                         "snippet": "",
                         "elementId": "",
                     ])
+                    mergedRelPaths.append("")
                     hadFail = true
                 }
-                let aggCovStatus = anyStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
-                let aggUnmeasured = anyStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+                let (aggCovStatus, aggUnmeasured) = coveragePair(
+                    staticExecuted: anyStaticExecuted,
+                    assetsMeasured: anyAssetsMeasured
+                )
                 if command.requireFull && aggCovStatus != "FULL" {
                     mergedFindings.append([
                         "ruleId": "AUD-INCOMPLETE-COVERAGE",
@@ -691,6 +743,7 @@ extension OrthogonalCommands {
                         "snippet": "",
                         "elementId": "",
                     ])
+                    mergedRelPaths.append("")
                     hadFail = true
                 }
                 // Re-derive failure from merged findings if per-child budget/coverage errors were recomputed.
@@ -711,6 +764,7 @@ extension OrthogonalCommands {
                 suppressed: mergedSuppressed,
                 totalFilesScanned: totalFilesScanned,
                 anyStaticExecuted: anyStaticExecuted,
+                anyAssetsMeasured: anyAssetsMeasured,
                 resolvedMaxAllowed: resolvedMaxAllowed,
                 hadFail: hadFail,
                 hadInfra: hadInfra,
@@ -809,8 +863,10 @@ extension OrthogonalCommands {
             ]
             if let maxA = entry.resolvedMaxAllowed { platBudgetObj["maxAllowed"] = maxA }
             platformObj["suppressionBudget"] = platBudgetObj
-            let platCovStatus = entry.anyStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
-            let platUnmeasured = entry.anyStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+            let (platCovStatus, platUnmeasured) = coveragePair(
+                staticExecuted: entry.anyStaticExecuted,
+                assetsMeasured: entry.anyAssetsMeasured
+            )
             platformObj["coverageStatus"] = platCovStatus
             platformObj["unmeasuredTiers"] = platUnmeasured
             if var summary = platformObj["summary"] as? [String: Any] {
@@ -841,11 +897,12 @@ extension OrthogonalCommands {
             plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(unmutedCount)\(dedupNote) (\(item.dirs.map(\.path).joined(separator: ", ")))")
         }
 
-        let overallExit = faber_cli_hig_exit_v1(anyError, anyFail, anySkipped, firstErrorExit ?? 2)
-        let overallVerdict = [0: "PASS", 1: "FAIL", 3: "SKIPPED"][Int(overallExit)] ?? "ERROR"
         let anyAggStaticExecuted = collected.contains { $0.anyStaticExecuted }
-        let overallCovStatus = anyAggStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
-        let overallUnmeasured = anyAggStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+        let anyAggAssetsMeasured = collected.contains { $0.anyAssetsMeasured }
+        let (overallCovStatus, overallUnmeasured) = coveragePair(
+            staticExecuted: anyAggStaticExecuted,
+            assetsMeasured: anyAggAssetsMeasured
+        )
         var seenAllSup = Set<String>()
         var allInline = 0
         var allAllowlist = 0
@@ -858,20 +915,44 @@ extension OrthogonalCommands {
                 let line = (sup["line"] as? Int) ?? 0
                 let rid = (sup["ruleId"] as? String) ?? ""
                 let rsn = (sup["reason"] as? String) ?? ""
-                guard seenAllSup.insert("\(relP)|\(line)|\(rid)|\(rsn)").inserted else { continue }
+                guard seenAllSup.insert("\(relP)|\(line)|\(rid)").inserted else { continue }
                 if rsn == "faber.allowlist.json" { allAllowlist += 1 } else { allInline += 1 }
                 allByRule[rid, default: 0] += 1
             }
         }
         let allTotalSup = allInline + allAllowlist
+        let overallBudgetExceeded = overallMaxAllowed.map { allTotalSup > $0 } ?? false
         var overallBudget: [String: Any] = [
             "inlineCount": allInline,
             "allowlistCount": allAllowlist,
             "totalSuppressed": allTotalSup,
-            "exceeded": overallMaxAllowed.map { allTotalSup > $0 } ?? false,
+            "exceeded": overallBudgetExceeded,
             "byRule": allByRule,
         ]
         if let overallMaxAllowed { overallBudget["maxAllowed"] = overallMaxAllowed }
+        var aggregateFindings: [[String: Any]] = []
+        if overallBudgetExceeded {
+            anyFail = true
+            let alreadyReported = collected.contains { entry in
+                entry.findings.contains { ($0["ruleId"] as? String) == "AUD-SUPPRESSION-BUDGET" }
+            }
+            if !alreadyReported {
+                aggregateFindings.append([
+                    "ruleId": "AUD-SUPPRESSION-BUDGET",
+                    "source": "static",
+                    "tier": "static",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "message": "Suppression budget exceeded: \(allTotalSup) active suppression(s) > max allowed \(overallMaxAllowed ?? 0).",
+                    "path": "",
+                    "line": 0,
+                    "snippet": "",
+                    "elementId": "",
+                ])
+            }
+        }
+        let overallExit = faber_cli_hig_exit_v1(anyError, anyFail, anySkipped, firstErrorExit ?? 2)
+        let overallVerdict = [0: "PASS", 1: "FAIL", 3: "SKIPPED"][Int(overallExit)] ?? "ERROR"
         var payload: [String: Any] = [
             "schemaVersion": "1.0",
             "mode": "multi-platform",
@@ -883,9 +964,12 @@ extension OrthogonalCommands {
             "status": overallVerdict,
             "verdict": overallVerdict,
             "exitCode": Int(overallExit),
-            "totalFindings": totalFindings,
+            "totalFindings": totalFindings + aggregateFindings.count,
             "results": resultObjects,
         ]
+        if !aggregateFindings.isEmpty {
+            payload["findings"] = aggregateFindings
+        }
         if totalDeduplicatedShared > 0 {
             payload["deduplicatedSharedFindings"] = totalDeduplicatedShared
         }

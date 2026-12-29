@@ -60,9 +60,9 @@
     "sha256": "a2fe9a807d55c535c8524f6e615c8c6fcf144771adde2560896b0459cfabad51"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "CLI parser and orchestrator for faber check with repo-relative suppression deduplication, honest post-execution coverageStatus/unmeasuredTiers, asset_gate.py, and Wave 2 native hook (#3524).",
+    "reason": "CLI parser and orchestrator for faber check with cross-platform repo-relative suppression deduplication, honest post-execution coverageStatus/unmeasuredTiers, asset_gate.py, and Wave 2 native hook (#3524).",
     "role": "adapter",
-    "sha256": "af7759f86fc4a035056bbfbaabe7a8188fe52ede5418e951f848a473b17ef602"
+    "sha256": "d0adc6f200c736f536d8f19c012c9e1dab925157022739d55dfb9e6d18a9f913"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524).",
@@ -105,9 +105,9 @@
     "sha256": "d4795a7a86aff608cd66b05659acbcb01866a402134ffe03131f7846ce4967d3"
   },
   "Sources/FaberCLI/HIGCommands.swift": {
-    "reason": "Collects measurements, threads maxSuppressions/requireFull (incl. daemon RPC, Linux desktop, and fast mode), aggregates repo-relative suppressions across multi-dir scans, and shares platform discovery (#3524).",
+    "reason": "Collects measurements, threads maxSuppressions/requireFull (incl. daemon RPC, Linux desktop suppressions, and fast mode), aggregates cross-platform suppression budgets before verdict finalization, preserves measured assets tier, and aligns appleDuplicates path arrays (#3524).",
     "role": "adapter",
-    "sha256": "c2f7308b5cbce022cc063e9f16c9de07cfd1c1a66a8b2bf6c67f8d855e13390b"
+    "sha256": "26b6893b67e6cf2e2f6135bc88139df97238598b4d6603b6c60ba6913ec76b9e"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -335,9 +335,9 @@
     "sha256": "5b1545f8df09dcfa88f2bacce8cdedea6bb6812ac606758f20bda74360ae3d3e"
   },
   "Sources/FaberConformance/InProcessStaticAuditor.swift": {
-    "reason": "In-process static/asset and Linux desktop auditor reporting honest coverageStatus, unmeasuredTiers, and suppressionBudget (#3524).",
+    "reason": "In-process static/asset and Linux desktop auditor reporting honest coverageStatus, unmeasuredTiers, and real raw-gtk-window faber-allow suppressions (#3524).",
     "role": "adapter",
-    "sha256": "9e9ecf41483c0768b63c250e2f6a1532ee1b2a99c717af009d1a4290cea190c0"
+    "sha256": "8033cf4fb3b58995139aeb69b26d133da5c926bdc2f3c8b6b7e9d3e9db2c33c0"
   },
   "Sources/FaberConformance/ProjectAuditPolicy.swift": {
     "reason": "Finds native lock and project files, decodes rules and applies Rust source, era and binding decisions.",
@@ -450,9 +450,9 @@
     "sha256": "1b4a6b556e1161325ccda531305af2c79c4ed5a26ddcad604c91f6040fabe67f"
   },
   "Sources/FaberDaemonCore/AnalysisRPC.swift": {
-    "reason": "Daemon RPC adapter forwarding maxSuppressions and requireFull into UnifiedAuditOptions (#3524).",
+    "reason": "Daemon RPC adapter forwarding maxSuppressions/requireFull and preserving coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed in AuditReceipt (#3524).",
     "role": "adapter",
-    "sha256": "629b6beb85589c468d41c0254f67b4d15cd20c23545af1d6fca994fe0d324c88"
+    "sha256": "fccb1d17ef6d9997bcc60612ea8081929bc6fde2ab94a5474faaaec09afde658"
   },
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
@@ -1345,9 +1345,9 @@
     "sha256": "248360ebbdeed05bad91b0ca8fb8f7a80263076407d3aed7edfdac6ab023cf56"
   },
   "Sources/FaberProtocol/AuditReceipt.swift": {
-    "reason": "Strict wire validation for finding and receipt fields. Rust owns tier, suppression, blocker and audit status policy.",
+    "reason": "Strict Codable audit receipt model with optional backward-compatible coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed fields (#3524).",
     "role": "contract",
-    "sha256": "aaeec7c7a4531dcc276c1646d5b5b934f6a4e73d24cfccbff78fcfd9938c50b7"
+    "sha256": "1b7dd25b3fdd73c43d0f7e51eb425e17d2b2bec203489e3315d6b616b3a5b906"
   },
   "Sources/FaberProtocol/BrowserRuntime.swift": {
     "reason": "Translates native browser observations and driver errors to Rust browser lifecycle, viewport, recovery and epoch decisions.",

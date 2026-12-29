@@ -368,6 +368,8 @@ extension InProcessStaticAuditor {
         let toolkit = Self.catalog(desktop.rawValue + "-toolkit")
         var evidence = [String: DesktopSourceEvidence]()
         var findings = [UnifiedAuditFinding]()
+        var suppressed = [UnifiedAuditSuppressedItem]()
+        var byRule = [String: Int]()
         var scanned = 0
         for url in files.sorted(by: { $0.path < $1.path }) where !url.lastPathComponent.hasSuffix("_test.go") {
             let path = relativePathString(of: url, from: base)
@@ -381,6 +383,18 @@ extension InProcessStaticAuditor {
                 guard !line.isEmpty, !line.hasPrefix("/*"), !line.hasPrefix("*") else { continue }
                 for symbol in symbols where evidence[symbol] == nil && line.contains(symbol) {
                     evidence[symbol] = DesktopSourceEvidence(symbol: symbol, path: path, line: index + 1)
+                }
+                let rawGtkWindow = desktop == .gnome && line.contains("gtk.NewApplicationWindow(")
+                let allowedRawGtk = rawGtkWindow && raw.contains("faber-allow: raw-gtk-window")
+                if allowedRawGtk {
+                    suppressed.append(.init(
+                        ruleId: "raw-gtk-window",
+                        reason: "explicit faber-allow",
+                        source: "static",
+                        path: path,
+                        line: index + 1
+                    ))
+                    byRule["raw-gtk-window", default: 0] += 1
                 }
                 let rule: String, message: String, fix: String
                 switch faber_desktop_rule_v1(
@@ -422,10 +436,18 @@ extension InProcessStaticAuditor {
             modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
             coverageStatus: scanned > 0 ? "STATIC_ONLY_PARTIAL" : "UNMEASURED",
             unmeasuredTiers: scanned > 0 ? ["assets", "runtime"] : ["assets", "runtime", "static"],
-            suppressionBudget: .init(inlineCount: 0, allowlistCount: 0, totalSuppressed: 0, maxAllowed: nil, exceeded: false, byRule: [:]),
+            suppressionBudget: .init(
+                inlineCount: suppressed.count,
+                allowlistCount: 0,
+                totalSuppressed: suppressed.count,
+                maxAllowed: nil,
+                exceeded: false,
+                byRule: byRule
+            ),
             summary: .init(totalFindings: findings.count, measuredCount: findings.count, inferredCount: 0,
-                           advisoryCount: 0, suppressedCount: 0, filesScanned: scanned, elementsInspected: 0),
-            findings: findings, reason: hasToolkitEvidence ? scope : "\(scope) No matching toolkit symbols found.",
+                           advisoryCount: 0, suppressedCount: suppressed.count, filesScanned: scanned, elementsInspected: 0),
+            findings: findings, suppressed: suppressed,
+            reason: hasToolkitEvidence ? scope : "\(scope) No matching toolkit symbols found.",
             targetId: targetId, desktop: desktop, sourceEvidence: symbols.compactMap { evidence[$0] }
         )
     }

@@ -332,4 +332,158 @@ struct Wave0CheckHonestyTests {
             #expect(decoded.findings.contains { $0.ruleId == "AUD-INCOMPLETE-COVERAGE" })
         }
     }
+
+    @Test("Android + Web suppressions aggregate across platforms and fail overall maxSuppressions")
+    func multiPlatformAggregateSuppressionBudgetFailsOverall() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave0-multiplat-\(UUID().uuidString)", isDirectory: true)
+        let androidDir = tmp.appendingPathComponent("android", isDirectory: true)
+        let webDir = tmp.appendingPathComponent("web", isDirectory: true)
+        try FileManager.default.createDirectory(at: androidDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: webDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try Data("""
+        version: 1
+        project: { id: multiplat, name: MultiPlat }
+        platforms:
+          android: { minSdk: 28, targetSdk: 36, compileSdk: 36, material: "1.4" }
+          web: { baseline: "2026", wcag: "2.2" }
+        targets:
+          android: { platform: android, sourcePaths: ["android"] }
+          web: { platform: web, sourcePaths: ["web"] }
+        """.utf8).write(to: tmp.appendingPathComponent("faber.yaml"))
+
+        try Data("@Composable fun S() { Divider() // faber-allow: semantic-separator\n}\n".utf8)
+            .write(to: androidDir.appendingPathComponent("Screen.kt"))
+        try Data("export const S = () => <hr />; // faber-allow: semantic-separator\n".utf8)
+            .write(to: webDir.appendingPathComponent("Screen.tsx"))
+
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
+            let lockOut = CLIRunner.run(arguments: ["spec", "lock", "--project", tmp.path, "--json"])
+            #expect(lockOut.exitCode == 0, "lock stdout: \(lockOut.stdout) stderr: \(lockOut.stderr)")
+
+            let auditOut = CLIRunner.run(arguments: ["audit", "--static", "--path", tmp.path, "--max-suppressions", "1", "--json"])
+            #expect(auditOut.exitCode == 1, "stdout: \(auditOut.stdout) stderr: \(auditOut.stderr)")
+            let obj = try #require(JSONSerialization.jsonObject(with: Data(auditOut.stdout.utf8)) as? [String: Any])
+            #expect(obj["verdict"] as? String == "FAIL")
+            let budget = try #require(obj["suppressionBudget"] as? [String: Any])
+            #expect(budget["totalSuppressed"] as? Int == 2)
+            #expect(budget["exceeded"] as? Bool == true)
+            let aggFindings = try #require(obj["findings"] as? [[String: Any]])
+            #expect(aggFindings.contains { ($0["ruleId"] as? String) == "AUD-SUPPRESSION-BUDGET" })
+        }
+    }
+
+    @Test("Shared Apple MainView.swift scanned by macOS + iOS counts as 1 suppression in faber check")
+    func sharedAppleSuppressionDeduplicatesAcrossPlatforms() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave0-shared-apple-\(UUID().uuidString)", isDirectory: true)
+        let sharedDir = tmp.appendingPathComponent("Shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: sharedDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try Data("""
+        version: 1
+        project: { id: shared, name: Shared }
+        platforms:
+          macos: { minOS: "26.0", targetOS: "26.0" }
+          ios: { minOS: "26.0", targetOS: "26.0" }
+        targets:
+          macos: { platform: macos, sourcePaths: ["Shared"] }
+          ios: { platform: ios, sourcePaths: ["Shared"] }
+        """.utf8).write(to: tmp.appendingPathComponent("faber.yaml"))
+
+        try Data("import SwiftUI\nstruct MainView: View {\n    var body: some View {\n        Divider() // faber-allow: semantic-separator\n    }\n}\n".utf8)
+            .write(to: sharedDir.appendingPathComponent("MainView.swift"))
+
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
+            let lockOut = CLIRunner.run(arguments: ["spec", "lock", "--project", tmp.path, "--json"])
+            #expect(lockOut.exitCode == 0, "lock stdout: \(lockOut.stdout) stderr: \(lockOut.stderr)")
+
+            let checkOut = CLIRunner.run(arguments: ["check", tmp.path, "--no-assets", "--max-suppressions", "1", "--json"])
+            #expect(checkOut.exitCode == 0, "stdout: \(checkOut.stdout) stderr: \(checkOut.stderr)")
+            let receipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(checkOut.stdout.utf8))
+            #expect(receipt.overallVerdict == "PASS")
+            #expect(receipt.suppressionSummary.totalSuppressed == 1)
+            #expect(receipt.suppressionSummary.exceeded == false)
+        }
+    }
+
+    @Test("macOS multi-dir budget breach + iOS never throws Missing source path in shared Apple audit")
+    func multiDirMacPlusIOSSuppressionBudgetReturnsFailReceipt() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave0-macios-\(UUID().uuidString)", isDirectory: true)
+        let macA = tmp.appendingPathComponent("MacA", isDirectory: true)
+        let macB = tmp.appendingPathComponent("MacB", isDirectory: true)
+        let iosDir = tmp.appendingPathComponent("IOS", isDirectory: true)
+        try FileManager.default.createDirectory(at: macA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: macB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: iosDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try Data("""
+        version: 1
+        project: { id: macios, name: MacIOS }
+        platforms:
+          macos: { minOS: "26.0", targetOS: "26.0" }
+          ios: { minOS: "26.0", targetOS: "26.0" }
+        targets:
+          macos: { platform: macos, sourcePaths: ["MacA", "MacB"] }
+          ios: { platform: ios, sourcePaths: ["IOS"] }
+        """.utf8).write(to: tmp.appendingPathComponent("faber.yaml"))
+
+        let div = "import SwiftUI\nstruct V: View { var body: some View { Divider() // faber-allow: semantic-separator\n} }\n"
+        try Data(div.utf8).write(to: macA.appendingPathComponent("View.swift"))
+        try Data(div.utf8).write(to: macB.appendingPathComponent("View.swift"))
+        try Data("import SwiftUI\nstruct I: View { var body: some View { Text(\"iOS\") } }\n".utf8)
+            .write(to: iosDir.appendingPathComponent("IOSView.swift"))
+
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
+            let lockOut = CLIRunner.run(arguments: ["spec", "lock", "--project", tmp.path, "--json"])
+            #expect(lockOut.exitCode == 0, "lock stdout: \(lockOut.stdout) stderr: \(lockOut.stderr)")
+
+            let auditOut = CLIRunner.run(arguments: ["audit", "--static", "--path", tmp.path, "--max-suppressions", "1", "--json"])
+            #expect(auditOut.exitCode == 1, "stdout: \(auditOut.stdout) stderr: \(auditOut.stderr)")
+            #expect(!auditOut.stderr.contains("Missing source path"))
+            let obj = try #require(JSONSerialization.jsonObject(with: Data(auditOut.stdout.utf8)) as? [String: Any])
+            #expect(obj["verdict"] as? String == "FAIL")
+            let budget = try #require(obj["suppressionBudget"] as? [String: Any])
+            #expect(budget["totalSuppressed"] as? Int == 2)
+            #expect(budget["exceeded"] as? Bool == true)
+        }
+    }
+
+    @Test("GNOME desktop target counts raw-gtk-window faber-allow and enforces maxSuppressions")
+    func gnomeDesktopTracksRawGtkWindowSuppressionBudget() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave0-gnome-\(UUID().uuidString)", isDirectory: true)
+        let gnomeDir = tmp.appendingPathComponent("linux/gnome", isDirectory: true)
+        try FileManager.default.createDirectory(at: gnomeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let manifestURL = tmp.appendingPathComponent("faber.yaml")
+        try Data("""
+        version: 1
+        project: { id: client, name: Client }
+        targets:
+          linux-gnome: { platform: linux, desktop: gnome, sourcePaths: ["linux/gnome"] }
+        """.utf8).write(to: manifestURL)
+        try Data("package main\nfunc ui() {\n    _ = adw.NewApplicationWindow(app)\n    _ = gtk.NewApplicationWindow(app) // faber-allow: raw-gtk-window\n}\n".utf8)
+            .write(to: gnomeDir.appendingPathComponent("ui.go"))
+
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
+            let output = CLIRunner.run(arguments: [
+                "audit", "--static", "--target", "linux-gnome", "--manifest", manifestURL.path, "--max-suppressions", "0", "--json",
+            ])
+            #expect(output.exitCode == 1, "stdout: \(output.stdout) stderr: \(output.stderr)")
+            let decoded = try JSONDecoder().decode(UnifiedAuditReceipt.self, from: Data(output.stdout.utf8))
+            #expect(decoded.verdict == .fail)
+            #expect(decoded.suppressionBudget?.totalSuppressed == 1)
+            #expect(decoded.suppressionBudget?.maxAllowed == 0)
+            #expect(decoded.suppressionBudget?.exceeded == true)
+            #expect(decoded.suppressionBudget?.byRule["raw-gtk-window"] == 1)
+            #expect(decoded.findings.contains { $0.ruleId == "AUD-SUPPRESSION-BUDGET" })
+        }
+    }
 }

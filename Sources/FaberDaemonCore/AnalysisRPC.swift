@@ -261,7 +261,31 @@ extension DaemonRouter {
         let receipt = try FaberProtocol.AuditReceipt(
             platform: platform, findings: findings,
             skipReason: report.exitCode == 3 ? (report.reason ?? "INFRA_ERROR") : nil,
-            rubric: report.rubric
+            rubric: report.rubric,
+            coverageStatus: report.coverageStatus,
+            unmeasuredTiers: report.unmeasuredTiers,
+            suppressionBudget: report.suppressionBudget.map {
+                .init(
+                    inlineCount: $0.inlineCount,
+                    allowlistCount: $0.allowlistCount,
+                    totalSuppressed: $0.totalSuppressed,
+                    maxAllowed: $0.maxAllowed,
+                    exceeded: $0.exceeded,
+                    byRule: $0.byRule
+                )
+            },
+            summary: .init(
+                totalFindings: report.summary.totalFindings,
+                measuredCount: report.summary.measuredCount,
+                inferredCount: report.summary.inferredCount,
+                advisoryCount: report.summary.advisoryCount,
+                suppressedCount: report.summary.suppressedCount,
+                filesScanned: report.summary.filesScanned,
+                elementsInspected: report.summary.elementsInspected
+            ),
+            suppressed: report.suppressed.map {
+                .init(ruleId: $0.ruleId, reason: $0.reason, source: $0.source, path: $0.path, line: $0.line)
+            }
         )
         guard receipt.exitCode == report.exitCode else {
             throw JSONRPCError.offline("Inconsistent audit verdict.")

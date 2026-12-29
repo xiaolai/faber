@@ -215,7 +215,7 @@ enum CheckCommands {
                     }
                     for item in receipt.suppressed {
                         let repoRelPath = repoRelativePath(item.path, scannedDir: dir, baseDir: baseDir)
-                        let key = "\(platform.rawValue)|\(repoRelPath)|\(item.line)|\(item.ruleId)|\(item.reason)"
+                        let key = "\(repoRelPath)|\(item.line)|\(item.ruleId)"
                         guard seenSuppressedKeys.insert(key).inserted else { continue }
                         if item.reason == "faber.allowlist.json" {
                             allowlistCount += 1
