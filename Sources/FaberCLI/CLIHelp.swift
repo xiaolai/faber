@@ -120,6 +120,7 @@ extension CLIParser {
             Prints the edited project JSON (or preview envelope with --preview).
             By default the source file is unchanged. Pass --write or --in-place to replace atomically.
             Operations:
+              - add-layer (assetPath, layerName, destination, scale, offsetX, offsetY, rotationDegrees, opacity, visible, glass, specular, contactShadow, translucency)
               - transform / reset / delete / move (faber.json: layer UUID id or layerName; .icon: layerName only)
               - layer-state (visible, glass, specular, contactShadow, translucency)
               - background (fillType: solid|gradient|material|preset|image, color, startColor, endColor, angleDegrees, gradientKind, preset, assetPath, appearance, enabled)
@@ -127,6 +128,7 @@ extension CLIParser {
               - platform-background (platform, backgroundStyle: os-default|freeform-transparent|plated-background)
               - tray-icon (traySource: auto|custom, assetPath, scale, alphaThreshold, renderingMode, opticalFit, opticalWeightCompensation, opticalCentering, templateStyle, resetTray)
 
+            Example: faber icon-edit AppIcon.icon '{"op":"add-layer","assetPath":"badge.svg","layerName":"Badge","scale":0.85}' --write --json
             Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --write --json
             Example: faber icon-edit faber.json '{"op":"background","fillType":"preset","preset":"obsidian"}' --preview --json
             Example: faber icon-edit faber.json '{"op":"layer-state","id":"<uuid>","visible":false,"glass":true}' --write --json

@@ -266,4 +266,144 @@ struct IconEditTests {
         let expectedDigest = try #require(obj["candidateDigest"] as? String)
         #expect(expectedDigest.count == 64)
     }
+
+    @Test("add-layer previews without mutating disk and writes Apple .icon bundle with collision handling")
+    func addLayerAppleIconBundle() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-addlayer-apple-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bundleDir = dir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        let manifestURL = bundleDir.appendingPathComponent("icon.json")
+        let assetsDir = bundleDir.appendingPathComponent("Assets", isDirectory: true)
+
+        let existingSVG = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#111"/></svg>"##.utf8)
+        let badgeSVG1 = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="#ff3b30"/></svg>"##.utf8)
+        let badgeSVG2 = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="20" fill="#34c759"/></svg>"##.utf8)
+
+        let initialManifest = AppleIconManifest(
+            groups: [
+                AppleIconGroup(
+                    name: "Existing",
+                    layers: [AppleIconLayer(name: "Existing", imageName: "existing.svg", glass: true)]
+                ),
+                AppleIconGroup(
+                    name: "Background",
+                    layers: [AppleIconLayer(name: "Background", imageName: "bg.svg", glass: false)]
+                ),
+            ]
+        )
+        let initialManifestData = try AppleIconBundleCodec.encodeManifest(initialManifest)
+        try initialManifestData.write(to: manifestURL)
+
+        let sourceDir = dir.appendingPathComponent("inputs", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        let badgeFile1 = sourceDir.appendingPathComponent("badge.svg")
+        try badgeSVG1.write(to: badgeFile1)
+
+        // 1. Preview mode must not create Assets/ or mutate icon.json.
+        let op1 = #"{"op":"add-layer","assetPath":"\#(badgeFile1.path)","layerName":"Badge","scale":0.85,"offsetX":12,"offsetY":-8}"#
+        let preview = CLIRunner.run(arguments: ["icon-edit", bundleDir.path, op1, "--preview", "--json"])
+        #expect(preview.exitCode == 0)
+        #expect(!FileManager.default.fileExists(atPath: assetsDir.path))
+        #expect(try Data(contentsOf: manifestURL) == initialManifestData)
+        let previewObj = try #require(JSONSerialization.jsonObject(with: Data(preview.stdout.utf8)) as? [String: Any])
+        #expect(previewObj["dryRun"] as? Bool == true)
+        #expect(previewObj["mutatedSource"] as? Bool == false)
+
+        // Seed existing Assets/ for full bundle validation on --write.
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        try existingSVG.write(to: assetsDir.appendingPathComponent("existing.svg"))
+        try existingSVG.write(to: assetsDir.appendingPathComponent("bg.svg"))
+
+        // 2. --write copies SVG into Assets/ and inserts frontmost foreground group before Background.
+        let write1 = CLIRunner.run(arguments: ["icon-edit", bundleDir.path, op1, "--write", "--json"])
+        #expect(write1.exitCode == 0)
+        #expect(try Data(contentsOf: assetsDir.appendingPathComponent("badge.svg")) == badgeSVG1)
+        let bundleAfter1 = try AppleIconBundleCodec.read(from: bundleDir)
+        #expect(bundleAfter1.manifest.groups.map(\.name) == ["Badge", "Existing", "Background"])
+        #expect(bundleAfter1.manifest.groups[0].layers.first?.imageName == "badge.svg")
+        #expect(bundleAfter1.manifest.groups[0].layers.first?.position?.scale == 0.85)
+        #expect(bundleAfter1.manifest.groups[0].layers.first?.position?.translationInPoints == [12.0, -8.0])
+        #expect(bundleAfter1.manifest.groups[0].shadow == AppleIconShadow(kind: .neutral, opacity: 0.32))
+
+        // 3. Collision with different bytes gets -2 suffix and clamps destination before Background.
+        let collidingDir = dir.appendingPathComponent("inputs2", isDirectory: true)
+        try FileManager.default.createDirectory(at: collidingDir, withIntermediateDirectories: true)
+        let badgeFile2 = collidingDir.appendingPathComponent("badge.svg")
+        try badgeSVG2.write(to: badgeFile2)
+        let op2 = #"{"op":"add-layer","assetPath":"\#(badgeFile2.path)","destination":99,"visible":false,"opacity":0.6}"#
+        let write2 = CLIRunner.run(arguments: ["icon-edit", bundleDir.path, op2, "--write", "--json"])
+        #expect(write2.exitCode == 0)
+        #expect(try Data(contentsOf: assetsDir.appendingPathComponent("badge.svg")) == badgeSVG1)
+        #expect(try Data(contentsOf: assetsDir.appendingPathComponent("badge-2.svg")) == badgeSVG2)
+        let bundleAfter2 = try AppleIconBundleCodec.read(from: bundleDir)
+        #expect(bundleAfter2.manifest.groups.map(\.name) == ["Badge", "Existing", "badge", "Background"])
+        #expect(bundleAfter2.manifest.groups[2].layers.first?.imageName == "badge-2.svg")
+        #expect(bundleAfter2.manifest.groups[2].layers.first?.opacity == 0.6)
+        #expect(bundleAfter2.manifest.groups[2].hidden == true)
+
+        // 4. Identical bytes reuse existing asset filename without overwriting or creating -3.
+        let op3 = #"{"op":"add-layer","assetPath":"\#(badgeFile1.path)","layerName":"BadgeCopy"}"#
+        let write3 = CLIRunner.run(arguments: ["icon-edit", bundleDir.path, op3, "--write", "--json"])
+        #expect(write3.exitCode == 0)
+        #expect(!FileManager.default.fileExists(atPath: assetsDir.appendingPathComponent("badge-3.svg").path))
+        let bundleAfter3 = try AppleIconBundleCodec.read(from: bundleDir)
+        #expect(bundleAfter3.manifest.groups[0].name == "BadgeCopy")
+        #expect(bundleAfter3.manifest.groups[0].layers.first?.imageName == "badge.svg")
+    }
+
+    @Test("add-layer supports faber.json projects and rejects invalid inputs")
+    func addLayerFaberProjectAndRejections() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-addlayer-proj-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let projDir = dir.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+        let faberURL = projDir.appendingPathComponent("faber.json")
+        let existingLayer = ForegroundLayer(name: "Base", assetPath: "base.svg")
+        let initial = IconProject(name: "AddLayerProj", foregroundLayers: [existingLayer])
+        try JSONEncoder().encode(initial).write(to: faberURL)
+
+        let svgBytes = Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="25"/></svg>"#.utf8)
+        let srcSVG = dir.appendingPathComponent("spark.svg")
+        try svgBytes.write(to: srcSVG)
+
+        // Valid write on faber.json copies into Assets/ and inserts at index 0.
+        let op = #"{"op":"add-layer","assetPath":"\#(srcSVG.path)","layerName":"Spark","scale":0.75,"rotationDegrees":15,"opacity":0.9}"#
+        let writeRun = CLIRunner.run(arguments: ["icon-edit", faberURL.path, op, "--write", "--json"])
+        #expect(writeRun.exitCode == 0)
+        #expect(try Data(contentsOf: projDir.appendingPathComponent("Assets/spark.svg")) == svgBytes)
+        let updated = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: faberURL))
+        #expect(updated.foregroundLayers.count == 2)
+        #expect(updated.foregroundLayers[0].name == "Spark")
+        #expect(updated.foregroundLayers[0].assetPath == "spark.svg")
+        #expect(updated.foregroundLayers[0].scale == 0.75)
+        #expect(updated.foregroundLayers[0].rotationDegrees == 15)
+        #expect(updated.foregroundLayers[0].opacity == 0.9)
+        #expect(updated.foregroundLayers[1] == existingLayer)
+        #expect(updated.validate().isEmpty)
+
+        // Error rejections: missing assetPath, non-existent file, symlink, unsupported ext, bad scale/opacity.
+        let badText = dir.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: badText)
+        let symlinkSVG = dir.appendingPathComponent("link.svg")
+        try FileManager.default.createSymbolicLink(at: symlinkSVG, withDestinationURL: srcSVG)
+
+        let invalidOps = [
+            #"{"op":"add-layer"}"#,
+            #"{"op":"add-layer","assetPath":"\#(dir.appendingPathComponent("missing.svg").path)"}"#,
+            #"{"op":"add-layer","assetPath":"\#(symlinkSVG.path)"}"#,
+            #"{"op":"add-layer","assetPath":"\#(badText.path)"}"#,
+            #"{"op":"add-layer","assetPath":"\#(srcSVG.path)","scale":2.0}"#,
+            #"{"op":"add-layer","assetPath":"\#(srcSVG.path)","scale":-0.1}"#,
+            #"{"op":"add-layer","assetPath":"\#(srcSVG.path)","opacity":1.2}"#,
+            #"{"op":"add-layer","assetPath":"\#(srcSVG.path)","opacity":-0.1}"#,
+        ]
+        for badOp in invalidOps {
+            #expect(CLIRunner.run(arguments: ["icon-edit", faberURL.path, badOp, "--json"]).exitCode != 0)
+        }
+    }
 }
