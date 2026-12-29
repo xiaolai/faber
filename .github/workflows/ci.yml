@@ -53,6 +53,9 @@ jobs:
           python3 verification/ux_atlas.py --check
           python3 verification/test_report.py
 
+      - name: Build faber-conformance helper
+        run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
+
       - name: Run Swift and Rust bridge test suite (zero home drift)
         run: python3 scripts/check-zero-home-drift.py bash scripts/with-rust.sh test
 
@@ -68,9 +71,6 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install pytest
-
-      - name: Build faber-conformance helper
-        run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
 
       - name: Run conformance test suite
         run: pytest conformance/tests -q

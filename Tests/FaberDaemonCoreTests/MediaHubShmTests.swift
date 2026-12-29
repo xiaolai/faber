@@ -161,5 +161,23 @@ struct MediaHubShmTests {
         #expect(throws: ReviewShmError.self) {
             _ = try channel.readFullFrame(ref: pinnedRef, verifyDigest: false)
         }
+
+        // Coalesced prune calls triggered while a pass is in flight run a follow-up pass on completion.
+        let beforeCount = hub.shmPruneExecutionCount
+        for idx in 0..<24 {
+            let extra = Data(repeating: UInt8(idx & 0xFF), count: 8192)
+            _ = try channel.publishFrame(extra, viewEpoch: UInt64(4 + idx), fenceValue: UInt64(4 + idx), writeB3t: false, durable: false)
+        }
+        hub.scheduleShmPrune(maxBytes: 1_000_000)
+        hub.scheduleShmPrune(maxBytes: 0)
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline && hub.shmPruneExecutionCount < beforeCount + 1 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        // Wait briefly for any queued follow-up pass to finish.
+        Thread.sleep(forTimeInterval: 0.15)
+        #expect(hub.shmPruneExecutionCount >= beforeCount + 1)
+        let finalReclaimed = try channel.prune(maxBytes: 0)
+        #expect(finalReclaimed == 0 || hub.shmPruneExecutionCount >= beforeCount + 2)
     }
 }

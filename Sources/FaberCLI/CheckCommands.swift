@@ -1,3 +1,4 @@
+import Darwin
 import FaberConformance
 import FaberProtocol
 import FaberRuntime
@@ -652,11 +653,28 @@ enum CheckCommands {
         return reply.protocolVersion == expectedConformanceProtocol
     }
 
+    private static func currentExecutableURL() -> URL? {
+        var size: UInt32 = 0
+        _ = _NSGetExecutablePath(nil, &size)
+        guard size > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(size))
+        guard _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
+        let raw = buffer.withUnsafeBufferPointer { ptr -> String in
+            guard let base = ptr.baseAddress else { return "" }
+            return String(cString: base)
+        }
+        guard raw.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath()
+    }
+
     /// Resolves a protocol-compatible `faber-conformance` strictly from Faber's own
-    /// installation/checkout locations (never from the audited target repository).
+    /// installation/checkout locations (never from the audited target repository or bare relative `argv[0]`).
     static func resolveConformanceBin(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        profile: FaberRuntimeProfile = .current
+        profile: FaberRuntimeProfile = .current,
+        argv0: String? = CommandLine.arguments.first,
+        executableURL: URL? = Bundle.main.executableURL,
+        localBinDirectory: URL? = nil
     ) -> String? {
         if let envBin = environment["FABER_CONFORMANCE_BIN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !envBin.isEmpty {
@@ -676,10 +694,14 @@ enum CheckCommands {
 
         var candidates: [URL] = []
         var exeURLs: [URL] = []
-        if let mainExe = Bundle.main.executableURL {
+        if let mainExe = executableURL, mainExe.path.hasPrefix("/") {
             exeURLs.append(mainExe.resolvingSymlinksInPath())
         }
-        if let argv0 = CommandLine.arguments.first, !argv0.isEmpty {
+        if let nsExe = currentExecutableURL() {
+            exeURLs.append(nsExe)
+        }
+        // Only honor argv[0] when absolute; bare names like "faber" would resolve against audited cwd.
+        if let argv0, argv0.hasPrefix("/") {
             exeURLs.append(URL(fileURLWithPath: argv0).resolvingSymlinksInPath())
         }
         for exe in exeURLs {
@@ -691,7 +713,7 @@ enum CheckCommands {
             }
         }
 
-        let localBin = FaberEnvironment.systemHomeDirectory.appendingPathComponent(".local/bin", isDirectory: true)
+        let localBin = localBinDirectory ?? FaberEnvironment.systemHomeDirectory.appendingPathComponent(".local/bin", isDirectory: true)
         for name in helperNames {
             candidates.append(localBin.appendingPathComponent(name))
         }

@@ -1,4 +1,5 @@
 import FaberConformance
+import FaberProtocol
 @testable import FaberRuntime
 import Foundation
 import Synchronization
@@ -186,5 +187,54 @@ struct WaveBRuntimePerfTests {
         #expect(args.contains("-"))
         #expect(args.contains("--exclude=core/target"))
         #expect(args.contains("--exclude=runtime/target"))
+    }
+
+    @Test("SafeSubprocess.runPipeline streams multi-chunk data, handles early consumer exit, and cleans up on timeout")
+    func safeSubprocessRunPipelineBehavior() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wb-pipe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        // 1. Multi-chunk (>256 KiB) successful stream transfer.
+        let src = tmp.appendingPathComponent("src.bin")
+        let dst = tmp.appendingPathComponent("dst.bin")
+        let payload = Data((0..<(300 * 1024)).map { UInt8(($0 * 31 + 7) & 0xFF) })
+        try payload.write(to: src)
+        let ok = try SafeSubprocess.runPipeline(
+            producerExecutable: URL(fileURLWithPath: "/bin/cat"),
+            producerArguments: [src.path],
+            consumerExecutable: URL(fileURLWithPath: "/bin/sh"),
+            consumerArguments: ["-c", "cat > \"$1\"", "--", dst.path],
+            timeout: 10.0
+        )
+        #expect(!ok.timedOut)
+        #expect(ok.producerExit == 0)
+        #expect(ok.consumerExit == 0)
+        #expect(try Data(contentsOf: dst) == payload)
+
+        // 2. Early consumer exit closes pipe cleanly without hanging producer.
+        let early = try SafeSubprocess.runPipeline(
+            producerExecutable: URL(fileURLWithPath: "/bin/sh"),
+            producerArguments: ["-c", "cat \"$1\"; exit 0", "--", src.path],
+            consumerExecutable: URL(fileURLWithPath: "/bin/sh"),
+            consumerArguments: ["-c", "head -c 16 >/dev/null; exit 0"],
+            timeout: 10.0
+        )
+        #expect(!early.timedOut)
+        #expect(early.consumerExit == 0)
+
+        // 3. Timeout kills both stuck children deterministically.
+        let start = Date()
+        let timedOut = try SafeSubprocess.runPipeline(
+            producerExecutable: URL(fileURLWithPath: "/bin/sleep"),
+            producerArguments: ["30"],
+            consumerExecutable: URL(fileURLWithPath: "/bin/sleep"),
+            consumerArguments: ["30"],
+            timeout: 0.25,
+            gracePeriod: 0.1
+        )
+        #expect(timedOut.timedOut)
+        #expect(Date().timeIntervalSince(start) < 5.0)
     }
 }

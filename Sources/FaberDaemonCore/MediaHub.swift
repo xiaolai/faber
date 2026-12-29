@@ -1,3 +1,4 @@
+import CryptoKit
 import Dispatch
 import FaberProtocol
 import FaberRuntime
@@ -27,6 +28,9 @@ public final class MediaHub: Sendable {
         var shmBytesAvoidedOnSocket: UInt64 = 0
         var socketFallbackFrames: UInt64 = 0
         var pruneInFlight = false
+        var prunePending = false
+        var prunePendingMaxBytes: UInt64?
+        var pruneExecutions = 0
 
         mutating func cancelExpiry(_ token: String) {
             expiryTimers.removeValue(forKey: token)?.cancel()
@@ -41,6 +45,11 @@ public final class MediaHub: Sendable {
         }
     }
     private let state = Mutex(State())
+
+    /// Exposed for unit tests to verify coalesced background prune execution counts.
+    var shmPruneExecutionCount: Int {
+        state.withLock { $0.pruneExecutions }
+    }
 
     /// Exposed for unit tests to verify pending expiry timers are cancelled on detach/attach/stop.
     var pendingExpiryTimerCount: Int {
@@ -269,7 +278,12 @@ public final class MediaHub: Sendable {
         let header = frame.header
         guard header.payloadLen == frame.payload.count else { throw WireCodecError.invalidLength }
         let publishedShmRef: ReviewShmFrameRef?
+        let prePinnedDigest: [UInt8]?
         if let channel = shmChannel, preferShm || frame.payload.count > Self.shmFrameThresholdBytes {
+            // Pin digest before publish so concurrent prune can never evict the blob before stream commit.
+            let candidateDigest = Array(SHA256.hash(data: frame.payload))
+            channel.pin(candidateDigest)
+            prePinnedDigest = candidateDigest
             // Skip fsync + dir sync + `.b3t` for ephemeral `.sampledPreview` frames while retaining
             // full durability and `.b3t` Merkle sidecars for settled/continuous review frames.
             let isSampledPreview = header.captureKind == .sampledPreview
@@ -287,8 +301,10 @@ public final class MediaHub: Sendable {
             )
         } else {
             publishedShmRef = nil
+            prePinnedDigest = nil
         }
         let descriptorFrame = publishedShmRef.flatMap { Self.makeShmDescriptorFrame(from: frame, ref: $0) }
+        var digestsToUnpin: [[UInt8]] = []
         state.withLock { state in
             let previous = state.streams[header.sessionHash]
             let plan = faber_stream_publish_v1(previous != nil, header.generation, header.seq,
@@ -305,14 +321,21 @@ public final class MediaHub: Sendable {
             case 3:
                 keyframe = nil
                 effectiveShmRef = nil
-            default: return
+            default:
+                if let prePinnedDigest { digestsToUnpin.append(prePinnedDigest) }
+                return
             }
-            if let channel = shmChannel {
-                if let newRef = effectiveShmRef, newRef.sha256Bytes != previous?.shmRef?.sha256Bytes {
-                    channel.pin(newRef.sha256Bytes)
+            if shmChannel != nil {
+                if let prePinnedDigest, effectiveShmRef?.sha256Bytes != prePinnedDigest {
+                    digestsToUnpin.append(prePinnedDigest)
+                }
+                if let newRef = effectiveShmRef,
+                   newRef.sha256Bytes != previous?.shmRef?.sha256Bytes,
+                   newRef.sha256Bytes != prePinnedDigest {
+                    shmChannel?.pin(newRef.sha256Bytes)
                 }
                 if let oldRef = previous?.shmRef, oldRef.sha256Bytes != effectiveShmRef?.sha256Bytes {
-                    channel.unpin(oldRef.sha256Bytes)
+                    digestsToUnpin.append(oldRef.sha256Bytes)
                 }
             }
             state.streams[header.sessionHash] = Stream(
@@ -324,6 +347,11 @@ public final class MediaHub: Sendable {
             for subscriber in state.subscriptions.values where subscriber.hash == header.sessionHash {
                 Self.enqueueResolved(subscriber, inlineFrame: frame, shmRef: publishedShmRef,
                                      descriptorFrame: descriptorFrame, state: &state)
+            }
+        }
+        if let channel = shmChannel {
+            for digest in digestsToUnpin {
+                channel.unpin(digest)
             }
         }
     }
@@ -344,40 +372,63 @@ public final class MediaHub: Sendable {
         scheduleShmPrune()
     }
 
-    /// Gently prunes `review-shm` on a background utility queue (coalesced so concurrent calls collapse),
-    /// protecting every digest currently retained by active `MediaHub` streams.
+    /// Gently prunes `review-shm` on a background utility queue (coalescing concurrent calls so
+    /// a request arriving mid-prune triggers one follow-up pass on completion), protecting every
+    /// digest currently retained by active `MediaHub` streams.
     public func scheduleShmPrune(maxBytes: UInt64 = ReviewShmChannel.configuredMaxBytes) {
         guard let channel = shmChannel else { return }
-        let protectedDigests: [[UInt8]]? = state.withLock { state in
-            guard !state.pruneInFlight else { return nil }
+        let startNow: Bool = state.withLock { state in
+            if state.pruneInFlight {
+                state.prunePending = true
+                state.prunePendingMaxBytes = min(state.prunePendingMaxBytes ?? maxBytes, maxBytes)
+                return false
+            }
             state.pruneInFlight = true
-            return state.streams.values.compactMap { $0.shmRef?.sha256Bytes }
+            state.prunePending = false
+            state.prunePendingMaxBytes = nil
+            return true
         }
-        guard let protectedDigests else { return }
+        guard startNow else { return }
         let logsDir = self.logsDirectory
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            defer {
-                self?.state.withLock { $0.pruneInFlight = false }
-            }
-            do {
-                let reclaimed = try channel.prune(maxBytes: maxBytes, protectedDigests: protectedDigests)
-                if reclaimed > 0 {
+            var currentCap = maxBytes
+            while let self {
+                let protectedDigests = self.state.withLock { state in
+                    state.streams.values.compactMap { $0.shmRef?.sha256Bytes }
+                }
+                do {
+                    let reclaimed = try channel.prune(maxBytes: currentCap, protectedDigests: protectedDigests)
+                    if reclaimed > 0 {
+                        FaberErrorLog.log(
+                            level: .info,
+                            source: .daemon,
+                            component: "review.shm.gc",
+                            message: "Pruned \(reclaimed) bytes from review-shm CAS (cap=\(currentCap)).",
+                            directory: logsDir
+                        )
+                    }
+                } catch {
                     FaberErrorLog.log(
-                        level: .info,
+                        level: .warn,
                         source: .daemon,
                         component: "review.shm.gc",
-                        message: "Pruned \(reclaimed) bytes from review-shm CAS (cap=\(maxBytes)).",
+                        message: "review-shm CAS prune failed: \(error.localizedDescription)",
                         directory: logsDir
                     )
                 }
-            } catch {
-                FaberErrorLog.log(
-                    level: .warn,
-                    source: .daemon,
-                    component: "review.shm.gc",
-                    message: "review-shm CAS prune failed: \(error.localizedDescription)",
-                    directory: logsDir
-                )
+                let nextCap: UInt64? = self.state.withLock { state in
+                    state.pruneExecutions += 1
+                    if state.prunePending {
+                        let cap = state.prunePendingMaxBytes ?? maxBytes
+                        state.prunePending = false
+                        state.prunePendingMaxBytes = nil
+                        return cap
+                    }
+                    state.pruneInFlight = false
+                    return nil
+                }
+                guard let nextCap else { break }
+                currentCap = nextCap
             }
         }
     }

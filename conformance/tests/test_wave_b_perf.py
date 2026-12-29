@@ -195,6 +195,16 @@ def test_audit_source_paths_preserves_child_allowlist_and_scopes_guards(tmp_path
     )
     assert not any(f["ruleId"] == "SDK-004" for f in mac_receipt["findings"])
 
+    # Positive control: SDK-004 DOES fire when other_dir itself is included in source_paths.
+    other_receipt = run_unified_audit(
+        target_path=tmp_path,
+        source_paths=[other_dir],
+        skip_surface_coverage=True,
+        platform="macos",
+        static=True,
+    )
+    assert any(f["ruleId"] == "SDK-004" for f in other_receipt["findings"])
+
     # --skip-surface-coverage + --require-full must fail closed.
     with pytest.raises(ValueError, match="skip-surface-coverage"):
         run_unified_audit(

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Anti-Regression Gate #1: verify zero user home-directory drift across test runs.
 
-Snapshots file existence, size, mtime_ns, and SHA-256 across Faber's user directories
-before and after executing a command (default: `swift test`). Fails non-zero if any
-file or directory entry is created, modified, or deleted.
+Snapshots file existence, size, mtime_ns, and inode across Faber's user directories
+before and after executing a command (default: `swift test`). SHA-256 is computed
+only for newly created or metadata-changed files (set `FABER_ZERO_HOME_DRIFT_HASH_ALL=1`
+to hash every file). Fails non-zero if any file or directory entry is created,
+modified, or deleted.
 """
 import errno
 import fcntl

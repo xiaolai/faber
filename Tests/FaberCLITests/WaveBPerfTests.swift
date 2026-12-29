@@ -21,7 +21,7 @@ struct WaveBCheckPerfTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
-    @Test("resolveConformanceBin checks protocol compatibility, honors dev profile, and never trusts target repos")
+    @Test("resolveConformanceBin checks protocol compatibility, honors dev profile, and rejects bare argv[0] and target repos")
     func resolveConformanceBinPrecedenceAndSecurity() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-wb-bin-\(UUID().uuidString)", isDirectory: true)
@@ -46,19 +46,50 @@ struct WaveBCheckPerfTests {
         )
         #expect(resolvedStale != staleEnvBin.standardizedFileURL.path)
 
-        // 3. Untrusted target repo `core/target/release/faber-conformance` is never selected.
+        // 3. Dev profile prefers `faber-conformance-dev` over unsuffixed `faber-conformance`.
+        let fakeLocalBin = root.appendingPathComponent("local-bin", isDirectory: true)
+        let devHelper = fakeLocalBin.appendingPathComponent("faber-conformance-dev")
+        let stableHelper = fakeLocalBin.appendingPathComponent("faber-conformance")
+        try Self.makeFakeConformanceBin(at: devHelper, protocolVersion: CheckCommands.expectedConformanceProtocol)
+        try Self.makeFakeConformanceBin(at: stableHelper, protocolVersion: CheckCommands.expectedConformanceProtocol)
+        let resolvedDev = CheckCommands.resolveConformanceBin(
+            environment: [:],
+            profile: .dev,
+            argv0: nil,
+            executableURL: nil,
+            localBinDirectory: fakeLocalBin
+        )
+        #expect(resolvedDev == devHelper.standardizedFileURL.path)
+
+        // 4. Bare relative argv[0] ("faber") with a helper in cwd AND untrusted repo core/target are rejected.
         let untrustedRepo = root.appendingPathComponent("untrusted-target-repo", isDirectory: true)
+        let cwdHelper = untrustedRepo.appendingPathComponent("faber-conformance")
         let untrustedBin = untrustedRepo.appendingPathComponent("core/target/release/faber-conformance")
+        try Self.makeFakeConformanceBin(at: cwdHelper, protocolVersion: CheckCommands.expectedConformanceProtocol)
         try Self.makeFakeConformanceBin(at: untrustedBin, protocolVersion: CheckCommands.expectedConformanceProtocol)
         let prevCwd = FileManager.default.currentDirectoryPath
         FileManager.default.changeCurrentDirectoryPath(untrustedRepo.path)
         defer { FileManager.default.changeCurrentDirectoryPath(prevCwd) }
-        let resolvedFromCwd = CheckCommands.resolveConformanceBin(environment: [:], profile: .stable)
-        #expect(resolvedFromCwd != untrustedBin.standardizedFileURL.path)
+        let resolvedFromBareArgv = CheckCommands.resolveConformanceBin(
+            environment: [:],
+            profile: .stable,
+            argv0: "faber",
+            executableURL: nil,
+            localBinDirectory: root.appendingPathComponent("empty-local-bin", isDirectory: true)
+        )
+        #expect(resolvedFromBareArgv != cwdHelper.standardizedFileURL.path)
+        #expect(resolvedFromBareArgv != untrustedBin.standardizedFileURL.path)
     }
 
     @Test("CheckCommands batches multiple sourcePaths for the same platform into one static receipt")
     func batchesMultipleSourcePathsPerPlatform() throws {
+        // Require a real protocol-compatible faber-conformance helper rather than relying on test order.
+        let resolved = try #require(
+            CheckCommands.resolveConformanceBin(),
+            "Prebuilt compatible faber-conformance helper required (run cargo build --frozen --manifest-path core/Cargo.toml --bin faber-conformance)."
+        )
+        #expect(CheckCommands.isCompatibleConformanceBin(resolved))
+
         let repo = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-wb-batch-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: repo) }

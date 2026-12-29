@@ -420,10 +420,10 @@ impl CasStore {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
 
-        // Fast dedup path: verify canonical SHA-256 content (never trust length alone),
-        // quarantine corrupt blobs for atomic replacement, refresh LRU recency, and
-        // fsync blob + parent dir when promoting from ephemeral -> durable.
+        // Fast dedup path guarded by the store lock so concurrent `prune` cannot delete
+        // the blob or a reused `.b3t` sidecar between verification and return.
         if target.exists() {
+            let _guard = self.pins.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(promoted) = self.verify_and_promote_existing(
                 &target,
                 &expected_sha,
@@ -466,8 +466,7 @@ impl CasStore {
         let digest_matches = true;
         let b3t_flag = u64::from(write_b3t);
         let decision = cas_publish_state(1, u64::from(fsync_ok), u64::from(digest_matches), 0, 0, b3t_flag);
-
-        let state = match decision {
+        match decision {
             0 => {
                 let _ = fs::remove_file(&stage_path);
                 return Err(CasError::Unstaged);
@@ -484,10 +483,6 @@ impl CasStore {
                 let _ = fs::rename(&stage_path, q);
                 return Err(CasError::DigestMismatch);
             }
-            3 => {
-                let _ = fs::remove_file(&stage_path);
-                CasPublishState::DedupAlreadyImmutable
-            }
             4 => {
                 let q = self
                     .root
@@ -496,21 +491,138 @@ impl CasStore {
                 let _ = fs::rename(&stage_path, q);
                 return Err(CasError::IdentityCollision);
             }
-            _ => {
-                // Seal staged file read-only before publishing so `SealedSlab::open_immutable`
-                // verifies immutability and accidental in-process writes cannot truncate mapped slabs.
-                let mut perms = fs::metadata(&stage_path)?.permissions();
-                perms.set_readonly(true);
-                fs::set_permissions(&stage_path, perms)?;
+            _ => {}
+        }
 
-                // Hardlink publish preserves immutability; verify SHA-256 on collision and
-                // quarantine/replace corrupted bytes atomically.
-                let pub_state = match fs::hard_link(&stage_path, &target) {
-                    Ok(()) => {
+        // Stage optional `.b3t` outside the store lock, then acquire the lock strictly for
+        // the commit / collision-verify / rename critical section.
+        let staged_b3t: Option<(PathBuf, PathBuf)> = if write_b3t {
+            let bp = self.b3t_path(&expected_sha);
+            if let Some(parent) = bp.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let tree = B3tMerkleTree::build(bytes);
+            let encoded = tree.to_bytes();
+            let tmp_b3t = self
+                .root
+                .join("staging")
+                .join(format!("{}-{}-{seq}.b3t.tmp", std::process::id(), nanos));
+            let mut bf = File::create(&tmp_b3t)?;
+            bf.write_all(&encoded)?;
+            bf.sync_all()?;
+            drop(bf);
+            let mut bperms = fs::metadata(&tmp_b3t)?.permissions();
+            bperms.set_readonly(true);
+            fs::set_permissions(&tmp_b3t, bperms)?;
+            Some((tmp_b3t, bp))
+        } else {
+            None
+        };
+
+        let commit_b3t = |staged: Option<(PathBuf, PathBuf)>| -> Result<Option<PathBuf>, CasError> {
+            match staged {
+                Some((tmp_b3t, bp)) => {
+                    if bp.exists() {
+                        let _ = fs::remove_file(&tmp_b3t);
+                        if durable {
+                            sync_file_and_parent(&bp)?;
+                        }
+                        Ok(Some(bp))
+                    } else {
+                        if let Err(err) = fs::rename(&tmp_b3t, &bp) {
+                            let _ = fs::remove_file(&tmp_b3t);
+                            return Err(CasError::Io(err));
+                        }
+                        if durable {
+                            if let Some(parent) = bp.parent() {
+                                let dir = File::open(parent)?;
+                                dir.sync_all()?;
+                            }
+                        }
+                        Ok(Some(bp))
+                    }
+                }
+                None => Ok(None),
+            }
+        };
+
+        let state = {
+            let _guard = self.pins.lock().unwrap_or_else(|p| p.into_inner());
+            if target.exists() {
+                let existing = match fs::read(&target) {
+                    Ok(data) => Some(data),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => {
                         let _ = fs::remove_file(&stage_path);
+                        if let Some((tmp_b3t, _)) = &staged_b3t {
+                            let _ = fs::remove_file(tmp_b3t);
+                        }
+                        return Err(CasError::Io(e));
+                    }
+                };
+                if let Some(existing_bytes) = existing {
+                    if sha256_bytes(&existing_bytes) == expected_sha {
+                        let _ = fs::remove_file(&stage_path);
+                        touch_file_now(&target);
+                        if durable {
+                            if let Err(err) = sync_file_and_parent(&target) {
+                                if let Some((tmp_b3t, _)) = &staged_b3t {
+                                    let _ = fs::remove_file(tmp_b3t);
+                                }
+                                return Err(err);
+                            }
+                        }
+                        let b3t_path = commit_b3t(staged_b3t)?;
+                        return Ok(PublishResult {
+                            sha256: expected_sha,
+                            state: CasPublishState::DedupAlreadyImmutable,
+                            object_path: target,
+                            b3t_path,
+                            total_bytes: bytes.len() as u64,
+                        });
+                    }
+                    let hex_id = hex::encode(expected_sha);
+                    self.quarantine_corrupt_target(&target, &hex_id, nanos, seq)?;
+                }
+            }
+
+            // Seal staged file read-only before publishing so `SealedSlab::open_immutable`
+            // verifies immutability and accidental in-process writes cannot truncate mapped slabs.
+            let mut perms = fs::metadata(&stage_path)?.permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(&stage_path, perms)?;
+
+            // Hardlink publish preserves immutability; verify SHA-256 on collision and
+            // quarantine/replace corrupted bytes atomically.
+            let pub_state = match fs::hard_link(&stage_path, &target) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&stage_path);
+                    CasPublishState::PublishImmutable
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let existing = fs::read(&target)?;
+                    if sha256_bytes(&existing) == expected_sha {
+                        let _ = fs::remove_file(&stage_path);
+                        touch_file_now(&target);
+                        if durable {
+                            sync_file_and_parent(&target)?;
+                        }
+                        CasPublishState::DedupAlreadyImmutable
+                    } else {
+                        let hex_id = hex::encode(expected_sha);
+                        self.quarantine_corrupt_target(&target, &hex_id, nanos, seq)?;
+                        if let Err(re) = fs::rename(&stage_path, &target) {
+                            let _ = fs::remove_file(&stage_path);
+                            if let Some((tmp_b3t, _)) = &staged_b3t {
+                                let _ = fs::remove_file(tmp_b3t);
+                            }
+                            return Err(CasError::Io(re));
+                        }
                         CasPublishState::PublishImmutable
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                    if target.exists() {
                         let existing = fs::read(&target)?;
                         if sha256_bytes(&existing) == expected_sha {
                             let _ = fs::remove_file(&stage_path);
@@ -524,74 +636,52 @@ impl CasStore {
                             self.quarantine_corrupt_target(&target, &hex_id, nanos, seq)?;
                             if let Err(re) = fs::rename(&stage_path, &target) {
                                 let _ = fs::remove_file(&stage_path);
+                                if let Some((tmp_b3t, _)) = &staged_b3t {
+                                    let _ = fs::remove_file(tmp_b3t);
+                                }
                                 return Err(CasError::Io(re));
                             }
                             CasPublishState::PublishImmutable
                         }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
-                        if target.exists() {
-                            let existing = fs::read(&target)?;
-                            if sha256_bytes(&existing) == expected_sha {
-                                let _ = fs::remove_file(&stage_path);
-                                touch_file_now(&target);
-                                if durable {
-                                    sync_file_and_parent(&target)?;
-                                }
-                                CasPublishState::DedupAlreadyImmutable
-                            } else {
-                                let hex_id = hex::encode(expected_sha);
-                                self.quarantine_corrupt_target(&target, &hex_id, nanos, seq)?;
-                                if let Err(re) = fs::rename(&stage_path, &target) {
-                                    let _ = fs::remove_file(&stage_path);
-                                    return Err(CasError::Io(re));
-                                }
-                                CasPublishState::PublishImmutable
+                    } else {
+                        if let Err(re) = fs::rename(&stage_path, &target) {
+                            let _ = fs::remove_file(&stage_path);
+                            if let Some((tmp_b3t, _)) = &staged_b3t {
+                                let _ = fs::remove_file(tmp_b3t);
                             }
-                        } else {
-                            if let Err(re) = fs::rename(&stage_path, &target) {
-                                let _ = fs::remove_file(&stage_path);
-                                return Err(CasError::Io(re));
-                            }
-                            CasPublishState::PublishImmutable
+                            return Err(CasError::Io(re));
                         }
-                    }
-                    Err(e) => {
-                        let _ = fs::remove_file(&stage_path);
-                        return Err(CasError::Io(e));
-                    }
-                };
-                if durable {
-                    if let Some(parent) = target.parent() {
-                        let dir = File::open(parent)?;
-                        dir.sync_all()?;
+                        CasPublishState::PublishImmutable
                     }
                 }
-                pub_state
-            }
-        };
-
-        let b3t_path = if write_b3t {
-            let bp = self.b3t_path(&expected_sha);
-            if bp.exists() {
-                if durable {
-                    sync_file_and_parent(&bp)?;
+                Err(e) => {
+                    let _ = fs::remove_file(&stage_path);
+                    if let Some((tmp_b3t, _)) = &staged_b3t {
+                        let _ = fs::remove_file(tmp_b3t);
+                    }
+                    return Err(CasError::Io(e));
                 }
-                Some(bp)
-            } else {
-                Some(self.write_b3t_sidecar(&expected_sha, bytes, seq, nanos)?)
+            };
+            if durable {
+                if let Some(parent) = target.parent() {
+                    let dir = File::open(parent)?;
+                    dir.sync_all()?;
+                }
             }
-        } else {
-            None
+            let b3t_path = commit_b3t(staged_b3t)?;
+            return Ok(PublishResult {
+                sha256: expected_sha,
+                state: pub_state,
+                object_path: target,
+                b3t_path,
+                total_bytes: bytes.len() as u64,
+            });
         };
-
-        Ok(PublishResult {
-            sha256: expected_sha,
-            state,
-            object_path: target,
-            b3t_path,
-            total_bytes: bytes.len() as u64,
-        })
+        #[allow(unreachable_code)]
+        {
+            let _ = state;
+            unreachable!()
+        }
     }
 
     /// Prunes oldest unpinned `sha256/*` blobs (plus matching `b3t/*.b3t` sidecars and aged
@@ -680,7 +770,9 @@ impl CasStore {
         let mut reclaimed_bytes = 0u64;
 
         // Clean up aged orphan `.b3t` sidecars whose canonical blob is still absent on disk
-        // after a grace window, avoiding races with concurrent frame publishes.
+        // after a grace window, holding the store lock across the final pin/existence re-check
+        // and unlink so concurrent publishes can never lose a reused sidecar.
+        let protected_set: HashSet<String> = protected.iter().map(hex::encode).collect();
         let now = SystemTime::now();
         let b3t_root = self.root.join("b3t");
         if b3t_root.is_dir() {
@@ -710,12 +802,25 @@ impl CasStore {
                     if age < ORPHAN_B3T_GRACE {
                         continue;
                     }
-                    // Re-check directly on disk immediately before unlink.
-                    if self.object_path_for_hex(hex_id).exists() {
-                        continue;
-                    }
                     let size = meta.len();
-                    if remove_readonly_file(&entry.path()).is_ok() {
+                    let Ok(digest_vec) = hex::decode(hex_id) else {
+                        continue;
+                    };
+                    let Ok(digest_arr): Result<[u8; 32], _> = digest_vec.try_into() else {
+                        continue;
+                    };
+                    let removed = {
+                        let pins_guard = self.pins.lock().unwrap_or_else(|p| p.into_inner());
+                        if pins_guard.contains_key(&digest_arr)
+                            || protected_set.contains(hex_id)
+                            || self.object_path_for_hex(hex_id).exists()
+                        {
+                            false
+                        } else {
+                            remove_readonly_file(&entry.path()).is_ok()
+                        }
+                    };
+                    if removed {
                         removed_b3t += 1;
                         reclaimed_bytes = reclaimed_bytes.saturating_add(size);
                     }
@@ -737,17 +842,34 @@ impl CasStore {
                 if entry.pinned {
                     continue;
                 }
-                if remove_readonly_file(&entry.blob_path).is_ok() {
+                let Ok(digest_vec) = hex::decode(&entry.hex_id) else {
+                    continue;
+                };
+                let Ok(digest_arr): Result<[u8; 32], _> = digest_vec.try_into() else {
+                    continue;
+                };
+                let (blob_removed, b3t_removed) = {
+                    let pins_guard = self.pins.lock().unwrap_or_else(|p| p.into_inner());
+                    if pins_guard.contains_key(&digest_arr) || protected_set.contains(&entry.hex_id) {
+                        (false, false)
+                    } else {
+                        let b_ok = remove_readonly_file(&entry.blob_path).is_ok();
+                        let s_ok = entry
+                            .b3t_path
+                            .as_ref()
+                            .is_some_and(|bp| remove_readonly_file(bp).is_ok());
+                        (b_ok, s_ok)
+                    }
+                };
+                if blob_removed {
                     removed_blobs += 1;
                     reclaimed_bytes = reclaimed_bytes.saturating_add(entry.blob_bytes);
                     total_bytes = total_bytes.saturating_sub(entry.blob_bytes);
                 }
-                if let Some(ref bp) = entry.b3t_path {
-                    if remove_readonly_file(bp).is_ok() {
-                        removed_b3t += 1;
-                        reclaimed_bytes = reclaimed_bytes.saturating_add(entry.b3t_bytes);
-                        total_bytes = total_bytes.saturating_sub(entry.b3t_bytes);
-                    }
+                if b3t_removed {
+                    removed_b3t += 1;
+                    reclaimed_bytes = reclaimed_bytes.saturating_add(entry.b3t_bytes);
+                    total_bytes = total_bytes.saturating_sub(entry.b3t_bytes);
                 }
             }
         }

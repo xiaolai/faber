@@ -315,6 +315,76 @@ mod tests {
     }
 
     #[test]
+    fn cas_concurrent_pin_vs_prune_and_republish_vs_orphan_b3t() {
+        let dir = temp_dir("concurrent-gc");
+        let cas = CasStore::open(&dir).unwrap();
+        let data = vec![0x7Au8; 4096];
+        let sha = sha256_bytes(&data);
+
+        // Seed an aged orphan `.b3t` sidecar matching `data` while another thread continuously
+        // republishes and pins `data` and a GC thread runs prune(0) concurrently.
+        let orphan_bp = cas.b3t_path(&sha);
+        std::fs::create_dir_all(orphan_bp.parent().unwrap()).unwrap();
+        std::fs::write(&orphan_bp, B3tMerkleTree::build(&data).to_bytes()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let c_path = CString::new(orphan_bp.as_os_str().as_bytes()).unwrap();
+            let old_ts = libc::timespec {
+                tv_sec: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as libc::time_t
+                    - 120,
+                tv_nsec: 0,
+            };
+            let times = [old_ts, old_ts];
+            unsafe {
+                assert_eq!(libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0), 0);
+            }
+        }
+
+        // First pin + publish must preserve both the canonical blob and its reused `.b3t` sidecar.
+        cas.pin(&sha);
+        let res = cas.publish_bytes(&data, true).unwrap();
+        assert_eq!(res.sha256, sha);
+        assert!(cas.object_path(&sha).exists());
+        assert!(cas.b3t_path(&sha).exists());
+
+        let cas_pub = cas.clone();
+        let cas_gc = cas.clone();
+        let data_pub = data.clone();
+        std::thread::scope(|s| {
+            let pub_h = s.spawn(move || {
+                for _ in 0..80 {
+                    cas_pub.pin(&sha);
+                    let r = cas_pub.publish_bytes(&data_pub, true).unwrap();
+                    assert!(cas_pub.object_path(&r.sha256).exists(), "pinned blob vanished under GC");
+                    assert!(cas_pub.b3t_path(&r.sha256).exists(), "reused .b3t vanished under GC");
+                    cas_pub.unpin(&sha);
+                }
+            });
+            let gc_h = s.spawn(move || {
+                for _ in 0..80 {
+                    let _ = cas_gc.prune(0);
+                }
+            });
+            pub_h.join().unwrap();
+            gc_h.join().unwrap();
+        });
+
+        // Outer pin is still held, so blob and `.b3t` must remain intact.
+        assert!(cas.object_path(&sha).exists());
+        assert!(cas.b3t_path(&sha).exists());
+        cas.unpin(&sha);
+        let final_stats = cas.prune(0).unwrap();
+        assert_eq!(final_stats.remaining_bytes, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn spsc_ring_concurrent_split_zero_torn_zero_spurious_topology_error() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let mut ring = SpscRing::new();
