@@ -21,7 +21,7 @@ Faber is an app-agnostic UI quality, HIG compliance, icon smith, and visual veri
    Reports `coverageStatus` (`STATIC_AND_ASSETS_PARTIAL`, `STATIC_ONLY_PARTIAL`, or `FULL`), `unmeasuredTiers`, and `suppressionSummary` (`faber-allow` / allowlist budget). Never fakes `PASS` when runtime/native tiers are unmeasured.
 3. **Capture & inspect multi-state visual matrix** (screenshots + perceptual diff + Founder review):
    ```bash
-   faber matrix [dir] --json
+   faber matrix --manifest <dir>/faber.yaml --json
    ```
 
 ## Command Reference Table

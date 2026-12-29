@@ -162,7 +162,8 @@ extension DaemonRouter {
     private struct AuditOptions: Decodable {
         let targetPath, session, snapshot, baseline: String?
         let platform: FaberPlatform?
-        let `static`, live, rubric, strict, includeInferred, changedOnly: Bool?
+        let `static`, live, rubric, strict, includeInferred, changedOnly, requireFull: Bool?
+        let maxSuppressions: Int?
     }
 
     private struct Evidence {
@@ -212,12 +213,16 @@ extension DaemonRouter {
                 platform: platform, findings: [], skipReason: "UNSETTLED_FRAME"
             ))
         }
+        if let maxSuppressions = request.maxSuppressions, maxSuppressions < 0 {
+            throw JSONRPCError.invalid("maxSuppressions must be a non-negative integer.")
+        }
         let options = try UnifiedAuditOptions(
             targetPath: useStatic ? file(request.targetPath) : request.targetPath.map(file) ?? capture?.projectRoot,
             inspectJSONURL: capture?.treeURL, imageURL: capture?.cleanURL, platform: platform.specPlatformID,
             staticAudit: useStatic, liveAudit: useLive, rubricAudit: useRubric,
             strict: request.strict ?? false, includeInferred: request.includeInferred ?? false,
-            changedOnly: request.changedOnly ?? false, baselineURL: request.baseline.map(file)
+            changedOnly: request.changedOnly ?? false, baselineURL: request.baseline.map(file),
+            maxSuppressions: request.maxSuppressions, requireFull: request.requireFull ?? false
         )
         let report = try UnifiedAuditBridge().run(options: options)
         // Only attach references that the matching observation actually owns.

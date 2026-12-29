@@ -60,9 +60,9 @@
     "sha256": "a2fe9a807d55c535c8524f6e615c8c6fcf144771adde2560896b0459cfabad51"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
-    "reason": "CLI parser and orchestrator for faber check combining static audit, asset_gate.py, suppression ratchet, and Wave 2 native hook (#3524).",
+    "reason": "CLI parser and orchestrator for faber check with repo-relative suppression deduplication, honest post-execution coverageStatus/unmeasuredTiers, asset_gate.py, and Wave 2 native hook (#3524).",
     "role": "adapter",
-    "sha256": "06dcc7d98b9f6c1960d87bd52d272a13406c6d85029e43a4d16f7ebebee028b4"
+    "sha256": "af7759f86fc4a035056bbfbaabe7a8188fe52ede5418e951f848a473b17ef602"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524).",
@@ -105,9 +105,9 @@
     "sha256": "d4795a7a86aff608cd66b05659acbcb01866a402134ffe03131f7846ce4967d3"
   },
   "Sources/FaberCLI/HIGCommands.swift": {
-    "reason": "Collects measurements, threads --max-suppressions/--require-full, emits partial-coverage warnings, and shares platform discovery (#3524).",
+    "reason": "Collects measurements, threads maxSuppressions/requireFull (incl. daemon RPC, Linux desktop, and fast mode), aggregates repo-relative suppressions across multi-dir scans, and shares platform discovery (#3524).",
     "role": "adapter",
-    "sha256": "4be460e7147307b15df097cf1ad642ac29b03a95bea6d4fa85c1cafbf17011a5"
+    "sha256": "c2f7308b5cbce022cc063e9f16c9de07cfd1c1a66a8b2bf6c67f8d855e13390b"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -240,7 +240,7 @@
     "sha256": "91099ea1b9a9532a45a017f336922a8087df68ae3663f32850850b766c62a129"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
-    "reason": "Legacy read-only routes CLI adapter emitting [DEPRECATED \u2014 use faber.yaml] stderr notice (#3524).",
+    "reason": "Legacy routes CLI adapter emitting [DEPRECATED \u2014 use faber.yaml] stderr notice; list/validate are read-only while init writes manifests (with --force overwrite) (#3524).",
     "role": "adapter",
     "sha256": "a62f737dfac844f853ae99fb71eb931c69b4c995862cb1900e2c239ace9e7877"
   },
@@ -335,9 +335,9 @@
     "sha256": "5b1545f8df09dcfa88f2bacce8cdedea6bb6812ac606758f20bda74360ae3d3e"
   },
   "Sources/FaberConformance/InProcessStaticAuditor.swift": {
-    "reason": "Collects native syntax and image observations, decodes typed findings and applies Rust desktop scope, skip, grading and strict exit decisions.",
+    "reason": "In-process static/asset and Linux desktop auditor reporting honest coverageStatus, unmeasuredTiers, and suppressionBudget (#3524).",
     "role": "adapter",
-    "sha256": "dc4943ed1a83f770e23b782955194f6242841a3ca7ecd78771464bcd11952543"
+    "sha256": "9e9ecf41483c0768b63c250e2f6a1532ee1b2a99c717af009d1a4290cea190c0"
   },
   "Sources/FaberConformance/ProjectAuditPolicy.swift": {
     "reason": "Finds native lock and project files, decodes rules and applies Rust source, era and binding decisions.",
@@ -450,9 +450,9 @@
     "sha256": "1b4a6b556e1161325ccda531305af2c79c4ed5a26ddcad604c91f6040fabe67f"
   },
   "Sources/FaberDaemonCore/AnalysisRPC.swift": {
-    "reason": "Converts RPC inputs, image measurements and artifact metadata. Rust selects audit scope, snapshot identity, visual region bounds and catalog pagination.",
+    "reason": "Daemon RPC adapter forwarding maxSuppressions and requireFull into UnifiedAuditOptions (#3524).",
     "role": "adapter",
-    "sha256": "860d35c9e265274e367f5e48b1c5d7c272f0132668427f959ec33a6b787b4e50"
+    "sha256": "629b6beb85589c468d41c0254f67b4d15cd20c23545af1d6fca994fe0d324c88"
   },
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
@@ -1405,9 +1405,9 @@
     "sha256": "97ffb089fa0480af4d620257955db2f486a39051fd3b01d796567a8573ff507c"
   },
   "Sources/FaberProtocol/FaberManifest.swift": {
-    "reason": "Codable project records including additive optional Target.serve loopback hook and file reads; Rust validates manifest rules and serve safety invariants. Strict schema/manifest decoding and Rust validation delegation; rejects NUL bytes in Target.launchArgs (#3478).",
+    "reason": "Strict Codable project manifest schema including optional audit.max_suppressions/maxSuppressions budget configuration (#3524).",
     "role": "contract",
-    "sha256": "74867514b0819130fbbff239a658130a62b118ae92385778e83ed2d35d48b682"
+    "sha256": "810441ef55f9e7a05fee9d571e19fcba728284253c4b777c3f98dd34ea1db4a5"
   },
   "Sources/FaberProtocol/FaberManifestResilient.swift": {
     "reason": "Partial-load manifest adapter that isolates invalid optional platform sections (e.g. incomplete Linux toolkit pair) while preserving fail-closed strict FaberManifest.load for gates.",
@@ -2195,9 +2195,9 @@
     "sha256": "a943472e8ca8af4ce6819b2875741b8c4b854c586618896cb88d3bf3962a76bc"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Translates C# syntax facts and project-declared token_prefixes to shared analyzer policy and diagnostics (#3524).",
+    "reason": "Translates C# syntax facts and callee-scoped project token_prefixes to shared analyzer policy and diagnostics (#3524).",
     "role": "adapter",
-    "sha256": "14eef1d08d057eeca3083c9de76da762f65c521f93d29b5ae0ffe42afc808c41"
+    "sha256": "483d16b2f5ee862c895d923ad5d0b7a7c3ef1663d67920560b46a6cb36cfcca8"
   },
   "conformance/analyzers/kotlin_ast.py": {
     "reason": "Native Kotlin syntax matching, diagnostic spans, and project-declared token_prefixes for shared Compose checks (#3524).",
@@ -2205,9 +2205,9 @@
     "sha256": "288838a619476efaf0018bcc9ec2b579570ef21d0472aa83664c7798db0c1b26"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Extracts Rust/GTK syntax facts and project-declared token_prefixes for core toolkit and source rules (#3524).",
+    "reason": "Extracts Rust/GTK syntax facts (incl. embedded CSS) and project-declared token_prefixes for core toolkit and source rules (#3524).",
     "role": "adapter",
-    "sha256": "5d1adcddb5305f81de7a73f5f48e248a1dc8b6a03509ff2d59018bad82bb5ef5"
+    "sha256": "1f35dda080b2641b2dcf6ccd609db668e0ac9bcf89f9f2f188f05f45634b4701"
   },
   "conformance/analyzers/swift_ast.py": {
     "reason": "Extracts Swift syntax, literals, call sites, sidebar-List chains, and project-declared token_prefixes for core source checks (#3524).",
@@ -2235,9 +2235,9 @@
     "sha256": "11cd844def37b8ce04ca0b1e1aad7484c1477627cf2553cac45e8e17526d7d84"
   },
   "conformance/audit.py": {
-    "reason": "Collects findings, coverageStatus, unmeasuredTiers, suppressionBudget, and formats Rust occurrence pairing, baseline, provenance, and severity decisions (#3524).",
+    "reason": "Collects findings, post-execution coverageStatus/unmeasuredTiers/coverage, faber.yaml suppressionBudget (incl. live-only), and formats Rust occurrence pairing, baseline, provenance, and severity decisions (#3524).",
     "role": "adapter",
-    "sha256": "fdbbdbabd967d70f2ac33e7d7fdc2f74bc0fe6ac0f5b7551fb71599d44483247"
+    "sha256": "1ee1994576a2ad82f6756f24e4acf4c62a95b5ba97ac7314f1aeec8fab5e6fe1"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

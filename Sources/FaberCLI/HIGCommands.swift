@@ -66,8 +66,52 @@ extension OrthogonalCommands {
                 guard let paths = target.sourcePaths, !paths.isEmpty else {
                     throw CLIError.usage("Declare sourcePaths for Linux desktop target '\(targetId)'.")
                 }
-                let receipt = try InProcessStaticAuditor().auditLinuxDesktop(
+                var receipt = try InProcessStaticAuditor().auditLinuxDesktop(
                     at: baseDir, targetId: targetId, desktop: desktop, sourcePaths: paths, strict: command.strict
+                )
+                let desktopStatus = receipt.coverageStatus ?? (receipt.summary.filesScanned > 0 ? "STATIC_ONLY_PARTIAL" : "UNMEASURED")
+                let desktopUnmeasured = receipt.unmeasuredTiers ?? (receipt.summary.filesScanned > 0 ? ["assets", "runtime"] : ["assets", "runtime", "static"])
+                var desktopFindings = receipt.findings
+                var desktopVerdict = receipt.verdict
+                var desktopExit = receipt.exitCode
+                if command.requireFull && desktopStatus != "FULL" {
+                    desktopFindings.append(UnifiedAuditFinding(
+                        ruleId: "AUD-INCOMPLETE-COVERAGE",
+                        source: "audit",
+                        tier: "runtime",
+                        severity: "error",
+                        confidence: "measured",
+                        message: "Incomplete audit coverage (\(desktopStatus)); unmeasured tiers: \(desktopUnmeasured.joined(separator: ", ")).",
+                        nativeFix: "Run both static and live audits (or use `faber check`) for full coverage."
+                    ))
+                    desktopVerdict = .fail
+                    desktopExit = 1
+                }
+                let desktopMeasured = desktopFindings.filter { $0.confidence == "measured" }.count
+                receipt = UnifiedAuditReceipt(
+                    verdict: desktopVerdict,
+                    exitCode: desktopExit,
+                    platform: receipt.platform,
+                    strict: receipt.strict,
+                    modes: receipt.modes,
+                    coverageStatus: desktopStatus,
+                    unmeasuredTiers: desktopUnmeasured,
+                    coverage: receipt.coverage,
+                    suppressionBudget: .init(inlineCount: 0, allowlistCount: 0, totalSuppressed: 0, maxAllowed: command.maxSuppressions, exceeded: false, byRule: [:]),
+                    summary: .init(
+                        totalFindings: desktopFindings.count,
+                        measuredCount: desktopMeasured,
+                        inferredCount: receipt.summary.inferredCount,
+                        advisoryCount: receipt.summary.advisoryCount,
+                        suppressedCount: 0,
+                        filesScanned: receipt.summary.filesScanned,
+                        elementsInspected: 0
+                    ),
+                    findings: desktopFindings,
+                    reason: receipt.reason,
+                    targetId: receipt.targetId,
+                    desktop: receipt.desktop,
+                    sourceEvidence: receipt.sourceEvidence
                 )
                 let messages = receipt.findings.map { "\($0.path):\($0.line) \($0.message)" }
                 let lines = ["\(targetId) \(receipt.verdict.rawValue) (\(receipt.summary.filesScanned) files)", receipt.reason ?? ""]
@@ -95,14 +139,14 @@ extension OrthogonalCommands {
         }
 
         // Fast in-process static audit path ONLY when explicitly requested via `mode: "fast"`
-        // and no pinned project rule pack, live/rubric mode, or git/baseline filters apply.
+        // and no pinned project rule pack, suppression cap, live/rubric mode, or git/baseline filters apply.
         if command.mode == "fast" && command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence
-            && !command.changedOnly && command.baseline == nil,
+            && !command.changedOnly && command.baseline == nil && command.maxSuppressions == nil,
            let baseDir = resolvedBaseDir,
            let platform = FaberPlatform(rawValue: command.platform.lowercased() == "harmonyos" ? "harmony" : command.platform.lowercased()),
            InProcessStaticAuditor.isEligibleForUnpinnedStaticAudit(target: baseDir, platform: platform) {
             let inProc = try InProcessStaticAuditor().auditProject(at: baseDir, platform: platform)
-            let unifiedFindings: [UnifiedAuditFinding] = inProc.receipt.findings.map { item in
+            var unifiedFindings: [UnifiedAuditFinding] = inProc.receipt.findings.map { item in
                 UnifiedAuditFinding(
                     ruleId: item.ruleId,
                     legacyAlias: item.legacyAlias,
@@ -119,6 +163,33 @@ extension OrthogonalCommands {
                     nativeFix: item.nativeFix
                 )
             }
+            let staticExecuted = inProc.sourceFilesScanned > 0
+            let assetsMeasured = inProc.assetFilesScanned > 0
+            var unmeasured = ["runtime"]
+            if !staticExecuted { unmeasured.append("static") }
+            if !assetsMeasured { unmeasured.append("assets") }
+            unmeasured.sort()
+            let covStatus: String
+            if staticExecuted && assetsMeasured {
+                covStatus = "STATIC_AND_ASSETS_PARTIAL"
+            } else if staticExecuted {
+                covStatus = "STATIC_ONLY_PARTIAL"
+            } else if assetsMeasured {
+                covStatus = "ASSETS_ONLY_PARTIAL"
+            } else {
+                covStatus = "UNMEASURED"
+            }
+            if command.requireFull && covStatus != "FULL" {
+                unifiedFindings.append(UnifiedAuditFinding(
+                    ruleId: "AUD-INCOMPLETE-COVERAGE",
+                    source: "audit",
+                    tier: "runtime",
+                    severity: "error",
+                    confidence: "measured",
+                    message: "Incomplete audit coverage (\(covStatus)); unmeasured tiers: \(unmeasured.joined(separator: ", ")).",
+                    nativeFix: "Run both static and live audits (or use `faber check`) for full coverage."
+                ))
+            }
             let measured = unifiedFindings.filter { $0.confidence == "measured" }.count
             let inferred = unifiedFindings.filter { $0.confidence == "inferred" }.count
             let advisory = unifiedFindings.filter { $0.confidence == "advisory" }.count
@@ -131,6 +202,8 @@ extension OrthogonalCommands {
                 platform: platform.rawValue,
                 strict: command.strict,
                 modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
+                coverageStatus: covStatus,
+                unmeasuredTiers: unmeasured,
                 summary: .init(
                     totalFindings: unifiedFindings.count,
                     measuredCount: measured,
@@ -141,13 +214,13 @@ extension OrthogonalCommands {
                     elementsInspected: 0
                 ),
                 findings: unifiedFindings,
-                reason: "In-process static + asset audit (zero subprocess spawn)."
+                reason: "In-process static + asset audit (zero subprocess spawn; runtime unmeasured)."
             )
             return emit(
                 receipt,
                 exit: Int32(exitCode),
                 json: command.json,
-                plain: "\(verdict.rawValue) exit \(exitCode) (\(inProc.sourceFilesScanned) source, \(inProc.assetFilesScanned) asset files, in-process)"
+                plain: "\(verdict.rawValue) exit \(exitCode) (\(inProc.sourceFilesScanned) source, \(inProc.assetFilesScanned) asset files, in-process, \(covStatus))"
             )
         }
 
@@ -172,6 +245,8 @@ extension OrthogonalCommands {
             ]
             if let resolvedStaticDir { params["targetPath"] = resolvedStaticDir }
             if let baseline = command.baseline { params["baseline"] = URL(fileURLWithPath: baseline).path }
+            if let maxSuppressions = command.maxSuppressions { params["maxSuppressions"] = maxSuppressions }
+            if command.requireFull { params["requireFull"] = true }
             if command.liveAudit || (command.rubric && command.targetId != nil) {
                 let targetHint = command.targetId ?? command.platform
                 if let resolved = try? resolveDaemonSession(targetOrSession: targetHint) {
@@ -459,6 +534,10 @@ extension OrthogonalCommands {
             let item: StaticPlatformTarget
             var findings: [[String: Any]]
             var repoRelPaths: [String]
+            var suppressed: [[String: Any]]
+            var totalFilesScanned: Int
+            var anyStaticExecuted: Bool
+            var resolvedMaxAllowed: Int?
             var hadFail: Bool
             var hadInfra: Bool
             var hadError: Bool
@@ -479,6 +558,11 @@ extension OrthogonalCommands {
             var mergedFindings: [[String: Any]] = []
             var mergedRelPaths: [String] = []
             var scannedFilePaths = Set<String>()
+            var mergedSuppressed: [[String: Any]] = []
+            var seenSuppressedKeys = Set<String>()
+            var totalFilesScanned = 0
+            var anyStaticExecuted = false
+            var resolvedMaxAllowed = command.maxSuppressions
             var hadFail = false
             var hadInfra = false
             var hadError = false
@@ -524,10 +608,44 @@ extension OrthogonalCommands {
                     "findings": [] as [Any],
                 ]
                 lastObj = obj
+                if let summary = obj["summary"] as? [String: Any],
+                   let fsCount = summary["filesScanned"] as? Int {
+                    totalFilesScanned += fsCount
+                    if output.exitCode != 3 && fsCount > 0 {
+                        let unm = obj["unmeasuredTiers"] as? [String] ?? []
+                        if !unm.contains("static") {
+                            anyStaticExecuted = true
+                        }
+                    }
+                }
+                if resolvedMaxAllowed == nil,
+                   let budget = obj["suppressionBudget"] as? [String: Any],
+                   let maxA = budget["maxAllowed"] as? Int {
+                    resolvedMaxAllowed = maxA
+                }
+                if let sups = obj["suppressed"] as? [[String: Any]] {
+                    for var sup in sups {
+                        let rawPath = (sup["path"] as? String) ?? ""
+                        let relPath = repoRelativeFindingPath(rawPath, dir: dir, baseDir: baseDir)
+                        sup["path"] = relPath
+                        let line = (sup["line"] as? Int) ?? 0
+                        let ruleId = (sup["ruleId"] as? String) ?? ""
+                        let reason = (sup["reason"] as? String) ?? ""
+                        let key = "\(relPath)|\(line)|\(ruleId)|\(reason)"
+                        if seenSuppressedKeys.insert(key).inserted {
+                            mergedSuppressed.append(sup)
+                        }
+                    }
+                }
                 if let fs = obj["findings"] as? [[String: Any]] {
                     // Only deduplicate overlapping files across distinct `dirs`; preserve exact multiplicity within one scan.
                     var currentDirPaths = Set<String>()
                     for var f in fs {
+                        let ruleId = (f["ruleId"] as? String) ?? ""
+                        // Re-evaluate aggregate suppression budget & coverage across all dirs of this platform.
+                        if (ruleId == "AUD-SUPPRESSION-BUDGET" || ruleId == "AUD-INCOMPLETE-COVERAGE") && item.dirs.count > 1 {
+                            continue
+                        }
                         let relPath = repoRelativeFindingPath((f["path"] as? String) ?? "", dir: dir, baseDir: baseDir)
                         if !relPath.isEmpty && scannedFilePaths.contains(relPath) {
                             continue
@@ -541,10 +659,59 @@ extension OrthogonalCommands {
                 }
             }
 
+            if item.dirs.count > 1 {
+                let aggBudgetExceeded = resolvedMaxAllowed.map { mergedSuppressed.count > $0 } ?? false
+                if aggBudgetExceeded {
+                    mergedFindings.append([
+                        "ruleId": "AUD-SUPPRESSION-BUDGET",
+                        "source": "static",
+                        "tier": "static",
+                        "severity": "error",
+                        "confidence": "measured",
+                        "message": "Suppression budget exceeded: \(mergedSuppressed.count) active suppression(s) > max allowed \(resolvedMaxAllowed ?? 0).",
+                        "path": "",
+                        "line": 0,
+                        "snippet": "",
+                        "elementId": "",
+                    ])
+                    hadFail = true
+                }
+                let aggCovStatus = anyStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
+                let aggUnmeasured = anyStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+                if command.requireFull && aggCovStatus != "FULL" {
+                    mergedFindings.append([
+                        "ruleId": "AUD-INCOMPLETE-COVERAGE",
+                        "source": "audit",
+                        "tier": "runtime",
+                        "severity": "error",
+                        "confidence": "measured",
+                        "message": "Incomplete audit coverage (\(aggCovStatus)); unmeasured tiers: \(aggUnmeasured.joined(separator: ", ")).",
+                        "path": "",
+                        "line": 0,
+                        "snippet": "",
+                        "elementId": "",
+                    ])
+                    hadFail = true
+                }
+                // Re-derive failure from merged findings if per-child budget/coverage errors were recomputed.
+                if !hadFail {
+                    hadFail = mergedFindings.contains { f in
+                        let conf = ((f["confidence"] as? String) ?? "measured").lowercased()
+                        let sev = ((f["severity"] as? String) ?? "error").lowercased()
+                        return faber_cli_block_v1(conf == "measured", f["mutedReason"] != nil,
+                                                  sev == "error", sev == "warning", command.strict)
+                    }
+                }
+            }
+
             collected.append(CollectedPlatformResult(
                 item: item,
                 findings: mergedFindings,
                 repoRelPaths: mergedRelPaths,
+                suppressed: mergedSuppressed,
+                totalFilesScanned: totalFilesScanned,
+                anyStaticExecuted: anyStaticExecuted,
+                resolvedMaxAllowed: resolvedMaxAllowed,
                 hadFail: hadFail,
                 hadInfra: hadInfra,
                 hadError: hadError,
@@ -618,9 +785,39 @@ extension OrthogonalCommands {
             platformObj["targets"] = item.dirs.map(\.path)
             platformObj["findings"] = entry.findings
             platformObj["findingCount"] = unmutedCount
+            platformObj["suppressed"] = entry.suppressed
+            var platInline = 0
+            var platAllowlist = 0
+            var platByRule: [String: Int] = [:]
+            for sup in entry.suppressed {
+                if (sup["reason"] as? String) == "faber.allowlist.json" {
+                    platAllowlist += 1
+                } else {
+                    platInline += 1
+                }
+                let rid = (sup["ruleId"] as? String) ?? "unknown"
+                platByRule[rid, default: 0] += 1
+            }
+            let platTotalSup = entry.suppressed.count
+            let platBudgetExceeded = entry.resolvedMaxAllowed.map { platTotalSup > $0 } ?? false
+            var platBudgetObj: [String: Any] = [
+                "inlineCount": platInline,
+                "allowlistCount": platAllowlist,
+                "totalSuppressed": platTotalSup,
+                "exceeded": platBudgetExceeded,
+                "byRule": platByRule,
+            ]
+            if let maxA = entry.resolvedMaxAllowed { platBudgetObj["maxAllowed"] = maxA }
+            platformObj["suppressionBudget"] = platBudgetObj
+            let platCovStatus = entry.anyStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
+            let platUnmeasured = entry.anyStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+            platformObj["coverageStatus"] = platCovStatus
+            platformObj["unmeasuredTiers"] = platUnmeasured
             if var summary = platformObj["summary"] as? [String: Any] {
                 summary["totalFindings"] = unmutedCount
                 summary["measuredCount"] = entry.findings.filter { ($0["confidence"] as? String) == "measured" }.count
+                summary["suppressedCount"] = platTotalSup
+                summary["filesScanned"] = entry.totalFilesScanned
                 platformObj["summary"] = summary
             }
             if entry.deduplicatedSharedCount > 0 {
@@ -646,11 +843,43 @@ extension OrthogonalCommands {
 
         let overallExit = faber_cli_hig_exit_v1(anyError, anyFail, anySkipped, firstErrorExit ?? 2)
         let overallVerdict = [0: "PASS", 1: "FAIL", 3: "SKIPPED"][Int(overallExit)] ?? "ERROR"
+        let anyAggStaticExecuted = collected.contains { $0.anyStaticExecuted }
+        let overallCovStatus = anyAggStaticExecuted ? "STATIC_ONLY_PARTIAL" : "UNMEASURED"
+        let overallUnmeasured = anyAggStaticExecuted ? ["assets", "runtime"] : ["assets", "runtime", "static"]
+        var seenAllSup = Set<String>()
+        var allInline = 0
+        var allAllowlist = 0
+        var allByRule: [String: Int] = [:]
+        var overallMaxAllowed = command.maxSuppressions
+        for entry in collected {
+            if overallMaxAllowed == nil, let m = entry.resolvedMaxAllowed { overallMaxAllowed = m }
+            for sup in entry.suppressed {
+                let relP = (sup["path"] as? String) ?? ""
+                let line = (sup["line"] as? Int) ?? 0
+                let rid = (sup["ruleId"] as? String) ?? ""
+                let rsn = (sup["reason"] as? String) ?? ""
+                guard seenAllSup.insert("\(relP)|\(line)|\(rid)|\(rsn)").inserted else { continue }
+                if rsn == "faber.allowlist.json" { allAllowlist += 1 } else { allInline += 1 }
+                allByRule[rid, default: 0] += 1
+            }
+        }
+        let allTotalSup = allInline + allAllowlist
+        var overallBudget: [String: Any] = [
+            "inlineCount": allInline,
+            "allowlistCount": allAllowlist,
+            "totalSuppressed": allTotalSup,
+            "exceeded": overallMaxAllowed.map { allTotalSup > $0 } ?? false,
+            "byRule": allByRule,
+        ]
+        if let overallMaxAllowed { overallBudget["maxAllowed"] = overallMaxAllowed }
         var payload: [String: Any] = [
             "schemaVersion": "1.0",
             "mode": "multi-platform",
             "target": baseDir.path,
             "platforms": targets.map(\.platform.rawValue),
+            "coverageStatus": overallCovStatus,
+            "unmeasuredTiers": overallUnmeasured,
+            "suppressionBudget": overallBudget,
             "status": overallVerdict,
             "verdict": overallVerdict,
             "exitCode": Int(overallExit),

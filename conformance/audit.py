@@ -315,8 +315,10 @@ def _compute_coverage(
         status = "STATIC_ONLY_PARTIAL"
     elif live:
         status = "LIVE_ONLY_PARTIAL"
-    else:
+    elif rubric:
         status = "RUBRIC_ONLY"
+    else:
+        status = "UNMEASURED"
     unmeasured: List[str] = ["assets"]
     if not static:
         unmeasured.append("static")
@@ -408,15 +410,24 @@ def run_unified_audit(
     elements_inspected = 0
     contrast_report: Optional[Dict[str, Any]] = None
     reason: Optional[str] = None
+    static_executed = False
+    live_executed = False
+    faber_cfg: Dict[str, Any] = {}
     cfg_max_suppressions: Optional[int] = None
-    coverage_status, unmeasured_tiers, coverage_info = _compute_coverage(
-        rule_meta, excluded, static=static, live=live, rubric=rubric
-    )
+    if target_path is not None:
+        cfg_root = target_path.resolve()
+        cfg_root = cfg_root if cfg_root.is_dir() else cfg_root.parent
+        if cfg_root.exists():
+            faber_cfg = load_faber_yaml_config(cfg_root)
+            cfg_max_suppressions = faber_cfg.get("max_suppressions")
 
     # 1. Static pass
     if static and target_path is not None:
         resolved = target_path.resolve()
         if not resolved.exists():
+            cov_status, unmeasured, cov_info = _compute_coverage(
+                rule_meta, excluded, static=False, live=False, rubric=rubric
+            )
             return {
                 "schemaVersion": "1.0",
                 "verdict": Verdict.INFRA_ERROR.value,
@@ -424,9 +435,9 @@ def run_unified_audit(
                 "platform": platform,
                 "strict": strict,
                 "modes": {"static": static, "live": live, "rubric": rubric},
-                "coverageStatus": coverage_status,
-                "unmeasuredTiers": unmeasured_tiers,
-                "coverage": coverage_info,
+                "coverageStatus": cov_status,
+                "unmeasuredTiers": unmeasured,
+                "coverage": cov_info,
                 "suppressionBudget": _build_suppression_budget(suppressed, max_suppressions),
                 "summary": {
                     "totalFindings": 0,
@@ -459,10 +470,11 @@ def run_unified_audit(
         if allowed_exts is not None:
             files = [f for f in files if f.suffix.lower() in allowed_exts]
 
-        faber_cfg = load_faber_yaml_config(root)
+        if not faber_cfg:
+            faber_cfg = load_faber_yaml_config(root)
+            cfg_max_suppressions = faber_cfg.get("max_suppressions")
         extra_token_files = faber_cfg["token_files"]
         extra_token_prefixes = resolve_token_prefixes(faber_cfg, platform)
-        cfg_max_suppressions = faber_cfg.get("max_suppressions")
         inline = {}
         files_scanned = 0
         for fpath in files:
@@ -492,6 +504,7 @@ def run_unified_audit(
             if extra_token_files and is_token_definition_file(fpath, src, extra_token_files):
                 file_findings = [f for f in file_findings if f.rule_id != "TOK-002"]
             raw_static.extend(file_findings)
+        static_executed = files_scanned > 0
 
         for sf in raw_static:
             if sf.rule_id in excluded or sf.legacy_alias in excluded:
@@ -563,6 +576,9 @@ def run_unified_audit(
                     live_report.get("verdict") == Verdict.SKIPPED.value):
             reason = str(live_report.get("reason") or "INFRA_ERROR")
             effective_max_early = max_suppressions if max_suppressions is not None else cfg_max_suppressions
+            cov_status, unmeasured, cov_info = _compute_coverage(
+                rule_meta, excluded, static=static_executed, live=False, rubric=rubric
+            )
             return {
                 "schemaVersion": "1.0",
                 "verdict": live_report.get("verdict", Verdict.SKIPPED.value),
@@ -570,9 +586,9 @@ def run_unified_audit(
                 "platform": platform,
                 "strict": strict,
                 "modes": {"static": static, "live": live, "rubric": rubric},
-                "coverageStatus": coverage_status,
-                "unmeasuredTiers": unmeasured_tiers,
-                "coverage": coverage_info,
+                "coverageStatus": cov_status,
+                "unmeasuredTiers": unmeasured,
+                "coverage": cov_info,
                 "suppressionBudget": _build_suppression_budget(suppressed, effective_max_early),
                 "summary": {
                     "totalFindings": len(findings),
@@ -590,6 +606,7 @@ def run_unified_audit(
                 "reason": reason,
             }
 
+        live_executed = True
         contrast_failed = False
         for lf in live_report.get("findings", []):
             enriched = _enrich_live_finding(lf, rule_meta)
@@ -677,7 +694,10 @@ def run_unified_audit(
             "resolvedCount": result["resolved"],
         }
 
-    # 6. Suppression budget ratchet & --require-full honesty gate (never waived by baseline)
+    # 6. Coverage honesty, suppression budget ratchet & --require-full gate (never waived by baseline)
+    coverage_status, unmeasured_tiers, coverage_info = _compute_coverage(
+        rule_meta, excluded, static=static_executed, live=live_executed, rubric=rubric
+    )
     effective_max_suppressions = max_suppressions if max_suppressions is not None else cfg_max_suppressions
     suppression_budget = _build_suppression_budget(suppressed, effective_max_suppressions)
     if suppression_budget["exceeded"]:

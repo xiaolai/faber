@@ -133,37 +133,46 @@ struct DemoView: View {
     ets_arith = "@Component struct P { build() { Column({ space: ClavigerTokens.spaceMd + 4 }) {} } }\n"
     assert [f for f in analyze_arkts(tmp_path / "PA.ets", ets_arith, extra_token_prefixes=("ClavigerTokens.",)) if f.rule_id == "TOK-001"]
 
-    # 5. XAML (ClavigerSpace* tokens via StaticResource, ThemeResource, or direct key)
+    # 5. XAML (ClavigerSpace* tokens via StaticResource, ThemeResource, or direct key; fail without prefix or with raw padding)
     xaml_src = """<Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-  <StackPanel Padding="{StaticResource ClavigerSpaceMd}" Margin="{ThemeResource ClavigerSpaceSm}" Spacing="ClavigerSpaceXs" />
+  <StackPanel Padding="{StaticResource ClavigerSpaceMd}" Margin="{ThemeResource ClavigerSpaceSm}" Spacing="ClavigerSpaceXs" Background="ClavigerSpace#112233" />
 </Page>"""
+    assert [f for f in analyze_xaml(tmp_path / "View.xaml", xaml_src) if f.rule_id == "TOK-002"]
     assert not analyze_xaml(tmp_path / "View.xaml", xaml_src, extra_token_prefixes=("ClavigerSpace",))
     xaml_raw = """<Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
   <StackPanel Padding="12" />
 </Page>"""
     assert [f for f in analyze_xaml(tmp_path / "Raw.xaml", xaml_raw, extra_token_prefixes=("ClavigerSpace",)) if f.rule_id == "TOK-001"]
 
-    # 6. C#
-    cs_src = "class V { object c = ClavigerTokens.FromArgb(255, 10, 20, 30); }"
+    # 6. C# (declared token callee passes while failing without prefix; conditional Color.FromArgb still fails!)
+    cs_src = "class V { object c = ClavigerTokens.Color.FromArgb(255, 10, 20, 30); }"
+    assert [f for f in analyze_csharp(tmp_path / "V.cs", cs_src) if f.rule_id == "TOK-002"]
     assert not [f for f in analyze_csharp(tmp_path / "V.cs", cs_src, extra_token_prefixes=("ClavigerTokens.",)) if f.rule_id == "TOK-002"]
+    cs_cond = "class V { object c = ClavigerTokens.IsDark ? Color.FromArgb(255, 10, 20, 30) : Colors.White; }"
+    assert [f for f in analyze_csharp(tmp_path / "Cond.cs", cs_cond, extra_token_prefixes=("ClavigerTokens.",)) if f.rule_id == "TOK-002"]
     cs_raw = "class V { object c = Color.FromArgb(255, 10, 20, 30); }"
     assert [f for f in analyze_csharp(tmp_path / "Raw.cs", cs_raw, extra_token_prefixes=("ClavigerTokens.",)) if f.rule_id == "TOK-002"]
 
-    # 7. Web (CSS + TSX)
+    # 7. Web (CSS + TSX) & Rust embedded GTK CSS
     css_src = '[data-theme="dark"] { --claviger-bg: #111111; } .card { padding: var(--claviger-space-md); }'
+    assert [f for f in analyze_css(tmp_path / "app.css", css_src) if f.rule_id == "TOK-002"]
     assert not analyze_css(tmp_path / "app.css", css_src, extra_token_prefixes=("--claviger-",))
     css_mixed = ".card { padding: 12px var(--claviger-space-md); }"
     assert [f for f in analyze_css(tmp_path / "mixed.css", css_mixed, extra_token_prefixes=("--claviger-",)) if f.rule_id == "TOK-001"]
-    tsx_src = "const ClavigerMetrics = { pad: 8 };\nexport const C = () => <div style={{ padding: ClavigerTokens.md }}>Hi</div>;"
+    tsx_src = "const StudioMetrics = { pad: 8 };\nexport const C = () => <div style={{ padding: ClavigerTokens.md }}>Hi</div>;"
+    assert [f for f in analyze_ts_html(tmp_path / "C.tsx", tsx_src) if f.rule_id == "TOK-001"]
     assert not [
         f
         for f in analyze_ts_html(
             tmp_path / "C.tsx",
             tsx_src,
-            extra_token_prefixes=("ClavigerMetrics.", "ClavigerTokens."),
+            extra_token_prefixes=("StudioMetrics.", "ClavigerTokens."),
         )
         if f.rule_id == "TOK-001"
     ]
+    rs_gtk = 'fn setup() { provider.load_from_data(".box { --claviger-bg: #112233; }"); }'
+    assert [f for f in analyze_rust(tmp_path / "gtk.rs", rs_gtk) if "named-colors" in f.rule_id]
+    assert not [f for f in analyze_rust(tmp_path / "gtk.rs", rs_gtk, extra_token_prefixes=("--claviger-",)) if "named-colors" in f.rule_id]
 
 
 def test_audit_and_gate_thread_faber_yaml_token_prefixes(tmp_path: Path) -> None:
@@ -278,3 +287,77 @@ struct Divs: View {
     assert "WARNING: STATIC_ONLY_PARTIAL" in out
     assert "UNMEASURED" in out
     assert "2 faber-allow suppressions active" in out
+
+
+def test_audit_zero_files_and_live_only_yaml_budget(tmp_path: Path) -> None:
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    receipt = run_unified_audit(
+        target_path=empty_dir,
+        platform="macos",
+        static=True,
+        live=False,
+        strict=True,
+        require_full=True,
+    )
+    assert receipt["verdict"] == "FAIL"
+    assert receipt["exitCode"] == 1
+    assert receipt["coverageStatus"] == "UNMEASURED"
+    assert "static" in receipt["unmeasuredTiers"]
+    assert "runtime" in receipt["unmeasuredTiers"]
+    assert any(f["ruleId"] == "AUD-INCOMPLETE-COVERAGE" for f in receipt["findings"])
+
+    # Static=True + Live=True with 0 static files must NOT claim FULL.
+    inspect_payload = {
+        "platform": "web",
+        "snapshot": "s1",
+        "settle": "stable",
+        "consistency": "instrumented",
+        "viewport": {"x": 0, "y": 0, "width": 800, "height": 600},
+        "nodes": [
+            {
+                "ref": "@e1",
+                "name": "OK",
+                "role": "button",
+                "interactive": True,
+                "bounds": {"x": 10, "y": 10, "width": 60, "height": 44},
+                "hit": {"x": 10, "y": 10, "width": 60, "height": 44},
+                "fgColor": "#111111",
+                "bgColor": "#FFFFFF",
+            }
+        ],
+    }
+    mixed_empty = run_unified_audit(
+        target_path=empty_dir,
+        inspect_payload=inspect_payload,
+        platform="web",
+        static=True,
+        live=True,
+        strict=True,
+        require_full=True,
+    )
+    assert mixed_empty["verdict"] == "FAIL"
+    assert mixed_empty["coverageStatus"] == "LIVE_ONLY_PARTIAL"
+    assert "static" in mixed_empty["unmeasuredTiers"]
+
+    # Live-only audit with target_path must load faber.yaml audit.max_suppressions.
+    live_dir = tmp_path / "live_proj"
+    live_dir.mkdir()
+    (live_dir / "faber.yaml").write_text("version: 1\naudit:\n  max_suppressions: 0\n", encoding="utf-8")
+    live_payload = json.loads(json.dumps(inspect_payload))
+    live_payload["nodes"][0]["bounds"] = {"x": 10, "y": 10, "width": 16, "height": 16}
+    live_payload["nodes"][0]["hit"] = {"x": 10, "y": 10, "width": 16, "height": 16}
+    live_payload["faberAllow"] = [{"rule": "web.target.hit-area", "reason": "legacy"}]
+    live_breach = run_unified_audit(
+        target_path=live_dir,
+        inspect_payload=live_payload,
+        platform="web",
+        static=False,
+        live=True,
+        strict=True,
+    )
+    assert live_breach["verdict"] == "FAIL"
+    assert live_breach["suppressionBudget"]["maxAllowed"] == 0
+    assert live_breach["suppressionBudget"]["totalSuppressed"] == 1
+    assert live_breach["suppressionBudget"]["exceeded"] is True
+    assert any(f["ruleId"] == "AUD-SUPPRESSION-BUDGET" for f in live_breach["findings"])

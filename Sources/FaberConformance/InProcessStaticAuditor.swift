@@ -420,6 +420,9 @@ extension InProcessStaticAuditor {
         return UnifiedAuditReceipt(
             verdict: verdict, exitCode: exitCode, platform: "linux", strict: strict,
             modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
+            coverageStatus: scanned > 0 ? "STATIC_ONLY_PARTIAL" : "UNMEASURED",
+            unmeasuredTiers: scanned > 0 ? ["assets", "runtime"] : ["assets", "runtime", "static"],
+            suppressionBudget: .init(inlineCount: 0, allowlistCount: 0, totalSuppressed: 0, maxAllowed: nil, exceeded: false, byRule: [:]),
             summary: .init(totalFindings: findings.count, measuredCount: findings.count, inferredCount: 0,
                            advisoryCount: 0, suppressedCount: 0, filesScanned: scanned, elementsInspected: 0),
             findings: findings, reason: hasToolkitEvidence ? scope : "\(scope) No matching toolkit symbols found.",

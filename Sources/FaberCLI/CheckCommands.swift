@@ -138,8 +138,8 @@ enum CheckCommands {
                 target: baseDir.path,
                 overallVerdict: "INFRA_ERROR",
                 exitCode: 3,
-                coverageStatus: "STATIC_ONLY_PARTIAL",
-                unmeasuredTiers: ["assets", "runtime"],
+                coverageStatus: "UNMEASURED",
+                unmeasuredTiers: ["assets", "runtime", "static"],
                 updateSnapshotsRequested: command.updateSnapshots,
                 suppressionSummary: CheckSuppressionSummary(
                     inlineCount: 0, allowlistCount: 0, totalSuppressed: 0,
@@ -166,6 +166,7 @@ enum CheckCommands {
         var byRule: [String: Int] = [:]
         var resolvedMaxAllowed = command.maxSuppressions
         var budgetExceededFromChild = false
+        var staticExecuted = false
 
         // Stage 1: Static audit per target platform
         for (platform, dirs) in targets {
@@ -198,6 +199,14 @@ enum CheckCommands {
                             remediation.append("[\(platform.rawValue)] \(reason)")
                         }
                     }
+                    let childUnmeasuredStatic = receipt.unmeasuredTiers?.contains("static") ?? false
+                    if receipt.exitCode != 3
+                        && receipt.verdict != .infraError
+                        && receipt.verdict != .skipped
+                        && receipt.summary.filesScanned > 0
+                        && !childUnmeasuredStatic {
+                        staticExecuted = true
+                    }
                     if resolvedMaxAllowed == nil, let childMax = receipt.suppressionBudget?.maxAllowed {
                         resolvedMaxAllowed = childMax
                     }
@@ -205,7 +214,8 @@ enum CheckCommands {
                         budgetExceededFromChild = true
                     }
                     for item in receipt.suppressed {
-                        let key = "\(platform.rawValue)|\(item.path)|\(item.line)|\(item.ruleId)|\(item.reason)"
+                        let repoRelPath = repoRelativePath(item.path, scannedDir: dir, baseDir: baseDir)
+                        let key = "\(platform.rawValue)|\(repoRelPath)|\(item.line)|\(item.ruleId)|\(item.reason)"
                         guard seenSuppressedKeys.insert(key).inserted else { continue }
                         if item.reason == "faber.allowlist.json" {
                             allowlistCount += 1
@@ -316,6 +326,9 @@ enum CheckCommands {
 
         var unmeasured = Set<String>()
         unmeasured.insert("runtime")
+        if !staticExecuted {
+            unmeasured.insert("static")
+        }
         if !assetsMeasured {
             unmeasured.insert("assets")
         }
@@ -324,12 +337,16 @@ enum CheckCommands {
         }
 
         let coverageStatus: String
-        if assetsMeasured && nativeAllMeasured {
+        if staticExecuted && assetsMeasured && nativeAllMeasured {
             coverageStatus = "FULL"
-        } else if assetsMeasured {
+        } else if staticExecuted && assetsMeasured {
             coverageStatus = "STATIC_AND_ASSETS_PARTIAL"
-        } else {
+        } else if staticExecuted {
             coverageStatus = "STATIC_ONLY_PARTIAL"
+        } else if assetsMeasured {
+            coverageStatus = "ASSETS_ONLY_PARTIAL"
+        } else {
+            coverageStatus = "UNMEASURED"
         }
 
         let overallVerdict: String
@@ -360,6 +377,20 @@ enum CheckCommands {
             remediation: remediation
         )
         return render(receipt, json: command.json)
+    }
+
+    private static func repoRelativePath(_ rawPath: String, scannedDir: URL, baseDir: URL) -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let fullURL: URL = trimmed.hasPrefix("/")
+            ? URL(fileURLWithPath: trimmed).standardizedFileURL
+            : scannedDir.appendingPathComponent(trimmed).standardizedFileURL
+        let basePath = baseDir.standardizedFileURL.path
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        if fullURL.path.hasPrefix(prefix) {
+            return String(fullURL.path.dropFirst(prefix.count))
+        }
+        return trimmed
     }
 
     private static func resolveTargets(baseDir: URL, explicitPlatform: String?) -> [(FaberPlatform, [URL])] {

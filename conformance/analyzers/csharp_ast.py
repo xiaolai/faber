@@ -103,8 +103,17 @@ def analyze_csharp_with_meta(
                       f"Hardcoded color construction '{text}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                       "raw-color", **facts)
 
-    def _is_declared_token_expr(text: str) -> bool:
-        return bool(extra_prefixes) and any(p in text for p in extra_prefixes)
+    def _is_declared_token_callee(text: str) -> bool:
+        if not extra_prefixes:
+            return False
+        head = text.split("(", 1)[0].strip()
+        return any(head.startswith(p) for p in extra_prefixes)
+
+    def _qualified_callee_before(pos: int) -> str:
+        start = pos
+        while start > 0 and (code[start - 1].isalnum() or code[start - 1] in "_."):
+            start -= 1
+        return code[start:pos]
 
     ast_found = False
     literals = []
@@ -114,15 +123,13 @@ def analyze_csharp_with_meta(
                 "color",
                 call.start_line,
                 call.raw,
-                hit=("Color" in call.raw and not _is_declared_token_expr(call.raw)),
+                hit=("Color" in call.raw and not _is_declared_token_callee(call.raw)),
             )
         literals = [(line, lit) for line, lit, _, _ in extract_string_literals_from_tree(
             root, source_bytes, {"string_literal", "verbatim_string_literal", "interpolated_string_expression"})]
     for m in HARDCODED_COLOR_RE.finditer(code):
-        line_start = code.rfind("\n", 0, m.start()) + 1
-        line_end = code.find("\n", m.end())
-        line_slice = code[line_start : len(code) if line_end == -1 else line_end]
-        color("fallback", line_at_offset(code, m.start()), m.group(), ast=ast_found, hit=not _is_declared_token_expr(line_slice))
+        callee = _qualified_callee_before(m.end() - 1)
+        color("fallback", line_at_offset(code, m.start()), m.group(), ast=ast_found, hit=not _is_declared_token_callee(callee))
 
     if not literals:
         literals = [(line_at_offset(code, m.start()), m.group())

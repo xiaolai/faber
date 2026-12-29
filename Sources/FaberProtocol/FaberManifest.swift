@@ -30,6 +30,7 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     public let tokenPrefixes: [String]?
     public let exclude: [String]?
     public let tokenFiles: [String]?
+    public let audit: Audit?
     public let targets: [String: Target]
     public let fixtures: [String: [String: Fixture]]
     public let routes: [String: Route]
@@ -42,7 +43,40 @@ public struct FaberManifest: Codable, Equatable, Sendable {
         case tokenPrefixes = "token_prefixes"
         case exclude
         case tokenFiles = "token_files"
+        case audit
         case targets, fixtures, routes, flows, matrix, diff
+    }
+
+    public struct Audit: Codable, Equatable, Sendable {
+        public let maxSuppressions: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case maxSuppressions = "max_suppressions"
+            case maxSuppressionsCamel = "maxSuppressions"
+        }
+
+        public init(maxSuppressions: Int? = nil) {
+            self.maxSuppressions = maxSuppressions
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.strictFields(CodingKeys.self)
+            let snake = try c.decodeIfPresent(Int.self, forKey: .maxSuppressions)
+            let camel = try c.decodeIfPresent(Int.self, forKey: .maxSuppressionsCamel)
+            if snake != nil && camel != nil {
+                throw ManifestError("audit must not specify both max_suppressions and maxSuppressions")
+            }
+            let resolved = snake ?? camel
+            if let resolved, resolved < 0 {
+                throw ManifestError("audit.max_suppressions must be a non-negative integer")
+            }
+            maxSuppressions = resolved
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(maxSuppressions, forKey: .maxSuppressions)
+        }
     }
 
     public struct Project: Codable, Equatable, Sendable {
@@ -215,6 +249,7 @@ extension FaberManifest {
         tokenPrefixes = try fields.decodeIfPresent([String].self, forKey: .tokenPrefixes)
         exclude = try fields.decodeIfPresent([String].self, forKey: .exclude)
         tokenFiles = try fields.decodeIfPresent([String].self, forKey: .tokenFiles)
+        audit = try fields.decodeIfPresent(Audit.self, forKey: .audit)
         targets = try fields.decode([String: Target].self, forKey: .targets)
         fixtures = try fields.decodeIfPresent([String: [String: Fixture]].self, forKey: .fixtures) ?? [:]
         routes = try fields.decodeIfPresent([String: Route].self, forKey: .routes) ?? [:]

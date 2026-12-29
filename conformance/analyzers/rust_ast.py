@@ -346,13 +346,27 @@ def analyze_gtk_css(
     return findings
 
 
-def _mask_literals(path: Path, code: str, source: str, findings: List[Finding]) -> str:
+def _mask_literals(
+    path: Path,
+    code: str,
+    source: str,
+    findings: List[Finding],
+    *,
+    extra_token_prefixes: Sequence[str] = (),
+) -> str:
     raw = source.splitlines()
 
     def mask(match: re.Match) -> str:
         value = match["raw"] if match["raw"] is not None else match["text"]
         if "{" in value and ":" in value:
-            _check_css(path, value, raw, findings, line_at_offset(code, match.start()))
+            _check_css(
+                path,
+                value,
+                raw,
+                findings,
+                line_at_offset(code, match.start()),
+                extra_token_prefixes=extra_token_prefixes,
+            )
         elif _FIXED_COLOR.fullmatch(value.strip()):
             _color(path, raw, findings, line_at_offset(code, match.start()), value.strip())
         # Preserve identifiers, action names and other simple property values.
@@ -591,7 +605,9 @@ def analyze_rust_with_meta(
         code = _strip_comments(source)
 
     unmasked = strip_rust_cfg_test_blocks(code)
-    code = _resolve_imports(_mask_literals(path, unmasked, source, findings))
+    code = _resolve_imports(
+        _mask_literals(path, unmasked, source, findings, extra_token_prefixes=extra_token_prefixes)
+    )
     # The source for AST offsets must match the normalized text. This also
     # prevents constants in test modules from tainting production layout.
     if root is not None and code != source:
