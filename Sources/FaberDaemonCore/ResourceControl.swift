@@ -191,13 +191,17 @@ extension DaemonRouter {
             let device = try sessions.resolvedGuestDevice(for: initial) ?? LocalVMManager.defaultVMName(for: platform)
             request = SessionStart(targetId: initial.targetId, platform: initial.platform, device: device,
                                    posture: initial.posture, viewport: initial.viewport, baseURL: initial.baseURL,
-                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath)
+                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath,
+                                   settleIgnoreRegions: initial.settleIgnoreRegions,
+                                   settleAllowLocalizedTick: initial.settleAllowLocalizedTick)
         } else if let sessions = runtime as? RuntimeSessions, let platform = LivePlatform(rawValue: initial.platform.rawValue),
                   PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile {
             let device = try sessions.resolvedGuestDevice(for: initial)
             request = SessionStart(targetId: initial.targetId, platform: initial.platform, device: device,
                                    posture: initial.posture, viewport: initial.viewport, baseURL: initial.baseURL,
-                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath)
+                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath,
+                                   settleIgnoreRegions: initial.settleIgnoreRegions,
+                                   settleAllowLocalizedTick: initial.settleAllowLocalizedTick)
         } else {
             request = initial
         }

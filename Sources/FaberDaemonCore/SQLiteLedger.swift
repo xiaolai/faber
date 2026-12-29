@@ -372,7 +372,8 @@ public final class SQLiteLedger: @unchecked Sendable {
             // acknowledgement on disk. A new inspect supplies fresh page data.
             let compact = try ActReceipt(session: receipt.session, epoch: receipt.epoch, snapshot: receipt.snapshot,
                                          actionId: receipt.actionId, dispatch: receipt.dispatch, effect: receipt.effect,
-                                         settle: receipt.settle, routeObserved: ack == 3 ? receipt.routeObserved : nil)
+                                         settle: receipt.settle, routeObserved: ack == 3 ? receipt.routeObserved : nil,
+                                         effectOutcome: receipt.effectOutcome)
             try lock.withLock {
                 try query(.finishAction, [receipt.dispatch.rawValue, receipt.effect.rawValue, receipt.settle.rawValue,
                           try Self.json(compact), request.actionId])

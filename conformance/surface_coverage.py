@@ -567,9 +567,10 @@ def _surface_matches_route(surface: Dict[str, Any], route: Dict[str, Any]) -> bo
     if kind in ("split", "list"):
         if surface_tokens & route["tokens"]:
             return True
-        # Match module workspace shells (`NavigationSplitView` / `List(selection:)`) to
-        # declared workspace routes with both `empty` and `populated` fixtures.
-        if route["hasEmpty"] and route["hasPopulated"] and (route_id_tokens & _WORKSPACE_ROUTE_KEYWORDS):
+        # Only alias the canonical generated `ContentView` shell to a primary workspace route
+        # declaring both `empty` and `populated` fixtures (never mask arbitrary split/list views).
+        is_canonical_shell = surface.get("name") == "contentview"
+        if is_canonical_shell and route["hasEmpty"] and route["hasPopulated"] and (route_id_tokens & _WORKSPACE_ROUTE_KEYWORDS):
             return True
         return False
     if not surface_tokens:

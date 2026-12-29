@@ -555,18 +555,23 @@ enum CheckCommands {
         if let surfWarning = surfaceCoverage?.warningMessage {
             remediation.append(surfWarning)
         }
-        if let freshness = evidenceFreshness, freshness.status == "STALE" {
-            for finding in freshness.findings {
-                remediation.append("WARNING: \(finding.ruleId) (\(finding.severity)) — \(finding.message)")
-            }
-            if command.strict {
-                hadFail = true
+        if let freshness = evidenceFreshness {
+            let freshnessInvalid = freshness.status == "STALE" || freshness.status == "NO_VISUAL_EVIDENCE" || !freshness.findings.isEmpty
+            if freshnessInvalid {
+                for finding in freshness.findings {
+                    remediation.append("WARNING: \(finding.ruleId) (\(finding.severity)) — \(finding.message)")
+                }
+                if command.strict {
+                    hadFail = true
+                }
             }
         }
-        let nativeCaptured = !nativeResults.isEmpty && nativeResults.contains {
-            $0.status != "UNMEASURED" && $0.cellsMeasured > 0
-        }
-        let visualEvidenceSha = nativeCaptured ? headSha : evidenceFreshness?.visualEvidenceSha
+        let nativeCapturedCleanly = !hadFail && !hadInfra
+            && !nativeResults.isEmpty
+            && nativeResults.contains {
+                $0.status == "PASS" && $0.cellsMeasured > 0 && $0.detectorsStatus != "UNMEASURED"
+            }
+        let visualEvidenceSha = nativeCapturedCleanly ? headSha : evidenceFreshness?.visualEvidenceSha
 
         let overallVerdict: String
         let exitCode: Int

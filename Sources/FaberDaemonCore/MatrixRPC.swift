@@ -147,11 +147,27 @@ extension DaemonRouter {
         }
 
         let id = UUID().uuidString
+        let headSha: String? = {
+            let cwd = url.deletingLastPathComponent()
+            guard let res = try? SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+                arguments: ["-C", cwd.path, "rev-parse", "HEAD"],
+                timeout: 5.0
+            ), res.exitCode == 0 else { return nil }
+            let trimmed = res.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (7...40).contains(trimmed.count) ? trimmed : nil
+        }()
         var receipt: [String: JSONValue] = [
             "runId": .string(id), "cells": .array(cells), "artifactsDir": .string(paths.artifactsURL.path),
             "captureOnly": .bool(true), "verificationVerdict": .string("INCOMPARABLE"),
             "ok": .bool(complete), "exitCode": .integer(complete ? 0 : 3)
         ]
+        if let headSha {
+            receipt["headSha"] = .string(headSha)
+            if complete {
+                receipt["visualEvidenceSha"] = .string(headSha)
+            }
+        }
         let digest = try artifacts.put(JSONEncoder().encode(receipt))
         try ledger.recordRun(id: id, project: manifest.project.id, kind: "matrix", verdict: complete ? "OBSERVED" : "INCOMPLETE",
                              platforms: platforms.sorted(), receiptSHA256: digest)

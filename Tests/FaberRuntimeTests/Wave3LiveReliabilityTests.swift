@@ -296,7 +296,21 @@ struct Wave3LiveReliabilityTests {
             sleep: { _ in }
         )
         #expect(verified.outcome == .verifiedEffect)
-        #expect(verified.attempts == 2)
+        #expect(verified.attempts == 3)
+
+        // Single transient diff that reverts back MUST NOT return VERIFIED_EFFECT (R2 #11).
+        var flickerStep = 0
+        let transient = PostActionReconciler.reconcile(
+            before: before,
+            observeAfter: {
+                flickerStep += 1
+                return flickerStep == 2 ? afterChanged : before
+            },
+            maxRetries: 2,
+            retryDelayMilliseconds: 0,
+            sleep: { _ in }
+        )
+        #expect(transient.outcome != .verifiedEffect)
 
         let noEffect = PostActionReconciler.reconcile(
             before: before,

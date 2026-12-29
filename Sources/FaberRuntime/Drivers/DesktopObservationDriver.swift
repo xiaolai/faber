@@ -845,7 +845,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             children: item.children.map { node($0, scale: scale, fontCJKVerified: verified) },
             rowGroup: item.rowGroup, visible: visible, fontSizePt: item.fontSizePt,
             fgColor: item.fgColor, bgColor: item.bgColor, fontCJKVerified: verified,
-            toggleState: resolvedToggleState)
+            toggleState: resolvedToggleState, hasKeyboardFocus: item.hasKeyboardFocus)
     }
 
     // MARK: - Opt-In Warm Guest Fast Paths (Phase 2 #356)

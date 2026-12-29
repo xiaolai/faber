@@ -390,6 +390,21 @@ extension OrthogonalCommands {
             guard matrix != 0 else {
                 throw CLIError.usage("Use --web-observe or --web-run alone, without manifest filters.")
             }
+            if command.critique || command.requireCritique {
+                let errPayload: [String: Any] = [
+                    "ok": false,
+                    "exitCode": 1,
+                    "error": "CRITIQUE_UNSUPPORTED_FOR_WEB_REPLAY",
+                    "message": "--critique / --require-critique is not supported with --web-observe or --web-run.",
+                ]
+                let data = try JSONSerialization.data(withJSONObject: errPayload, options: [.sortedKeys])
+                let text = String(decoding: data, as: UTF8.self) + "\n"
+                return CLIOutput(
+                    stdout: command.json ? text : "",
+                    stderr: command.json ? "" : "CRITIQUE_UNSUPPORTED_FOR_WEB_REPLAY\n",
+                    exitCode: 1
+                )
+            }
             let method: String, params: [String: Any]
             if let path = command.webObserve {
                 guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count <= 1_048_576,
@@ -416,36 +431,61 @@ extension OrthogonalCommands {
             if !command.scenarios.isEmpty { params["scenarios"] = command.scenarios }
             if !command.targets.isEmpty { params["targets"] = command.targets }
             if let forwarded = try forward(method: "matrix.run", params: params, timeoutMs: 120_000) {
-                if !command.critique {
-                    return forwarded
-                }
                 let repoURL = URL(fileURLWithPath: manifestPath).deletingLastPathComponent()
                 let headSha = RubricCritiqueCommands.gitHeadSHA(at: repoURL)
-                let (critiqueJSON, critiqueExit) = try RubricCritiqueCommands.runCritique(
-                    platform: "web",
-                    repo: repoURL,
-                    panelsJSON: nil,
-                    authorFamily: command.authorFamily,
-                    requireCritique: command.requireCritique
-                )
-                var mergedExit = forwarded.exitCode
-                if command.requireCritique && critiqueExit != 0 { mergedExit = 1 }
-                if command.json,
-                   let baseObj = (try? JSONSerialization.jsonObject(with: Data(forwarded.stdout.utf8))) as? [String: Any],
-                   let critiqueData = try? JSONEncoder().encode(critiqueJSON),
-                   let critiqueObj = try? JSONSerialization.jsonObject(with: critiqueData) {
-                    var copy = baseObj
+                if var copy = (try? JSONSerialization.jsonObject(with: Data(forwarded.stdout.utf8))) as? [String: Any] {
                     if let headSha {
-                        copy["headSha"] = headSha
-                        if (baseObj["ok"] as? Bool) == true { copy["visualEvidenceSha"] = headSha }
+                        if copy["headSha"] == nil { copy["headSha"] = headSha }
+                        if (copy["ok"] as? Bool) == true && copy["visualEvidenceSha"] == nil {
+                            copy["visualEvidenceSha"] = headSha
+                        }
                     }
-                    copy["critique"] = critiqueObj
-                    if let outData = try? JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys]),
+                    var mergedExit = forwarded.exitCode
+                    if command.critique {
+                        let rawCells = (copy["cells"] as? [[String: Any]]) ?? []
+                        let realPlatform = rawCells.compactMap { $0["platform"] as? String }.first ?? "web"
+                        let realPanels: [[String: Any]] = rawCells.compactMap { cell in
+                            guard let imgPath = (cell["afterPath"] as? String) ?? (cell["imagePath"] as? String),
+                                  !imgPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                return nil
+                            }
+                            return [
+                                "panelId": (cell["id"] as? String) ?? "panel",
+                                "imagePath": imgPath,
+                                "route": (cell["route"] as? String) ?? "",
+                                "theme": (cell["theme"] as? String) ?? "",
+                            ]
+                        }
+                        let tmpPanels = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("faber-daemon-matrix-panels-\(UUID().uuidString).json")
+                        defer { try? FileManager.default.removeItem(at: tmpPanels) }
+                        let panelData = try JSONSerialization.data(withJSONObject: ["panels": realPanels])
+                        try panelData.write(to: tmpPanels)
+                        let (critiqueJSON, critiqueExit) = try RubricCritiqueCommands.runCritique(
+                            platform: realPlatform,
+                            repo: repoURL,
+                            panelsJSON: tmpPanels,
+                            authorFamily: command.authorFamily,
+                            requireCritique: command.requireCritique
+                        )
+                        if let critiqueData = try? JSONEncoder().encode(critiqueJSON),
+                           let critiqueObj = try? JSONSerialization.jsonObject(with: critiqueData) {
+                            copy["critique"] = critiqueObj
+                        }
+                        if command.requireCritique && critiqueExit != 0 {
+                            mergedExit = 1
+                            copy["ok"] = false
+                            copy["exitCode"] = 1
+                        }
+                    }
+                    if command.json,
+                       let outData = try? JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys]),
                        let outStr = String(data: outData, encoding: .utf8) {
                         return CLIOutput(stdout: outStr + "\n", stderr: forwarded.stderr, exitCode: mergedExit)
                     }
+                    return CLIOutput(stdout: forwarded.stdout, stderr: forwarded.stderr, exitCode: mergedExit)
                 }
-                return CLIOutput(stdout: forwarded.stdout, stderr: forwarded.stderr, exitCode: mergedExit)
+                return forwarded
             }
         }
         let loaded = try manifest(at: command.manifest)
@@ -463,14 +503,8 @@ extension OrthogonalCommands {
         var critiqueJSON: JSONValue?
         var critiqueExit: Int32 = 0
         if command.critique {
-            let panels: [[String: Any]] = cells.map { cell in
-                [
-                    "panelId": cell.id,
-                    "route": cell.route,
-                    "theme": cell.theme,
-                    "snapshot": cell.snapshot,
-                ]
-            }
+            // Only forward panels backed by actual captured image files (never opaque snapshot IDs).
+            let panels: [[String: Any]] = []
             let tmpPanels = FileManager.default.temporaryDirectory
                 .appendingPathComponent("faber-matrix-panels-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: tmpPanels) }
@@ -487,16 +521,16 @@ extension OrthogonalCommands {
             critiqueJSON = res.output
             critiqueExit = res.exitCode
         }
+        let finalOK = allOK && (!command.requireCritique || critiqueExit == 0)
         let receipt = MatrixReceipt(
-            ok: allOK,
+            ok: finalOK,
             cells: cells,
             count: cells.count,
             headSha: headSha,
             visualEvidenceSha: visualEvidenceSha,
             critique: critiqueJSON
         )
-        let exitCode: Int32 = (!receipt.ok || (command.requireCritique && critiqueExit != 0)) ? 1 : 0
-        return emit(receipt, exit: exitCode, json: command.json, plain: "\(cells.count) cell(s)")
+        return emit(receipt, exit: finalOK ? 0 : 1, json: command.json, plain: "\(cells.count) cell(s)")
     }
 }
 

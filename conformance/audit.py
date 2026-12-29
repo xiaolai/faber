@@ -812,6 +812,15 @@ def run_unified_audit(
                 require_full=require_full,
             )
             findings.extend(evidence_freshness.get("findings") or [])
+    elif evidence_receipt_path is not None:
+        fallback_dir = evidence_receipt_path.resolve().parent if evidence_receipt_path.exists() else Path.cwd()
+        evidence_freshness = check_evidence_freshness(
+            fallback_dir,
+            evidence_receipt_path=evidence_receipt_path,
+            strict=strict,
+            require_full=require_full,
+        )
+        findings.extend(evidence_freshness.get("findings") or [])
 
     if critique or require_critique:
         panels: List[Dict[str, Any]] = []
@@ -833,7 +842,10 @@ def run_unified_audit(
                     "elements": inspect_payload.get("nodes") if isinstance(inspect_payload.get("nodes"), list) else [],
                 })
             elif bundle_dir is not None and bundle_dir.is_dir():
-                from .rubric import _bundle_screens
+                if __package__ in (None, ""):
+                    from conformance.rubric import _bundle_screens  # type: ignore[import-not-found]
+                else:
+                    from .rubric import _bundle_screens
                 for screen_id, data, frame_path in _bundle_screens(bundle_dir, platform):
                     panels.append({
                         "panelId": screen_id,

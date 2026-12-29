@@ -24,6 +24,7 @@ public struct RawAccessibilityNode: Sendable, Equatable {
     public var isLargeText, isUIComponent: Bool?
     public var fontCJKVerified: Bool?
     public var toggleState: ToggleState?
+    public var hasKeyboardFocus: Bool?
 
     public init(
         role: String,
@@ -61,7 +62,8 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         isLargeText: Bool? = nil,
         isUIComponent: Bool? = nil,
         fontCJKVerified: Bool? = nil,
-        toggleState: ToggleState? = nil
+        toggleState: ToggleState? = nil,
+        hasKeyboardFocus: Bool? = nil
     ) {
         self.role = role
         self.name = name
@@ -99,6 +101,7 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         self.isUIComponent = isUIComponent
         self.fontCJKVerified = fontCJKVerified
         self.toggleState = toggleState
+        self.hasKeyboardFocus = hasKeyboardFocus
     }
 }
 

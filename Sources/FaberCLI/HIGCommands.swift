@@ -92,6 +92,46 @@ extension OrthogonalCommands {
                     desktopExit = 1
                 }
                 let desktopSuppressed = receipt.suppressed
+                var evidenceFreshnessSummary: EvidenceFreshnessSummary?
+                if let receiptPath = command.evidenceReceipt {
+                    evidenceFreshnessSummary = RubricCritiqueCommands.runEvidenceFreshness(
+                        at: baseDir,
+                        evidenceReceipt: URL(fileURLWithPath: receiptPath),
+                        strict: command.strict,
+                        requireFull: command.requireFull
+                    )
+                    if let ef = evidenceFreshnessSummary {
+                        desktopFindings.append(contentsOf: ef.findings)
+                        if ef.findings.contains(where: { $0.severity == "error" }) {
+                            desktopVerdict = .fail
+                            desktopExit = 1
+                        }
+                    }
+                }
+                var critiquePayload: JSONValue?
+                if command.critique || command.requireCritique {
+                    let res = try RubricCritiqueCommands.runCritique(
+                        platform: "linux",
+                        repo: baseDir,
+                        panelsJSON: nil,
+                        authorFamily: command.authorFamily,
+                        requireCritique: command.requireCritique
+                    )
+                    critiquePayload = res.output
+                    if command.requireCritique && res.exitCode != 0 {
+                        desktopFindings.append(UnifiedAuditFinding(
+                            ruleId: "AUD-CRITIQUE-REQUIRED",
+                            source: "critique",
+                            tier: "rubric",
+                            severity: "error",
+                            confidence: "measured",
+                            message: "Required cross-family critique failed or remained UNMEASURED.",
+                            nativeFix: "Configure a decoupled cross-family evaluator via FABER_CRITIQUE_CMD or omit --require-critique."
+                        ))
+                        desktopVerdict = .fail
+                        desktopExit = 1
+                    }
+                }
                 let desktopMaxAllowed = command.maxSuppressions ?? project.audit?.maxSuppressions
                 var desktopByRule: [String: Int] = [:]
                 for item in desktopSuppressed {
@@ -141,6 +181,10 @@ extension OrthogonalCommands {
                     findings: desktopFindings,
                     suppressed: desktopSuppressed,
                     reason: receipt.reason,
+                    evidenceFreshness: evidenceFreshnessSummary,
+                    headSha: evidenceFreshnessSummary?.headSha,
+                    visualEvidenceSha: evidenceFreshnessSummary?.visualEvidenceSha,
+                    critique: critiquePayload,
                     targetId: receipt.targetId,
                     desktop: receipt.desktop,
                     sourceEvidence: receipt.sourceEvidence
@@ -257,8 +301,7 @@ extension OrthogonalCommands {
             )
         }
 
-        if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence
-            && !command.critique && !command.requireCritique && command.evidenceReceipt == nil {
+        if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence {
             var resolvedStaticDir = command.targetPath.map { URL(fileURLWithPath: $0).path }
                 ?? command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
             if command.staticAudit && resolvedStaticDir == nil {
@@ -281,6 +324,10 @@ extension OrthogonalCommands {
             if let baseline = command.baseline { params["baseline"] = URL(fileURLWithPath: baseline).path }
             if let maxSuppressions = command.maxSuppressions { params["maxSuppressions"] = maxSuppressions }
             if command.requireFull { params["requireFull"] = true }
+            if let evidenceReceipt = command.evidenceReceipt { params["evidenceReceipt"] = URL(fileURLWithPath: evidenceReceipt).path }
+            if command.critique { params["critique"] = true }
+            if command.requireCritique { params["requireCritique"] = true }
+            if let authorFamily = command.authorFamily { params["authorFamily"] = authorFamily }
             if command.liveAudit || (command.rubric && command.targetId != nil) {
                 let targetHint = command.targetId ?? command.platform
                 if let resolved = try? resolveDaemonSession(targetOrSession: targetHint) {

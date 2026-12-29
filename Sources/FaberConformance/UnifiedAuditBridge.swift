@@ -207,10 +207,14 @@ public struct SurfaceCoverageSummary: Codable, Equatable, Hashable, Sendable {
     }
 
     public var warningMessage: String? {
-        let interactive = sheetCount + popoverCount + settingsCount
         var parts: [String] = []
-        if interactive > 0 && coveredSurfaces == 0 {
-            parts.append("\(interactive) declared sheet/popover/settings surface(s) with 0 covered in faber.yaml")
+        if !missingSurfaces.isEmpty {
+            let interactive = sheetCount + popoverCount + settingsCount
+            if interactive > 0 && coveredSurfaces == 0 {
+                parts.append("\(interactive) declared sheet/popover/settings surface(s) with 0 covered in faber.yaml")
+            } else {
+                parts.append("uncovered surfaces: \(missingSurfaces.joined(separator: ", "))")
+            }
         }
         if !missingEmptyStates.isEmpty {
             parts.append("missing empty-state fixtures for: \(missingEmptyStates.joined(separator: ", "))")

@@ -100,15 +100,19 @@ def test_surface_coverage_swift_ignores_comments_strings_and_excludes(tmp_path: 
         encoding="utf-8",
     )
 
+    # Workspace alias only applies to canonical ContentView, NOT arbitrary split views like HealthDoctorSheetView.
+    (src / "HealthDoctorSheetView.swift").write_text(
+        "import SwiftUI\nstruct HealthDoctorSheetView: View { var body: some View { NavigationSplitView { Text(\"A\") } detail: { Text(\"B\") } } }\n",
+        encoding="utf-8",
+    )
     cov = scan_surface_coverage(tmp_path, platform="macos")
     assert cov["sheetCount"] == 1
     assert cov["popoverCount"] == 1
     assert cov["settingsCount"] == 2
-    assert cov["declaredSurfaces"] == 6
-    # Workspace split/list match declared `home` route with empty+populated fixtures (finding #7),
-    # while sheet, popover, and both settings tabs stay uncovered!
-    assert cov["coveredSurfaces"] == 2
-    assert cov["status"] == "PARTIAL"
+    assert cov["declaredSurfaces"] == 7
+    assert cov["coveredSurfaces"] == 0
+    assert cov["status"] == "UNCOVERED"
+    assert "split:healthdoctorsheetview" in cov["missingSurfaces"]
     assert "sheet:exportsheet" in cov["missingSurfaces"]
     assert "popover:filterpopover" in cov["missingSurfaces"]
     assert "settings:general" in cov["missingSurfaces"]
@@ -405,6 +409,10 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
     # Decoupled 2-step Analyze -> Judge flow
     seen_steps: list[str] = []
 
+    # Ensure fake_evaluator covers ALL declared rubric criterion IDs (R2 #4).
+    from conformance.critique import load_rubric_criteria
+    all_ids = [c["ruleId"] for c in load_rubric_criteria("macos", repo_root=tmp_path)]
+
     def fake_evaluator(packet: dict) -> dict:
         seen_steps.append(packet["step"])
         if packet["step"] == "analyze":
@@ -415,27 +423,35 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
                     {"panelId": "p1", "bounds": [0, 0, 100, 100], "fact": "Grouped form inside scroll view"},
                 ],
             }
-        return {
-            "modelFamily": "openai",
-            "items": [
-                {
-                    "ruleId": "DESIGN-01",
-                    "status": "FAIL",
+        items = [
+            {
+                "ruleId": "DESIGN-01",
+                "status": "FAIL",
+                "panelId": "p0",
+                "bounds": [0, 0, 100, 100],
+                "citation": "DESIGN.md:1",
+                "rationale": "Height collapsed",
+            },
+            {
+                "ruleId": "DESIGN-02",
+                "status": "NEEDS_FOUNDER_REVIEW",
+                "panelId": "p1",
+                "bounds": [0, 0, 100, 100],
+                "citation": "DESIGN.md:2",
+                "rationale": "Ambiguous scroll wrapper",
+            },
+        ]
+        for extra_id in all_ids:
+            if extra_id not in ("DESIGN-01", "DESIGN-02"):
+                items.append({
+                    "ruleId": extra_id,
+                    "status": "PASS",
                     "panelId": "p0",
                     "bounds": [0, 0, 100, 100],
-                    "citation": "DESIGN.md:1",
-                    "rationale": "Height collapsed",
-                },
-                {
-                    "ruleId": "DESIGN-02",
-                    "status": "NEEDS_FOUNDER_REVIEW",
-                    "panelId": "p1",
-                    "bounds": [0, 0, 100, 100],
-                    "citation": "DESIGN.md:2",
-                    "rationale": "Ambiguous scroll wrapper",
-                },
-            ]
-        }
+                    "citation": "rubric",
+                    "rationale": "OK",
+                })
+        return {"modelFamily": "openai", "items": items}
 
     measured = run_critique(
         platform="macos",
@@ -560,6 +576,93 @@ def test_critique_panel_cap_cross_family_unmeasured_and_two_step(tmp_path: Path)
         require_critique=True,
     )
     assert req_only["critique"]["analyzePacket"]["totalPanels"] == 1
-    assert req_only["critique"]["analyzePacket"]["somAnnotated"] is True
+    # Without explicit somImagePath/annotatedImagePath, somAnnotated must be False honestly (R2 #6).
+    assert req_only["critique"]["analyzePacket"]["somAnnotated"] is False
     assert any(f["ruleId"] == "AUD-CRITIQUE-REQUIRED" for f in req_only["findings"])
     assert req_only["exitCode"] == 1
+
+    # Missing modelFamily rejected (R2 #5), missing rubric criterion ID rejected (R2 #4).
+    missing_family = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: {"observations": [{"panelId": "p0", "fact": "ok"}]},
+        require_critique=True,
+    )
+    assert missing_family["status"] == "INVALID_EVALUATOR_OUTPUT"
+    assert missing_family["exitCode"] == 1
+
+    partial_judge = run_critique(
+        platform="macos",
+        panels=panels,
+        author_family="google",
+        evaluator_family="openai",
+        repo_root=tmp_path,
+        evaluator_runner=lambda pkt: (
+            {"modelFamily": "openai", "observations": [{"panelId": "p0", "fact": "ok"}]}
+            if pkt["step"] == "analyze"
+            else {"modelFamily": "openai", "items": [{"ruleId": "DESIGN-01", "status": "PASS", "panelId": "p0"}]}
+        ),
+        require_critique=True,
+    )
+    assert partial_judge["status"] == "INVALID_EVALUATOR_OUTPUT"
+    assert partial_judge["exitCode"] == 1
+
+    # Direct-script invocation `python3 conformance/audit.py --live --bundle ... --critique --json` (R2 #1)
+    # and live-only explicit --evidence-receipt without --target (R2 #2).
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "capture-manifest.json").write_text(
+        json.dumps({"platform": "web", "cells": []}),
+        encoding="utf-8",
+    )
+    inspect_file = tmp_path / "inspect.json"
+    inspect_file.write_text(json.dumps(inspect_payload), encoding="utf-8")
+    no_vis = tmp_path / "no-vis.json"
+    no_vis.write_text(json.dumps({"ok": True}), encoding="utf-8")
+    # 1. Direct script with --bundle --critique must never throw ImportError (R2 #1).
+    direct_bundle = subprocess.run(
+        [
+            "python3",
+            str(Path(__file__).resolve().parents[1] / "audit.py"),
+            "--live",
+            "--platform",
+            "web",
+            "--bundle",
+            str(bundle),
+            "--critique",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "ImportError" not in direct_bundle.stderr
+    assert direct_bundle.returncode in (0, 1, 3)
+
+    # 2. Live-only direct script with --inspect-json --critique --evidence-receipt (without --target) runs freshness check (R2 #2).
+    direct_proc = subprocess.run(
+        [
+            "python3",
+            str(Path(__file__).resolve().parents[1] / "audit.py"),
+            "--live",
+            "--platform",
+            "web",
+            "--inspect-json",
+            str(inspect_file),
+            "--critique",
+            "--evidence-receipt",
+            str(no_vis),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "ImportError" not in direct_proc.stderr
+    assert direct_proc.returncode == 0
+    direct_json = json.loads(direct_proc.stdout)
+    assert direct_json["evidenceFreshness"]["status"] == "NO_VISUAL_EVIDENCE"
+    assert direct_json["critique"]["analyzePacket"]["totalPanels"] == 1

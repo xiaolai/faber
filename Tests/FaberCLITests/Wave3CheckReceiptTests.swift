@@ -104,6 +104,45 @@ struct Wave3CheckReceiptTests {
         #expect(strictOut.exitCode == 1)
         let strictReceipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(strictOut.stdout.utf8))
         #expect(strictReceipt.overallVerdict == "FAIL")
+
+        // NO_VISUAL_EVIDENCE also fails under --strict (R2 #13).
+        let noVisURL = repo.appendingPathComponent("contracts/proofs/no-vis.json")
+        try #"{"headSha":"\#(headSHA)"}"#.write(to: noVisURL, atomically: true, encoding: .utf8)
+        let noVisStrictOut = CheckCommands.run(CheckCommand(
+            directory: repo.path,
+            platform: "macos",
+            noAssets: true,
+            strict: true,
+            evidenceReceipt: noVisURL.path,
+            json: true
+        ))
+        #expect(noVisStrictOut.exitCode == 1)
+
+        // UnifiedAuditBridge SurfaceCoverageSummary.warningMessage fires whenever missingSurfaces is non-empty (R2 #8).
+        let partialCov = SurfaceCoverageSummary(
+            declaredSurfaces: 2,
+            coveredSurfaces: 1,
+            sheetCount: 1,
+            popoverCount: 0,
+            settingsCount: 0,
+            missingSurfaces: ["sheet:export"],
+            missingEmptyStates: [],
+            status: "PARTIAL"
+        )
+        #expect(partialCov.warningMessage?.contains("sheet:export") == true)
+
+        // matrix --web-run --require-critique rejects cleanly instead of skipping critique (R2 #14).
+        let webReplayOut = try OrthogonalCommands.matrix(MatrixCommand(
+            manifest: nil,
+            scenarios: [],
+            targets: [],
+            json: true,
+            webRun: "run-123",
+            critique: true,
+            requireCritique: true
+        ))
+        #expect(webReplayOut.exitCode == 1)
+        #expect(webReplayOut.stdout.contains("CRITIQUE_UNSUPPORTED_FOR_WEB_REPLAY"))
     }
 
     @Test("CLIParser and MCPServer parse Wave 3 critique and evidence-receipt flags cleanly")

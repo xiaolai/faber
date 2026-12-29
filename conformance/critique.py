@@ -121,13 +121,15 @@ def chunk_som_panels(
 
 
 def _panel_has_visual_evidence(panel: Dict[str, Any]) -> bool:
-    for key in ("imagePath", "annotatedImagePath", "image"):
+    """True only when the panel actually carries an explicit annotated SoM image path."""
+    for key in ("somImagePath", "annotatedImagePath"):
         val = panel.get(key)
         if isinstance(val, str) and val.strip():
             return True
-    elements = panel.get("elements")
-    if isinstance(elements, list) and elements:
-        return any(isinstance(el, dict) and el.get("bounds") is not None for el in elements)
+    if panel.get("somAnnotated") is True:
+        img = panel.get("imagePath") or panel.get("image")
+        if isinstance(img, str) and img.strip():
+            return True
     return False
 
 
@@ -377,7 +379,12 @@ def run_critique(
     if not isinstance(analyze_result, dict):
         return _fail_status("INVALID_EVALUATOR_OUTPUT", "Analyze response must be a JSON object.")
     reported_analyze_family = _reported_response_family(analyze_result)
-    if reported_analyze_family is not None and (reported_analyze_family == norm_author or reported_analyze_family == "unknown"):
+    if reported_analyze_family is None or reported_analyze_family == "unknown":
+        return _fail_status(
+            "INVALID_EVALUATOR_OUTPUT",
+            "Analyze response must explicitly declare cross-family 'modelFamily' or 'family'.",
+        )
+    if reported_analyze_family == norm_author:
         return _fail_status(
             "SAME_FAMILY_REJECTED",
             f"SAME_FAMILY_REJECTED: analyze response reported model family '{reported_analyze_family}' (author='{norm_author}').",
@@ -420,7 +427,13 @@ def run_critique(
     if not isinstance(judge_result, dict):
         return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge response must be a JSON object.", judge_packet=judge_packet)
     reported_judge_family = _reported_response_family(judge_result)
-    if reported_judge_family is not None and (reported_judge_family == norm_author or reported_judge_family == "unknown"):
+    if reported_judge_family is None or reported_judge_family == "unknown":
+        return _fail_status(
+            "INVALID_EVALUATOR_OUTPUT",
+            "Judge response must explicitly declare cross-family 'modelFamily' or 'family'.",
+            judge_packet=judge_packet,
+        )
+    if reported_judge_family == norm_author:
         return _fail_status(
             "SAME_FAMILY_REJECTED",
             f"SAME_FAMILY_REJECTED: judge response reported model family '{reported_judge_family}' (author='{norm_author}').",
@@ -435,12 +448,36 @@ def run_critique(
     if items is None:
         return _fail_status("INVALID_EVALUATOR_OUTPUT", "Judge items must be objects with status PASS, FAIL, or NEEDS_FOUNDER_REVIEW.", judge_packet=judge_packet)
 
+    expected_rule_ids = {str(c.get("ruleId") or "") for c in checklist if str(c.get("ruleId") or "")}
+    seen_rule_ids: set[str] = set()
     for item in items:
+        rid = item["ruleId"].strip()
+        if not rid or rid == "RUBRIC-UNKNOWN":
+            return _fail_status(
+                "INVALID_EVALUATOR_OUTPUT",
+                "Judge item missing valid 'ruleId'.",
+                judge_packet=judge_packet,
+            )
+        if expected_rule_ids and rid not in expected_rule_ids:
+            return _fail_status(
+                "INVALID_EVALUATOR_OUTPUT",
+                f"Judge item cited unknown rubric ruleId '{rid}'.",
+                judge_packet=judge_packet,
+            )
+        seen_rule_ids.add(rid)
         pid = item["panelId"].strip()
         if pid and observed_panel_ids and pid not in observed_panel_ids:
             return _fail_status(
                 "INVALID_EVALUATOR_OUTPUT",
-                f"Judge item '{item['ruleId']}' cited unobserved panelId '{pid}'.",
+                f"Judge item '{rid}' cited unobserved panelId '{pid}'.",
+                judge_packet=judge_packet,
+            )
+    if expected_rule_ids:
+        missing_rules = sorted(expected_rule_ids - seen_rule_ids)
+        if missing_rules:
+            return _fail_status(
+                "INVALID_EVALUATOR_OUTPUT",
+                f"Judge response omitted rubric criterion ID(s): {', '.join(missing_rules)}.",
                 judge_packet=judge_packet,
             )
 
@@ -465,7 +502,7 @@ def run_critique(
         "reason": None,
         "platform": plat,
         "authorFamily": norm_author,
-        "evaluatorFamily": reported_judge_family or reported_analyze_family or chosen_eval,
+        "evaluatorFamily": reported_judge_family,
         "requireCritique": require_critique,
         "analyzePacket": analyze_packet,
         "judgePacket": judge_packet,

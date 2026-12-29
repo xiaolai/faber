@@ -62,7 +62,7 @@
   "Sources/FaberCLI/CheckCommands.swift": {
     "reason": "Stamps headSha/visualEvidenceSha on FaberCheckReceipt, surfaces surfaceCoverage and AUD-STALE-EVIDENCE warnings, and honors --evidence-receipt (#3537).",
     "role": "adapter",
-    "sha256": "6bf7a6fe072ddc820b2826c7bb5e84c53048a3dee7aa493df0e11e3c6be3c0c1"
+    "sha256": "54b170fd857c43c04edc5e7b0918fefad100cf28d5cd34875a83390d57ec711b"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
@@ -107,7 +107,7 @@
   "Sources/FaberCLI/HIGCommands.swift": {
     "reason": "Parses and forwards Wave 3 --evidence-receipt, --critique, --require-critique, and --author-family flags and prints surface/freshness warnings (#3537).",
     "role": "adapter",
-    "sha256": "3f94ba888eda0bcb1ffd17b9001be6e2fd362c6110fbeb1d041f62266f641e4b"
+    "sha256": "2642d993c6bdb1b975dd5144006393e412f79928ab0b6665c8a2be91e7d94786"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -127,7 +127,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Stamps headSha/visualEvidenceSha on MatrixReceipt and runs opt-in decoupled critique via RubricCritiqueCommands (#3537).",
     "role": "adapter",
-    "sha256": "df921cca985d2edadeb40e9ea2feaf8d6b3c5d096d1adc1dc2f31484990fe951"
+    "sha256": "b39d72200599011c1c42782157ae3a63f17067c0ffb077c3d226cd3e179c7ed1"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -362,7 +362,7 @@
   "Sources/FaberConformance/UnifiedAuditBridge.swift": {
     "reason": "Adds optional SurfaceCoverageSummary, EvidenceFreshnessSummary, headSha, visualEvidenceSha, and critique fields plus bridge flags (#3537).",
     "role": "contract",
-    "sha256": "cea285ad1f86ce92ffab42499af55bb8e3ab3ce5e39550d6e8fc5a70b7a8d0d9"
+    "sha256": "525025876dea09b04fb960b086ce524cb000663cfcb14a390590c828017c36e8"
   },
   "Sources/FaberCore/AtomicLockedJSONStore.swift": {
     "reason": "Re-exports AtomicLockedJSONStore, AtomicStoreError, and FaberProcessLeases from FaberProtocol for FaberCore consumers.",
@@ -467,7 +467,7 @@
   "Sources/FaberDaemonCore/AnalysisRPC.swift": {
     "reason": "Daemon RPC adapter forwarding maxSuppressions/requireFull and preserving coverageStatus, unmeasuredTiers, suppressionBudget, summary, and suppressed in AuditReceipt (#3524).",
     "role": "adapter",
-    "sha256": "fccb1d17ef6d9997bcc60612ea8081929bc6fde2ab94a5474faaaec09afde658"
+    "sha256": "3e7d24f7f954d241bc7b4e061c3ca9ccf18976059acea544174a0513b24760ea"
   },
   "Sources/FaberDaemonCore/AppRPC.swift": {
     "reason": "Parses manifest commands and invokes native process or session transports. Rust selects app operations, route eligibility, hook admission and observed outcomes. ManifestHookRunner isolated on: target seed execution via SafeSubprocess with redaction, plus target.launchArgs forwarding on supported platforms after pre-launch seed hooks (#3478).",
@@ -582,7 +582,7 @@
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks. Executes declared fixture.seed hooks via ManifestHookRunner before capture with fail-closed error codes and redacted receipts (#3478).",
     "role": "adapter",
-    "sha256": "4ecbeba8ba7d6fd9b7913ee1ba628b2c7c4e5a39b9f7b6d5ba701ab5d8106e5a"
+    "sha256": "7875ee17cab212640d6e5f9388230a3d3b632a648151805cc61ae8f7887eeea8"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
     "reason": "Owns synchronized socket queues and native timers; increments shmFramesSent/shmBytesAvoidedOnSocket/socketFallbackFrames strictly after successful enqueue (Wave C, #3290).",
@@ -607,7 +607,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Integrates SettleStabilityEvaluator settleIgnoreRegions and bounded localized ticking fallback without forging bracketed evidence (#3537).",
     "role": "adapter",
-    "sha256": "823b2a3c6929e5e0b10e7739ca36d57cb8d43a94e02540f171c536b1f1c4d68d"
+    "sha256": "b451462b4a6d051c44fc6ed291030653fb0925cf9656f14039c17511adce8c4f"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -662,7 +662,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue, recovery, stop-plan, and detach-refund (faber_resource_detach_refund_v1) decisions; scopes bare-metal SSH lease host to resolved override destination, treats remote Linux as remote during recovery, and fences confirmVMStopped to startup leaseId (#3182).",
     "role": "adapter",
-    "sha256": "65c16468b9917542c73566d2a94c03e59da06cccea883fbf084495111fa08698"
+    "sha256": "ba76d751e1adf053f1967adaca11d0de52a90b03a283b86400251f6d602a32a7"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -712,7 +712,7 @@
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
     "role": "adapter",
-    "sha256": "e7ebc36f6138f5270afb4fbe5eacf6be4acbc724ca893f0a18fdf3d2d2abb2fc"
+    "sha256": "9af48308773452b9ab2a29d6dae21ba79e8a4cc727a3c1f90b3ffc45833d0883"
   },
   "Sources/FaberDaemonCore/SSHVNCTunnel.swift": {
     "reason": "Lifecycle-safe SSH loopback tunnel lease with host validation, Darwin proc_pidinfo/proc_pidfdinfo listening-socket PID ownership verification, bind-collision retries, single-reader poll+read stderr drain, and SafeSubprocess teardown (#3096, #3117).",
@@ -1742,7 +1742,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219). Fall back once to MacOSLiveAdapter cliclick only when remote faber-macos-guest is missing/non-executable (exit 126/127) (#3232).",
     "role": "adapter",
-    "sha256": "bbd9155df83f8658aeb0018b256b93c7256fdcc1098943c293c5bb5529bd7451"
+    "sha256": "0fb00d0c9b043bc381587f54e3c8f473e297e03f77afe6d27d16a3fd430f5323"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1787,7 +1787,7 @@
   "Sources/FaberRuntime/Drivers/SettleStability.swift": {
     "reason": "Defines SettleIgnoreRegion, SettleStabilityEvaluator localized tick fallback, and PostActionReconciler outcome classification (#3537).",
     "role": "contract",
-    "sha256": "110ed91548ba37903a30402412069004c046acd047b82cf98d9d8206311d6bb1"
+    "sha256": "eb36cbf54b026b286108f471e0636fbd2662136692b87f8ad38b2c6af13a070f"
   },
   "Sources/FaberRuntime/Drivers/SurfaceDriver.swift": {
     "reason": "Surface and web driver interfaces specify operations, defaults and transport failure types.",
@@ -1867,7 +1867,7 @@
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",
     "role": "adapter",
-    "sha256": "195ff6b9c1565a0a09b15782353d20435d09ae5cfea41a4ee05ec05911db4437"
+    "sha256": "c18388fa09db0a8cc6907d01554d9f987fd2634144bd3303c571deab88ecbc28"
   },
   "Sources/FaberRuntime/Observability/LogRingBuffer.swift": {
     "reason": "Stores ordered native log lines and executes Rust drop, append, eviction, sequencing and pagination effects.",
@@ -2267,7 +2267,7 @@
   "conformance/audit.py": {
     "reason": "Wires Wave 3 surface_coverage, evidence_freshness, and opt-in critique into unified audit JSON receipt and CLI warnings (#3537).",
     "role": "adapter",
-    "sha256": "ca6057061dff2c8da63fe5711f23e0c41d58079cc256868702723d9622bddef9"
+    "sha256": "ebd29b74b708e4f11478ef7022cb4aace786b45a2129f97d00a42adbeeb2b05a"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",
@@ -2357,7 +2357,7 @@
   "conformance/critique.py": {
     "reason": "Opt-in decoupled cross-family 2-step Analyze-then-Judge critique helper (max 4 panels/sheet, honest UNMEASURED when evaluator unconfigured) (#3537).",
     "role": "adapter",
-    "sha256": "70063b4cafe433ba2de0ed1702ee2623026d0739078bbcf3c9c1f4b32b9aac6c"
+    "sha256": "deaf2752548cf927bfd247d34200b76cb2c93d3933dd9e188f70504194dda8f9"
   },
   "conformance/dhash.py": {
     "reason": "Pillow pixel I/O and finding formatting. Rust computes perceptual hashes, distance and grading bands.",
@@ -2452,7 +2452,7 @@
   "conformance/surface_coverage.py": {
     "reason": "Pure-stdlib SwiftUI/Web UI surface-inventory completeness scanner emitting AUD-SURFACE-COVERAGE against faber.yaml (#3537).",
     "role": "adapter",
-    "sha256": "07d50ca5e4ed2d87508f709e2ac3524300897a97d1924cb3a0dfe1a2bec54f04"
+    "sha256": "1a47ad21f9d68e40f10c522f715c241daa754eabb8968f83fbf744bcfca7937d"
   },
   "conformance/tier2.py": {
     "reason": "Reads evidence bundles, verifies XPL-003 against a real parsed feature-parity-ledger.json receipt via Rust visual-parity (emitting UNMEASURED when absent), and populates measured summaries.",

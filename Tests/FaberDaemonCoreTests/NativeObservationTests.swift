@@ -621,7 +621,7 @@ struct NativeObservationTests {
         #expect(receipt.dispatch == .sent)
         #expect(receipt.effectOutcome == "VERIFIED_EFFECT")
 
-        // Confirm SessionStart decodes settle metadata cleanly (finding #20).
+        // Confirm SessionStart decodes settle metadata cleanly (R1 #20 / R2 #7).
         let decodedStart = try JSONDecoder().decode(
             SessionStart.self,
             from: Data(#"{"targetId":"t","platform":"macos","settleIgnoreRegions":[{"x":0,"y":0,"width":20,"height":10}],"settleAllowLocalizedTick":true}"#.utf8)
@@ -629,26 +629,54 @@ struct NativeObservationTests {
         #expect(decodedStart.settleAllowLocalizedTick == true)
         #expect(decodedStart.settleIgnoreRegions?.count == 1)
 
-        // Confirm explicit ignore-region rejection returns unstable even when pixels differ in a small region (finding #19).
-        let w = 100, hh = 100
-        let beforeRGBA = [UInt8](repeating: 240, count: w * hh * 4)
-        var afterRGBA = beforeRGBA
-        for y in 20..<40 {
-            for x in 20..<40 {
-                let idx = (y * w + x) * 4
-                afterRGBA[idx] = 20
-                afterRGBA[idx + 1] = 20
-                afterRGBA[idx + 2] = 20
+        // Confirm ActReceipt round-trips effectOutcome through SQLiteLedger replay (R2 #12).
+        let replayReceipt = try h.router.handle("act", JSONValue(encoding: ActRequest(
+            session: before.session,
+            epoch: before.epoch,
+            snapshot: before.snapshot,
+            actionId: "desktop-tap-changed",
+            action: .init(op: .tap, ref: "@e2"),
+            timeoutMs: 5_000,
+            thenInspect: true
+        ))).decode(ActReceipt.self)
+        #expect(replayReceipt.effectOutcome == "VERIFIED_EFFECT")
+
+        // Confirm NativeObservations.similar directly rejects explicit ignore-region mismatch without SSIM fallthrough (R2 #19).
+        let obsEngine = NativeObservations(
+            store: try ArtifactStore(root: root.appendingPathComponent("sim-artifacts")),
+            mobile: h.driver,
+            desktop: h.driver
+        )
+        func makeSolidPNG(badgeColor: (UInt8, UInt8, UInt8)) throws -> Data {
+            let w = 160, hh = 120
+            var rgba = [UInt8](repeating: 240, count: w * hh * 4)
+            for y in 40..<70 {
+                for x in 40..<70 {
+                    let i = (y * w + x) * 4
+                    rgba[i] = badgeColor.0
+                    rgba[i + 1] = badgeColor.1
+                    rgba[i + 2] = badgeColor.2
+                    rgba[i + 3] = 255
+                }
             }
+            let ctx = CGContext(
+                data: &rgba, width: w, height: hh, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            let cg = ctx.makeImage()!
+            let data = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, cg, nil)
+            CGImageDestinationFinalize(dest)
+            return data as Data
         }
-        let verdict = SettleStabilityEvaluator.evaluateRGBA(
-            beforeRGBA: beforeRGBA,
-            afterRGBA: afterRGBA,
-            width: w,
-            height: hh,
-            ignoreRegions: [SettleIgnoreRegion(x: 0, y: 0, width: 10, height: 10)],
+        let pngA = try makeSolidPNG(badgeColor: (240, 240, 240))
+        let pngB = try makeSolidPNG(badgeColor: (20, 20, 20))
+        let simResult = try obsEngine.similar(
+            pngA, pngB, px: [160, 120], scale: 1.0, tickingNodes: nil,
+            extraIgnoreRegions: [SettleIgnoreRegion(x: 0, y: 0, width: 10, height: 10)],
             structuralStable: true
         )
-        #expect(!verdict.isStable)
+        #expect(!simResult.stable)
     }
 }

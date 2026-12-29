@@ -297,7 +297,7 @@ final class NativeObservations: Sendable {
         }
     }
 
-    private func similar(
+    func similar(
         _ first: Data,
         _ second: Data,
         px: [Int],
@@ -916,7 +916,8 @@ final class NativeObservations: Sendable {
                 effectOutcome: effectOutcome)
         }
 
-        func convertRawToLiveAX(_ raw: [RawAccessibilityNode]) -> LiveAXNode {
+        func convertRawToLiveAX(_ raw: [RawAccessibilityNode]) -> LiveAXNode? {
+            guard !raw.isEmpty else { return nil }
             func toNode(_ n: RawAccessibilityNode) -> LiveAXNode {
                 LiveAXNode(
                     automationId: n.nativeId ?? "",
@@ -924,7 +925,7 @@ final class NativeObservations: Sendable {
                     controlType: n.role,
                     bounds: LiveAXBounds(x: Int(n.x.rounded()), y: Int(n.y.rounded()), width: Int(max(0, n.width).rounded()), height: Int(max(0, n.height).rounded())),
                     isEnabled: n.enabled,
-                    hasKeyboardFocus: false,
+                    hasKeyboardFocus: n.hasKeyboardFocus ?? false,
                     isOffscreen: n.visible.map { !$0 },
                     isInteractive: n.interactive,
                     rowGroup: n.rowGroup,
@@ -1011,6 +1012,8 @@ final class NativeObservations: Sendable {
         if reconcileDesktopTap && capturedBeforeRaw == nil {
             capturedBeforeRaw = try? source.tree(live)
         }
+        // Re-check deadline immediately after pre-action AX capture before dispatching input.
+        guard ContinuousClock.now < deadline else { return try receipt(.rejected) }
         var dispatched = false
         do {
             for command in commands {
@@ -1021,12 +1024,15 @@ final class NativeObservations: Sendable {
             let sampled = try sample(live, until: deadline, retry: true, fastMode: fastMode)
             var reconciledOutcome: String?
             if reconcileDesktopTap {
-                if let beforeRaw = capturedBeforeRaw {
+                if let beforeRaw = capturedBeforeRaw, let beforeNode = convertRawToLiveAX(beforeRaw) {
                     let result = PostActionReconciler.reconcile(
-                        before: convertRawToLiveAX(beforeRaw),
+                        before: beforeNode,
                         observeAfter: {
                             let afterRaw = try source.tree(live)
-                            return convertRawToLiveAX(afterRaw)
+                            guard let afterNode = convertRawToLiveAX(afterRaw) else {
+                                throw LiveRuntimeError.ioFailed("Post-action accessibility tree was empty.")
+                            }
+                            return afterNode
                         }
                     )
                     reconciledOutcome = result.outcome.rawValue
@@ -1039,12 +1045,15 @@ final class NativeObservations: Sendable {
             if dispatched {
                 let fallbackOutcome: String?
                 if reconcileDesktopTap {
-                    if let beforeRaw = capturedBeforeRaw {
+                    if let beforeRaw = capturedBeforeRaw, let beforeNode = convertRawToLiveAX(beforeRaw) {
                         fallbackOutcome = PostActionReconciler.reconcile(
-                            before: convertRawToLiveAX(beforeRaw),
+                            before: beforeNode,
                             observeAfter: {
                                 let afterRaw = try source.tree(live)
-                                return convertRawToLiveAX(afterRaw)
+                                guard let afterNode = convertRawToLiveAX(afterRaw) else {
+                                    throw LiveRuntimeError.ioFailed("Post-action accessibility tree was empty.")
+                                }
+                                return afterNode
                             }
                         ).outcome.rawValue
                     } else {

@@ -160,9 +160,9 @@ extension DaemonRouter {
     }
 
     private struct AuditOptions: Decodable {
-        let targetPath, session, snapshot, baseline: String?
+        let targetPath, session, snapshot, baseline, evidenceReceipt, authorFamily: String?
         let platform: FaberPlatform?
-        let `static`, live, rubric, strict, includeInferred, changedOnly, requireFull: Bool?
+        let `static`, live, rubric, strict, includeInferred, changedOnly, requireFull, critique, requireCritique: Bool?
         let maxSuppressions: Int?
     }
 
@@ -222,7 +222,11 @@ extension DaemonRouter {
             staticAudit: useStatic, liveAudit: useLive, rubricAudit: useRubric,
             strict: request.strict ?? false, includeInferred: request.includeInferred ?? false,
             changedOnly: request.changedOnly ?? false, baselineURL: request.baseline.map(file),
-            maxSuppressions: request.maxSuppressions, requireFull: request.requireFull ?? false
+            maxSuppressions: request.maxSuppressions, requireFull: request.requireFull ?? false,
+            evidenceReceiptURL: request.evidenceReceipt.map { URL(fileURLWithPath: $0) },
+            critique: request.critique ?? false,
+            requireCritique: request.requireCritique ?? false,
+            authorFamily: request.authorFamily
         )
         let report = try UnifiedAuditBridge().run(options: options)
         // Only attach references that the matching observation actually owns.

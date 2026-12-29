@@ -278,8 +278,10 @@ public enum PostActionReconciler {
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) -> PostActionReconciliationResult {
         let totalAttempts = max(1, 1 + max(0, maxRetries))
-        let requiredUnchangedForNoEffect = min(2, totalAttempts)
+        let requiredConsistent = min(2, totalAttempts)
         var unchangedCount = 0
+        var lastChangedSnapshot: LiveAXNode?
+        var changedStreak = 0
         var sawError = false
         var lastError: String?
 
@@ -287,14 +289,27 @@ public enum PostActionReconciler {
             do {
                 let after = try observeAfter()
                 if hasSemanticDifference(before: before, after: after) {
-                    return PostActionReconciliationResult(
-                        outcome: .verifiedEffect,
-                        attempts: attempt,
-                        detail: "AX state changed after \(attempt) observation(s)."
-                    )
+                    if let priorChanged = lastChangedSnapshot, !hasSemanticDifference(before: priorChanged, after: after) {
+                        changedStreak += 1
+                    } else {
+                        lastChangedSnapshot = after
+                        changedStreak = 1
+                    }
+                    if changedStreak >= requiredConsistent {
+                        return PostActionReconciliationResult(
+                            outcome: .verifiedEffect,
+                            attempts: attempt,
+                            detail: "AX state change persisted across \(changedStreak) consecutive observation(s)."
+                        )
+                    }
+                } else {
+                    lastChangedSnapshot = nil
+                    changedStreak = 0
+                    unchangedCount += 1
                 }
-                unchangedCount += 1
             } catch {
+                lastChangedSnapshot = nil
+                changedStreak = 0
                 sawError = true
                 lastError = error.localizedDescription
             }
@@ -303,7 +318,7 @@ public enum PostActionReconciler {
             }
         }
 
-        if unchangedCount >= requiredUnchangedForNoEffect && !sawError {
+        if unchangedCount >= requiredConsistent && !sawError {
             return PostActionReconciliationResult(
                 outcome: .noEffect,
                 attempts: totalAttempts,
@@ -320,7 +335,7 @@ public enum PostActionReconciler {
         return PostActionReconciliationResult(
             outcome: .outcomeUnknown,
             attempts: totalAttempts,
-            detail: "Insufficient consistent observations (\(unchangedCount)/\(requiredUnchangedForNoEffect)) to classify NO_EFFECT."
+            detail: "Post-action state did not persist consistently across \(requiredConsistent) consecutive observation(s)."
         )
     }
 }
