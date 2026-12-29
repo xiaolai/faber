@@ -274,7 +274,11 @@ def _check_css(
     css_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip().startswith("--"))
     css = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), css, flags=re.S)
     for definition in re.finditer(r"@define-color\s+([\w-]+)\s+([^;]+)", css):
-        if any(definition[1].startswith(p.lstrip("-")) for p in extra_token_prefixes if isinstance(p, str) and p.strip()):
+        if any(
+            re.match(r"(?<![A-Za-z0-9_])" + re.escape(p.lstrip("-")), definition[1])
+            for p in extra_token_prefixes
+            if isinstance(p, str) and p.strip()
+        ):
             continue
         for color in _FIXED_COLOR.finditer(definition[2]):
             _color(path, raw, findings, first_line + css.count("\n", 0, definition.start()), color.group())
@@ -627,10 +631,15 @@ def analyze_rust_with_meta(
             val_expr = arg.strip()
             folded = try_fold_numeric_expr(val_expr, local_consts)
             numeric = evaluate("numeric", "gtk", folded if folded is not None else "none")
-            is_extra_tok = any(p in val_expr for p in extra_token_prefixes if isinstance(p, str) and p.strip())
+            is_extra_tok = any(
+                re.search(r"(?<![A-Za-z0-9_])" + re.escape(p), val_expr)
+                for p in extra_token_prefixes
+                if isinstance(p, str) and p.strip()
+            )
             issue = evaluate("token-source", has_token_arithmetic(val_expr, token_prefixes),
                              bool(re.search(r"\b[a-z_]*metrics::", val_expr, re.IGNORECASE)) and not is_extra_tok,
-                             any(p in val_expr for p in token_prefixes), numeric, folded == 0, False)
+                             any(re.search(r"(?<![A-Za-z0-9_])" + re.escape(p), val_expr) for p in token_prefixes),
+                             numeric, folded == 0, False)
             if issue == 1:
                 findings.append(
                     make_finding(

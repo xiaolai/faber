@@ -40,6 +40,7 @@ if __package__ in (None, ""):
         CJK_RE, INTERACTIVE_ROLES, TARGET_FLOORS, GeometryNode, GraderFinding, Rect, Verdict,
         _clip_findings, _opt_float, _outside, _overlaps, extract_geometry_from_inspect, grade_layer1_geometry,
     )
+    from live_visual_detectors import run_live_visual_detectors  # type: ignore[import-not-found]
 else:
     from .color_contrast import (
         HEX_COLOR_RE, RGB_FUNC_RE, Image, _opacity, _sample_flattened_bg_rgb, apca_lc,
@@ -51,6 +52,7 @@ else:
         CJK_RE, INTERACTIVE_ROLES, TARGET_FLOORS, GeometryNode, GraderFinding, Rect, Verdict,
         _clip_findings, _opt_float, _outside, _overlaps, extract_geometry_from_inspect, grade_layer1_geometry,
     )
+    from .live_visual_detectors import run_live_visual_detectors
 
 EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_INFRA = 0, 1, 2, 3
 
@@ -225,6 +227,11 @@ def grade_inspect_payload(
         if isinstance(clean, dict) and clean.get("px") and clean["px"] != l2_metrics["imagePx"]:
             return _infra_report("IMAGE_SIZE_MISMATCH", platform)
 
+    detector_findings, detector_metrics = run_live_visual_detectors(
+        payload, image_path=image_path, to_px=transform, cell_id=cell_id,
+    )
+    l2_metrics["liveDetectors"] = detector_metrics
+
     l3_verdict = Verdict.SKIPPED
     l3_findings: List[GraderFinding] = []
     l3_meta: Dict[str, Any] = {"reason": "NO_BASELINE"}
@@ -237,7 +244,7 @@ def grade_inspect_payload(
         except (OSError, SyntaxError, ValueError):
             return _infra_report("INVALID_BASELINE", platform)
 
-    findings = l1_findings + l2_findings + l3_findings
+    findings = l1_findings + l2_findings + detector_findings + l3_findings
     verdict = combine_verdicts([
         Verdict.PASS, l3_verdict,
         *(Verdict(f.severity) for f in findings if f.severity in ("FAIL", "REVIEW_REQUIRED")),
