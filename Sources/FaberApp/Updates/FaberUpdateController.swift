@@ -174,8 +174,8 @@ final class FaberUpdateController {
     func consumePersistedUpdateFailureIfAny() -> String? {
         let logURL = failureLogURLProvider()
         guard FileManager.default.fileExists(atPath: logURL.path) else { return nil }
-        defer { try? FileManager.default.removeItem(at: logURL) }
         guard let raw = try? String(contentsOf: logURL, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: logURL)
         let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return nil }
         checker.markState(.failed(message))

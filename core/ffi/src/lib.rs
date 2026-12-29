@@ -40,3 +40,35 @@ pub use rebaseline_t2::*;
 pub use stage_mock::*;
 pub use review::*;
 pub use visual::*;
+
+/// # Safety
+/// Same contract as `faber_rfb_tcp_exchange_v1`, except `allow_loopback` explicitly permits
+/// dialing resolved loopback/unspecified addresses (used strictly for daemon-owned SSH tunnels
+/// or explicit per-request `allowHostWindow` opt-in).
+#[cfg(unix)]
+#[no_mangle]
+pub unsafe extern "C" fn faber_rfb_tcp_exchange_v2(
+    host: *const u8,
+    host_len: usize,
+    port: u16,
+    password: *const u8,
+    password_len: usize,
+    allow_loopback: bool,
+    action: faber_workbench::rfb::Action,
+    context: *mut std::ffi::c_void,
+    pixels: Option<faber_workbench::rfb::Pixels>,
+) -> faber_workbench::rfb::FaberRFBResult {
+    unsafe {
+        faber_workbench::rfb::rfb_tcp_exchange_with_loopback(
+            host,
+            host_len,
+            port,
+            password,
+            password_len,
+            allow_loopback,
+            action,
+            context,
+            pixels,
+        )
+    }
+}

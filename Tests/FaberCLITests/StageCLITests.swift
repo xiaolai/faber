@@ -1,4 +1,6 @@
-import FaberStageCore
+import Darwin
+import FaberDaemonCore
+@testable import FaberStageCore
 import FaberStageRenderer
 import Foundation
 import Testing
@@ -463,5 +465,130 @@ struct StageCLITests {
         )
         #expect(result.ok, Comment(rawValue: "\(result.error ?? "") \(result.compilerStderr ?? "")"))
         #expect(result.viewType == "LeadingDashView")
+    }
+
+    @Test("Wave A security: hot-swap enforces (deny default) Seatbelt, O_NOFOLLOW, 0o600 log, and -pgid timeout kill")
+    func hotSwapSecurityHardening() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-hotswap-wavea-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Symlink source rejected via O_NOFOLLOW.
+        let realView = dir.appendingPathComponent("Real.swift")
+        try "import SwiftUI\nstruct RealView: View { var body: some View { Text(\"ok\") } }\n".write(to: realView, atomically: true, encoding: .utf8)
+        let symView = dir.appendingPathComponent("Link.swift")
+        try FileManager.default.createSymbolicLink(at: symView, withDestinationURL: realView)
+        let symRes = FaberStageHotSwap.validateAndCompile(sourceURL: symView, compileOnly: true, trustLocalSwift: true)
+        #expect(!symRes.ok)
+        #expect(symRes.error?.lowercased().contains("symlink") == true)
+
+        // 2. Sandbox profile uses (deny default), never (allow default), and denies sensitive paths/network/fork.
+        let profile = FaberStageHotSwap.makeSandboxProfile(workDir: dir, outputDir: dir, binaryPath: dir.appendingPathComponent("bin").path)
+        #expect(profile.contains("(deny default)"))
+        #expect(!profile.contains("(allow default)"))
+        #expect(profile.contains("(deny network*)"))
+        #expect(profile.contains("(deny process-fork)"))
+        #expect(profile.contains("(deny process-exec)"))
+        #expect(profile.contains("/.ssh"))
+        #expect(profile.contains("/.env"))
+        #expect(profile.contains("/.faber"))
+        #expect(profile.contains("/etc/passwd"))
+
+        // 3. runWithTimeout creates 0o600 log file and kills spawned grandchild in process group on timeout.
+        let logURL = dir.appendingPathComponent("timeout.log")
+        let pidFile = dir.appendingPathComponent("grandchild.pid")
+        let outcome = FaberStageHotSwap.runWithTimeout(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "sleep 30 & echo $! > '\(pidFile.path)'; wait"],
+            logURL: logURL,
+            timeoutSeconds: 0.4
+        )
+        #expect(outcome.timedOut)
+        let logMode = ((try FileManager.default.attributesOfItem(atPath: logURL.path)[.posixPermissions]) as? NSNumber)?.intValue
+        #expect(logMode == 0o600)
+        if let rawPID = try? String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           let childPID = pid_t(rawPID) {
+            usleep(100_000)
+            #expect(kill(childPID, 0) != 0)
+        }
+
+        // 4. Real compileOnly: false ImageRenderer render with fonts + CoreGraphics inside hardened (deny default) sandbox.
+        let richView = dir.appendingPathComponent("RichView.swift")
+        let richSource = """
+        import SwiftUI
+        struct RichView: View {
+            var body: some View {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    VStack(spacing: 8) {
+                        Text("Faber Sandbox Proof")
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                        Text("CoreGraphics + CoreText")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(16)
+                }
+                .padding(12)
+            }
+        }
+        """
+        try richSource.write(to: richView, atomically: true, encoding: .utf8)
+        let richOut = dir.appendingPathComponent("rich.png")
+        let richRes = FaberStageHotSwap.validateAndCompile(
+            sourceURL: richView,
+            outputPNG: richOut,
+            theme: .dark,
+            width: 320,
+            height: 240,
+            scale: 2,
+            compileOnly: false,
+            trustLocalSwift: true
+        )
+        #expect(richRes.ok, Comment(rawValue: "\(richRes.error ?? "") \(richRes.compilerStderr ?? "")"))
+        let pngData = try Data(contentsOf: richOut)
+        #expect(pngData.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        #expect(pngData.count > 1_000)
+    }
+
+    @Test("Wave A security: PluginCommands rejects symlinks and sanitizes Python env")
+    func pluginCommandsSecurityHardening() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-plugin-wavea-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let src = dir.appendingPathComponent("src")
+        let dst = dir.appendingPathComponent("dst")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        try "x".write(to: src.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: src.appendingPathComponent("internal-link.txt").path,
+            withDestinationPath: "a.txt"
+        )
+        #expect(throws: BladeTrustError.self) {
+            try PluginCommands.copyCleanBladeDirectory(from: src, to: dst)
+        }
+
+        let env = PluginCommands.sanitizedPythonEnvironment(from: [
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/tmp/h",
+            "FABER_HOME": "/tmp/f",
+            "OPENAI_API_KEY": "sk-secret",
+            "ANTHROPIC_API_KEY": "sk-ant",
+            "DEEPSEEK_API_KEY": "sk-ds",
+            "HTTPS_PROXY": "http://127.0.0.1:8888",
+            "PYTHONPATH": "/evil",
+        ])
+        #expect(env["PATH"] == "/usr/bin:/bin")
+        #expect(env["HOME"] == "/tmp/h")
+        #expect(env["FABER_HOME"] == "/tmp/f")
+        #expect(env["PYTHONDONTWRITEBYTECODE"] == "1")
+        #expect(env["OPENAI_API_KEY"] == nil)
+        #expect(env["ANTHROPIC_API_KEY"] == nil)
+        #expect(env["DEEPSEEK_API_KEY"] == nil)
+        #expect(env["HTTPS_PROXY"] == nil)
+        #expect(env["PYTHONPATH"] == nil)
     }
 }

@@ -19,6 +19,12 @@ public final class ReviewServeServer: @unchecked Sendable {
     private static let maxActiveClients = 32
     private static let maxRequestBodyBytes = 1_048_576
     private static let clientTimeoutSeconds = 10
+    /// Explicit allowlist of safe ops permitted over the loopback HTTP bridge.
+    /// Privileged host-filesystem / subprocess ops (`open`, `patch`, `patchPreview`, `promoteScar`) are denied with 403.
+    public static let allowedActionOps: Set<ReviewV2Op> = [
+        .blades, .list, .attention, .trace, .packet, .context,
+        .mark, .approve, .requestChanges, .prefer,
+    ]
 
     private let queue = DispatchQueue(label: "faber.review.serve", qos: .userInitiated)
     private let clientQueue = DispatchQueue(label: "faber.review.serve.clients", qos: .userInitiated, attributes: .concurrent)
@@ -178,20 +184,32 @@ public final class ReviewServeServer: @unchecked Sendable {
         let fullTarget = String(parts[1])
         let pathOnly = fullTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? fullTarget
         var headers: [String: String] = [:]
+        var hasContentLength = false
         for line in lines.dropFirst() {
             if let colon = line.firstIndex(of: ":") {
-                headers[line[..<colon].lowercased().trimmingCharacters(in: .whitespaces)] =
-                    line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                let name = line[..<colon].lowercased().trimmingCharacters(in: .whitespaces)
+                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if name == "content-length" {
+                    if hasContentLength || val.contains(",") {
+                        sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "duplicateContentLength"])
+                        return
+                    }
+                    hasContentLength = true
+                } else if name == "transfer-encoding" {
+                    sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "unsupportedTransferEncoding"])
+                    return
+                }
+                headers[name] = val
             }
         }
         var body = Data(buffer[sep.upperBound...])
         if let lenStr = headers["content-length"] {
+            guard !lenStr.isEmpty, lenStr.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "invalidContentLength"])
+                return
+            }
             guard let expected = Int(lenStr) else {
-                if !lenStr.isEmpty && lenStr.allSatisfy({ $0.isASCII && $0.isNumber }) {
-                    sendJSON(fd, status: "413 Payload Too Large", object: ["ok": false, "code": "payloadTooLarge"])
-                } else {
-                    sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "invalidContentLength"])
-                }
+                sendJSON(fd, status: "413 Payload Too Large", object: ["ok": false, "code": "payloadTooLarge"])
                 return
             }
             guard expected >= 0 else {
@@ -259,6 +277,10 @@ public final class ReviewServeServer: @unchecked Sendable {
                 sendJSON(fd, status: "400 Bad Request", object: ["ok": false, "code": "invalidRequest"])
                 return
             }
+            guard Self.allowedActionOps.contains(req.op) else {
+                sendJSON(fd, status: "403 Forbidden", object: ["ok": false, "code": "forbiddenOp", "op": req.op.rawValue])
+                return
+            }
             let rec = engine.run(req)
             sendEncodable(fd, status: rec.ok ? "200 OK" : "400 Bad Request", value: rec)
         default:
@@ -270,18 +292,16 @@ public final class ReviewServeServer: @unchecked Sendable {
                     return
                 }
                 if let rangeHeader = headers["range"], rangeHeader.hasPrefix("bytes=") {
-                    let spec = rangeHeader.dropFirst("bytes=".count).split(separator: "-", maxSplits: 1)
-                    let start = spec.first.flatMap { Int($0) } ?? 0
-                    let end = (spec.count > 1 && !spec[1].isEmpty ? Int(spec[1]) : nil) ?? (data.count - 1)
-                    guard start >= 0, end >= start, end < data.count else {
+                    let rawSpec = String(rangeHeader.dropFirst("bytes=".count))
+                    guard let range = Self.parseByteRange(rawSpec, totalLength: data.count) else {
                         send(fd, status: "416 Range Not Satisfiable", contentType: "text/plain", body: Data())
                         return
                     }
-                    let slice = data.subdata(in: start..<(end + 1))
+                    let slice = data.subdata(in: range.lowerBound..<(range.upperBound + 1))
                     send(fd, status: "206 Partial Content", contentType: "application/octet-stream",
                          extraHeaders: [
                              "Accept-Ranges": "bytes",
-                             "Content-Range": "bytes \(start)-\(end)/\(data.count)",
+                             "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(data.count)",
                          ],
                          body: slice)
                     return
@@ -292,6 +312,37 @@ public final class ReviewServeServer: @unchecked Sendable {
             }
             sendJSON(fd, status: "404 Not Found", object: ["ok": false, "code": "notFound"])
         }
+    }
+
+    static func parseByteRange(_ rawSpec: String, totalLength: Int) -> ClosedRange<Int>? {
+        guard totalLength > 0, !rawSpec.contains(",") else { return nil }
+        let parts = rawSpec.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let startPart = parts[0].trimmingCharacters(in: .whitespaces)
+        let endPart = parts[1].trimmingCharacters(in: .whitespaces)
+        if startPart.isEmpty {
+            guard !endPart.isEmpty,
+                  endPart.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            guard endPart.contains(where: { $0 != "0" }) else { return nil }
+            guard let suffixLen = Int(endPart) else {
+                // Positive integer overflowing Int.max selects the entire resource per RFC 9110.
+                return 0...(totalLength - 1)
+            }
+            let start = max(0, totalLength - suffixLen)
+            return start...(totalLength - 1)
+        }
+        guard startPart.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let start = Int(startPart),
+              start >= 0,
+              start < totalLength else { return nil }
+        if endPart.isEmpty {
+            return start...(totalLength - 1)
+        }
+        guard endPart.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let end = Int(endPart),
+              end >= start,
+              end < totalLength else { return nil }
+        return start...end
     }
 
     private func sendJSON(_ fd: Int32, status: String, object: [String: Any]) {

@@ -282,6 +282,14 @@ private final class Listener {
 
     init(url: URL) throws {
         self.url = url
+        let parent = url.deletingLastPathComponent()
+        var parentInfo = stat()
+        guard lstat(parent.path, &parentInfo) == 0,
+              parentInfo.st_mode & S_IFMT == S_IFDIR,
+              parentInfo.st_uid == geteuid(),
+              parentInfo.st_mode & 0o077 == 0 else {
+            throw POSIXError(.EACCES)
+        }
         let socket = try UnixSocket(descriptor: Darwin.socket(AF_UNIX, SOCK_STREAM, 0), timeout: 0)
         self.socket = socket
         var info = stat()
@@ -295,12 +303,19 @@ private final class Listener {
                 guard unlink(url.path) == 0 else { throw UnixSocket.failure() }
             }
         }
+        // Parent directory is verified 0o700 and owned by geteuid(), eliminating any external
+        // traversal window between bind() and chmod() without mutating process-global umask.
         try UnixSocket.withAddress(url) { address, size in
             guard Darwin.bind(socket.fd, address, size) == 0 else { throw UnixSocket.failure() }
         }
         guard lstat(url.path, &info) == 0 else { throw UnixSocket.failure() }
         inode = info.st_ino
-        guard chmod(url.path, 0o600) == 0, fcntl(socket.fd, F_SETFL, O_NONBLOCK) == 0,
+        guard chmod(url.path, 0o600) == 0,
+              lstat(url.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFSOCK,
+              info.st_uid == geteuid(),
+              info.st_mode & 0o077 == 0,
+              fcntl(socket.fd, F_SETFL, O_NONBLOCK) == 0,
               Darwin.listen(socket.fd, 32) == 0 else {
             let error = UnixSocket.failure()
             unlink(url.path)

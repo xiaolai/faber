@@ -799,7 +799,7 @@ impl<S: Write> Write for Timed<S> {
         Ok(())
     }
 }
-type Pixels = extern "C" fn(*mut c_void, u32, u32, *const u8) -> bool;
+pub type Pixels = extern "C" fn(*mut c_void, u32, u32, *const u8) -> bool;
 
 /// Validate an external VNC/RFB host string (no whitespace, NUL, credentials, or URL schemes).
 fn validate_tcp_host(host: &str) -> bool {
@@ -868,12 +868,112 @@ pub unsafe extern "C" fn faber_rfb_exchange_v1(
     pixels.is_none_or(|copy| copy(context, w as u32, h as u32, data.as_ptr()))
 }
 
+/// Parses legacy POSIX `inet_aton`-style IPv4 forms (1-4 dot-separated parts in decimal,
+/// `0`-prefixed octal, or `0x`-prefixed hex) so obfuscated loopback literals fail closed with
+/// `RFB_STATUS_INVALID_INPUT` before any DNS lookup.
+fn parse_legacy_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    if host.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(parts.len());
+    for part in &parts {
+        if part.is_empty() {
+            return None;
+        }
+        let val: u64 = if let Some(hex) = part
+            .strip_prefix("0x")
+            .or_else(|| part.strip_prefix("0X"))
+        {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u64::from_str_radix(hex, 16).ok()?
+        } else if part.len() > 1 && part.starts_with('0') {
+            if !part.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+                return None;
+            }
+            u64::from_str_radix(part, 8).ok()?
+        } else if part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse::<u64>().ok()?
+        } else {
+            return None;
+        };
+        vals.push(val);
+    }
+    let last = *vals.last()?;
+    for &v in &vals[..vals.len() - 1] {
+        if v > 0xff {
+            return None;
+        }
+    }
+    let ip_u32: u32 = match vals.len() {
+        1 => u32::try_from(last).ok()?,
+        2 => {
+            if last > 0x00ff_ffff {
+                return None;
+            }
+            ((vals[0] as u32) << 24) | (last as u32)
+        }
+        3 => {
+            if last > 0x0000_ffff {
+                return None;
+            }
+            ((vals[0] as u32) << 24) | ((vals[1] as u32) << 16) | (last as u32)
+        }
+        4 => {
+            if last > 0xff {
+                return None;
+            }
+            ((vals[0] as u32) << 24)
+                | ((vals[1] as u32) << 16)
+                | ((vals[2] as u32) << 8)
+                | (last as u32)
+        }
+        _ => return None,
+    };
+    Some(std::net::Ipv4Addr::from(ip_u32))
+}
+
+fn is_loopback_or_unspecified_host(clean_host: &str) -> bool {
+    let lower = clean_host.to_ascii_lowercase();
+    let stripped = lower.trim_end_matches('.');
+    if stripped == "localhost" || stripped.ends_with(".localhost") {
+        return true;
+    }
+    if let Some(v4) = parse_legacy_ipv4(stripped) {
+        return v4.is_loopback() || v4.is_unspecified();
+    }
+    let zone_stripped = stripped.split('%').next().unwrap_or(stripped);
+    if let Ok(ip) = zone_stripped.parse::<std::net::IpAddr>() {
+        return is_loopback_or_unspecified_ip(ip);
+    }
+    false
+}
+
+/// Returns true for IPv4/IPv6 loopback, unspecified, and IPv4-mapped loopback/unspecified addresses.
+fn is_loopback_or_unspecified_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+        }
+    }
+}
+
 /// # Safety
 /// `host` spans `host_len` valid UTF-8 bytes.
 /// If `password_len > 0`, `password` spans `password_len` readable bytes; the secret is copied
 /// into an ephemeral zeroized buffer and never logged or persisted.
 /// `action.text` spans `action.length` readable bytes when `action.length > 0`.
 /// `pixels` copies RGBX synchronously if non-null.
+/// Fails closed (`RFB_STATUS_INVALID_INPUT`) if DNS or literal parsing yields any loopback/unspecified address.
 #[no_mangle]
 pub unsafe extern "C" fn faber_rfb_tcp_exchange_v1(
     host: *const u8,
@@ -881,6 +981,38 @@ pub unsafe extern "C" fn faber_rfb_tcp_exchange_v1(
     port: u16,
     password: *const u8,
     password_len: usize,
+    a: Action,
+    context: *mut c_void,
+    pixels: Option<Pixels>,
+) -> FaberRFBResult {
+    unsafe {
+        rfb_tcp_exchange_with_loopback(
+            host,
+            host_len,
+            port,
+            password,
+            password_len,
+            false,
+            a,
+            context,
+            pixels,
+        )
+    }
+}
+
+/// # Safety
+/// Same contract as `faber_rfb_tcp_exchange_v1`, except `allow_loopback` explicitly permits
+/// dialing resolved loopback/unspecified addresses (used strictly for daemon-owned SSH tunnels
+/// or explicit per-request `allowHostWindow` opt-in). Re-exported as `faber_rfb_tcp_exchange_v2`
+/// from `core/ffi`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn rfb_tcp_exchange_with_loopback(
+    host: *const u8,
+    host_len: usize,
+    port: u16,
+    password: *const u8,
+    password_len: usize,
+    allow_loopback: bool,
     a: Action,
     context: *mut c_void,
     pixels: Option<Pixels>,
@@ -910,12 +1042,23 @@ pub unsafe extern "C" fn faber_rfb_tcp_exchange_v1(
     };
 
     let clean_host = host_trimmed.trim_start_matches('[').trim_end_matches(']');
-    let Ok(mut addrs) = (clean_host, port).to_socket_addrs() else {
+    if !allow_loopback && is_loopback_or_unspecified_host(clean_host) {
+        return FaberRFBResult::error(RFB_STATUS_INVALID_INPUT, 0, 0, false);
+    }
+    let Ok(addrs) = (clean_host, port).to_socket_addrs() else {
         return FaberRFBResult::error(RFB_STATUS_IO_ERROR, 0, 0, false);
     };
-    let Some(addr) = addrs.next() else {
+    let resolved: Vec<std::net::SocketAddr> = addrs.collect();
+    let Some(&addr) = resolved.first() else {
         return FaberRFBResult::error(RFB_STATUS_IO_ERROR, 0, 0, false);
     };
+    if !allow_loopback
+        && resolved
+            .iter()
+            .any(|sa| is_loopback_or_unspecified_ip(sa.ip()))
+    {
+        return FaberRFBResult::error(RFB_STATUS_INVALID_INPUT, 0, 0, false);
+    }
     let Ok(stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
         return FaberRFBResult::error(RFB_STATUS_IO_ERROR, 0, 0, false);
     };
@@ -1255,12 +1398,13 @@ mod tests {
         }
         let host = b"127.0.0.1";
         let res = unsafe {
-            faber_rfb_tcp_exchange_v1(
+            rfb_tcp_exchange_with_loopback(
                 host.as_ptr(),
                 host.len(),
                 port,
                 password.as_ptr(),
                 password.len(),
+                true,
                 action(1),
                 std::ptr::null_mut(),
                 Some(check_pixels),
@@ -1294,12 +1438,13 @@ mod tests {
         });
         let host = b"127.0.0.1";
         let res = unsafe {
-            faber_rfb_tcp_exchange_v1(
+            rfb_tcp_exchange_with_loopback(
                 host.as_ptr(),
                 host.len(),
                 port,
                 std::ptr::null(),
                 0,
+                true,
                 action(0),
                 std::ptr::null_mut(),
                 None,
@@ -1333,12 +1478,13 @@ mod tests {
             });
             let host = b"127.0.0.1";
             let res = unsafe {
-                faber_rfb_tcp_exchange_v1(
+                rfb_tcp_exchange_with_loopback(
                     host.as_ptr(),
                     host.len(),
                     port,
                     std::ptr::null(),
                     0,
+                    true,
                     action(0),
                     std::ptr::null_mut(),
                     None,
@@ -1381,6 +1527,69 @@ mod tests {
             )
         };
         assert_eq!(res2.status, RFB_STATUS_INVALID_INPUT);
+    }
+
+    #[test]
+    fn tcp_rfb_rejects_loopback_aliases_and_mapped_addresses_without_opt_in() {
+        for candidate in [
+            "127.0.0.1",
+            "127.1",
+            "0177.0.0.1",
+            "2130706433",
+            "0x7f000001",
+            "0",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "::ffff:127.0.0.1",
+            "localhost",
+            "localhost.",
+            "vnc.localhost.",
+        ] {
+            let bytes = candidate.as_bytes();
+            let res_v1 = unsafe {
+                faber_rfb_tcp_exchange_v1(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    5999,
+                    std::ptr::null(),
+                    0,
+                    action(0),
+                    std::ptr::null_mut(),
+                    None,
+                )
+            };
+            assert_eq!(
+                res_v1.status, RFB_STATUS_INVALID_INPUT,
+                "v1 must reject loopback {candidate}"
+            );
+            let res_v2 = unsafe {
+                rfb_tcp_exchange_with_loopback(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    5999,
+                    std::ptr::null(),
+                    0,
+                    false,
+                    action(0),
+                    std::ptr::null_mut(),
+                    None,
+                )
+            };
+            assert_eq!(
+                res_v2.status, RFB_STATUS_INVALID_INPUT,
+                "v2(allow_loopback=false) must reject loopback {candidate}"
+            );
+        }
+        assert!(is_loopback_or_unspecified_ip(
+            "::ffff:127.0.0.1".parse().unwrap()
+        ));
+        assert!(is_loopback_or_unspecified_ip(
+            "::ffff:0.0.0.0".parse().unwrap()
+        ));
+        assert!(!is_loopback_or_unspecified_ip(
+            "198.51.100.10".parse().unwrap()
+        ));
     }
 
     #[test]

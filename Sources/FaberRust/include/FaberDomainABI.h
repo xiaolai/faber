@@ -37,6 +37,15 @@ FaberRFBResult faber_rfb_tcp_exchange_v1(
     void *context,
     FaberRFBPixels pixels);
 
+FaberRFBResult faber_rfb_tcp_exchange_v2(
+    const uint8_t *host, size_t host_len,
+    uint16_t port,
+    const uint8_t *password, size_t password_len,
+    bool allow_loopback,
+    FaberRFBAction action,
+    void *context,
+    FaberRFBPixels pixels);
+
 size_t faber_windows_qemu_v1(const uint8_t *src, size_t len, bool hvf, uint8_t *dst, size_t capacity);
 bool faber_windows_qemu_owned_v1(const char *base, const char *command);
 bool faber_windows_account_v1(const uint8_t *user, size_t len, bool owner, bool endpoint, bool direct);

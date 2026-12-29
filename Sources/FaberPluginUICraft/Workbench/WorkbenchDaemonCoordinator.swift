@@ -892,14 +892,24 @@ extension WorkbenchViewModel {
         ephemeralPassword: String? = nil,
         sshTunnel: SSHPortTunnelLease? = nil,
         displayHost: String? = nil,
-        displayPort: Int? = nil
+        displayPort: Int? = nil,
+        sshTunnelHost: String? = nil,
+        sshRemotePort: Int? = nil,
+        sshPort: Int? = nil,
+        proxyJump: String? = nil,
+        allowHostWindow: Bool = false
     ) async throws -> String {
         let context = projectContext
         let summary = try await daemonClient.connectRealMachineRFB(
             host: host,
             port: port,
             manifestPath: sessionManifestURL?.path,
-            ephemeralPassword: ephemeralPassword
+            ephemeralPassword: ephemeralPassword,
+            sshTunnelHost: sshTunnelHost,
+            sshRemotePort: sshRemotePort,
+            sshPort: sshPort,
+            proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow
         )
         guard context == projectContext else {
             sshTunnel?.close()

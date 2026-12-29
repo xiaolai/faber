@@ -314,6 +314,57 @@ struct WarmGuestHelpersTests {
             #expect(err.code == .hostIsolationRefused)
         }
 
+        // Sticky persisted metadata["allowHostWindow"] == "1" MUST NOT bypass per-request consent.
+        let stickyLocalWindow = LiveSession(
+            sessionId: "mac-window-sticky",
+            platform: .macos,
+            device: nil,
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-23T00:00:00Z",
+            metadata: ["mode": "local-window", "allowHostWindow": "1"]
+        )
+        do {
+            _ = try MacOSGuestDaemonPool.resolveTransport(for: stickyLocalWindow, allowHostWindow: false)
+            Issue.record("Expected HOST_ISOLATION_REFUSED for sticky allowHostWindow metadata without explicit consent")
+        } catch let err as WarmGuestError {
+            #expect(err.code == .hostIsolationRefused)
+        }
+        let optedIn = try MacOSGuestDaemonPool.resolveTransport(for: stickyLocalWindow, allowHostWindow: true)
+        if case .stdio = optedIn {
+            // Expected only with explicit per-request allowHostWindow: true.
+        } else {
+            Issue.record("Expected stdio host transport when explicit allowHostWindow: true is supplied")
+        }
+
+        // PlaywrightBridge private script dir/file must be 0o700 / 0o600.
+        let (scriptURL, scriptDirURL) = try PlaywrightBridge.writePrivateDriverScript()
+        defer { try? FileManager.default.removeItem(at: scriptDirURL) }
+        let dirMode = ((try FileManager.default.attributesOfItem(atPath: scriptDirURL.path)[.posixPermissions]) as? NSNumber)?.intValue
+        let fileMode = ((try FileManager.default.attributesOfItem(atPath: scriptURL.path)[.posixPermissions]) as? NSNumber)?.intValue
+        #expect(dirMode == 0o700)
+        #expect(fileMode == 0o600)
+
+        // sweepStaleScripts reaps stale faber-webdriver-<uuid>/ dirs and legacy .cjs files while keeping fresh ones.
+        let sweepRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-sweep-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sweepRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sweepRoot) }
+        let (staleScript, staleDir) = try PlaywrightBridge.writePrivateDriverScript(baseDirectory: sweepRoot)
+        let (_, freshDir) = try PlaywrightBridge.writePrivateDriverScript(baseDirectory: sweepRoot)
+        let legacyStale = sweepRoot.appendingPathComponent("faber-webdriver-legacy.cjs")
+        try "legacy".write(to: legacyStale, atomically: true, encoding: .utf8)
+        let oldDate = Date().addingTimeInterval(-600)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: staleDir.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: legacyStale.path)
+        #expect(FileManager.default.fileExists(atPath: staleScript.path))
+        let reaped = PlaywrightBridge.sweepStaleScripts(in: sweepRoot, olderThan: 300)
+        #expect(reaped == 2)
+        #expect(!FileManager.default.fileExists(atPath: staleDir.path))
+        #expect(!FileManager.default.fileExists(atPath: legacyStale.path))
+        #expect(FileManager.default.fileExists(atPath: freshDir.path))
+
         let vmSession = LiveSession(
             sessionId: "mac-vm",
             platform: .macos,

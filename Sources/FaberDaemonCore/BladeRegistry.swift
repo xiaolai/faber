@@ -612,7 +612,37 @@ public final class BladeWorkerPool: @unchecked Sendable {
             }
             additionalReadDataLiterals = dirLiterals
         } else {
-            allowedExecPaths = entry.key.permissions.exec ? nil : []
+            if entry.key.permissions.exec {
+                guard let declared = entry.key.permissions.execPaths, !declared.isEmpty else {
+                    if let mailboxDir { BladePacketMailbox.removeDirectory(mailboxDir) }
+                    throw BladeRegistryError.sandboxDenied(
+                        "Third-party blade '\(entry.key.bladeId)' declares permissions.exec=true without an explicit permissions.execPaths allowlist."
+                    )
+                }
+                var validated: [String] = []
+                for rawPath in declared {
+                    var execStat = stat()
+                    guard rawPath.hasPrefix("/"),
+                          !rawPath.utf8.contains(0),
+                          !rawPath.contains("\n"),
+                          !rawPath.contains("\r"),
+                          let resolved = BladeMerkleDigest.realPath(of: rawPath),
+                          stat(resolved, &execStat) == 0,
+                          (execStat.st_mode & S_IFMT) == S_IFREG,
+                          FileManager.default.isExecutableFile(atPath: resolved) else {
+                        if let mailboxDir { BladePacketMailbox.removeDirectory(mailboxDir) }
+                        throw BladeRegistryError.sandboxDenied(
+                            "Third-party blade '\(entry.key.bladeId)' declares invalid or non-executable permissions.execPaths entry '\(rawPath)'."
+                        )
+                    }
+                    if !validated.contains(resolved) {
+                        validated.append(resolved)
+                    }
+                }
+                allowedExecPaths = validated
+            } else {
+                allowedExecPaths = []
+            }
             additionalReadPaths = []
             additionalReadDataLiterals = [workRoot.path]
         }

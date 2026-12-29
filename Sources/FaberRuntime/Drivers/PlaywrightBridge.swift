@@ -1,3 +1,4 @@
+import Darwin
 import FaberProtocol
 import Foundation
 import ImageIO
@@ -17,6 +18,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     private var dispatchCount = 0
     private var stderrText = ""
     private let scriptURL: URL?
+    private let scriptDirURL: URL?
     private let stdoutContinuation: AsyncStream<Data>.Continuation
     private let stderrContinuation: AsyncStream<String>.Continuation
 
@@ -36,14 +38,67 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         if env["NODE_PATH"] == nil, let modules = Self.resolvePlaywrightNodeModules(nearNode: node) {
             env["NODE_PATH"] = modules
         }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-webdriver-\(UUID().uuidString).cjs")
-        try Data(Self.script.utf8).write(to: url)
-        try self.init(launch: Launch(executable: node, arguments: [url.path], environment: env), scriptURL: url)
+        let (url, scriptDir) = try Self.writePrivateDriverScript()
+        do {
+            try self.init(launch: Launch(executable: node, arguments: [url.path], environment: env), scriptURL: url, scriptDirURL: scriptDir)
+        } catch {
+            try? FileManager.default.removeItem(at: scriptDir)
+            throw error
+        }
     }
 
-    init(launch: Launch, scriptURL: URL? = nil) throws {
+    static func writePrivateDriverScript(
+        baseDirectory: URL = FileManager.default.temporaryDirectory,
+        contents: String = PlaywrightBridge.script
+    ) throws -> (scriptURL: URL, scriptDirURL: URL) {
+        let scriptDir = baseDirectory
+            .appendingPathComponent("faber-webdriver-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: scriptDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        guard Darwin.chmod(scriptDir.path, 0o700) == 0 else {
+            try? FileManager.default.removeItem(at: scriptDir)
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+        }
+        let url = scriptDir.appendingPathComponent("driver.cjs")
+        let data = Data(contents.utf8)
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            let err = errno
+            try? FileManager.default.removeItem(at: scriptDir)
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+        }
+        var writeErr: Int32 = 0
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var written = 0
+            while written < data.count {
+                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    writeErr = errno
+                    break
+                }
+                if n == 0 {
+                    writeErr = EIO
+                    break
+                }
+                written += n
+            }
+        }
+        Darwin.close(fd)
+        if writeErr != 0 {
+            try? FileManager.default.removeItem(at: scriptDir)
+            throw POSIXError(POSIXErrorCode(rawValue: writeErr) ?? .EIO)
+        }
+        return (url, scriptDir)
+    }
+
+    init(launch: Launch, scriptURL: URL? = nil, scriptDirURL: URL? = nil) throws {
         self.scriptURL = scriptURL
+        self.scriptDirURL = scriptDirURL
         let (stdoutStream, stdoutCont) = AsyncStream.makeStream(of: Data.self)
         let (stderrStream, stderrCont) = AsyncStream.makeStream(of: String.self)
         stdoutContinuation = stdoutCont
@@ -104,7 +159,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         }
     }
 
-    /// Sweeps stale temporary `faber-webdriver-*.cjs` scripts left behind by crashed runs.
+    /// Sweeps stale temporary `faber-webdriver-*.cjs` scripts and `faber-webdriver-<uuid>/`
+    /// directories left behind by crashed runs.
     @discardableResult
     public static func sweepStaleScripts(
         in directory: URL = FileManager.default.temporaryDirectory,
@@ -113,7 +169,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey],
             options: []
         ) else {
             return 0
@@ -122,11 +178,13 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         var removed = 0
         for url in items {
             let name = url.lastPathComponent
-            guard name.hasPrefix("faber-webdriver-"), name.hasSuffix(".cjs") else { continue }
-            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
-                  vals.isRegularFile == true,
+            guard name.hasPrefix("faber-webdriver-") else { continue }
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]),
                   let modified = vals.contentModificationDate,
                   modified < cutoff else { continue }
+            let isLegacyFile = (vals.isRegularFile == true && name.hasSuffix(".cjs"))
+            let isPrivateDir = (vals.isDirectory == true)
+            guard isLegacyFile || isPrivateDir else { continue }
             if (try? fm.removeItem(at: url)) != nil {
                 removed += 1
             }
@@ -147,6 +205,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         stderrContinuation.finish()
         _ = SafeSubprocess.terminateAndReap(process, gracePeriod: 0.25)
         if let scriptURL { try? FileManager.default.removeItem(at: scriptURL) }
+        if let scriptDirURL { try? FileManager.default.removeItem(at: scriptDirURL) }
     }
 
     public func open(session: String, url: String, width: Int, height: Int) async throws {

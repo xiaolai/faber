@@ -388,7 +388,8 @@ public final class MacOSGuestDaemonPool: @unchecked Sendable, WarmGuestPoolProvi
     }
 
     /// Decision #254 guard: resolves a warm guest transport without ever hijacking the host macOS desktop by default.
-    public static func resolveTransport(for session: LiveSession) throws -> MacOSGuestTransportMode {
+    /// Persisted `session.metadata["allowHostWindow"]` is NEVER sufficient on its own; callers must supply explicit per-request `allowHostWindow: true`.
+    public static func resolveTransport(for session: LiveSession, allowHostWindow: Bool = false) throws -> MacOSGuestTransportMode {
         guard session.platform == .macos else {
             throw WarmGuestError(
                 code: .invalidRequest,
@@ -403,10 +404,16 @@ public final class MacOSGuestDaemonPool: @unchecked Sendable, WarmGuestPoolProvi
         let host = session.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let isLocal = host.isEmpty || host == "local"
         if isLocal {
-            let allowHost = session.metadata["allowHostWindow"] == "1"
+            let metaAllowHost = session.metadata["allowHostWindow"] == "1"
             let hasExplicitVM = !(session.metadata["vmName"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let isLocalWindowMode = session.metadata["mode"] == "local-window"
-            if isLocalWindowMode && !allowHost {
+            let hostPermitted = SessionAuthorityKernel.hostAuthorityDecision(
+                opMutates: false,
+                targetKind: (isLocalWindowMode || !hasExplicitVM) ? .hostBound : .guest,
+                sessionMetaAllowHost: metaAllowHost,
+                reqExplicitHostConsent: allowHostWindow
+            ) == .host
+            if isLocalWindowMode && !hostPermitted {
                 throw WarmGuestError(
                     code: .hostIsolationRefused,
                     platform: .macos,
@@ -414,7 +421,7 @@ public final class MacOSGuestDaemonPool: @unchecked Sendable, WarmGuestPoolProvi
                     remediation: WarmGuestPlatform.macos.setupRemediation
                 )
             }
-            if !hasExplicitVM && !allowHost {
+            if !hasExplicitVM && !hostPermitted {
                 throw WarmGuestError(
                     code: .hostIsolationRefused,
                     platform: .macos,
@@ -422,14 +429,14 @@ public final class MacOSGuestDaemonPool: @unchecked Sendable, WarmGuestPoolProvi
                     remediation: WarmGuestPlatform.macos.setupRemediation
                 )
             }
-            if hasExplicitVM {
+            if hasExplicitVM && !isLocalWindowMode {
                 let vmName = try RuntimeInputSanitizer.validateDeviceIdentifier(session.metadata["vmName"]!)
                 return .stdio(command: RuntimeCommandSpec(
                     executable: "tart",
                     arguments: ["exec", vmName, QualifiedDesktopDrivers.guestBinary, "--serve", "--stdio"]
                 ))
             }
-            // Explicit opt-in host window helper.
+            // Explicit per-request opt-in host window helper.
             return .stdio(command: RuntimeCommandSpec(
                 executable: QualifiedDesktopDrivers.guestBinary,
                 arguments: ["--serve", "--stdio"]

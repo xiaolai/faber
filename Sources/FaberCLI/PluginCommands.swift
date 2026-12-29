@@ -649,11 +649,10 @@ enum PluginCommands {
         return (try? client.call("blade.evict", params: .object(["bladeId": .string(bladeId)]), autoLaunch: false)) != nil
     }
 
-    private static func copyCleanBladeDirectory(from sourceDir: URL, to destDir: URL) throws {
+    static func copyCleanBladeDirectory(from sourceDir: URL, to destDir: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: destDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let srcRootReal = BladeMerkleDigest.realPath(of: sourceDir.path) ?? sourceDir.standardizedFileURL.path
-        let srcPrefix = srcRootReal.hasSuffix("/") ? srcRootReal : srcRootReal + "/"
 
         func walk(src: String, dst: String) throws {
             let names = try fm.contentsOfDirectory(atPath: src).sorted()
@@ -666,22 +665,15 @@ enum PluginCommands {
                     throw BladeTrustError.readFailed("lstat failed on '\(name)'")
                 }
                 let ftype = lst.st_mode & S_IFMT
-                var effPath = sPath
-                var effStat = lst
                 if ftype == S_IFLNK {
-                    guard let resolved = BladeMerkleDigest.realPath(of: sPath),
-                          resolved == srcRootReal || resolved.hasPrefix(srcPrefix),
-                          stat(resolved, &effStat) == 0 else {
-                        throw BladeTrustError.symlinkEscape(name)
-                    }
-                    effPath = resolved
+                    throw BladeTrustError.symlinkEscape(name)
                 }
-                switch effStat.st_mode & S_IFMT {
+                switch ftype {
                 case S_IFDIR:
                     try fm.createDirectory(atPath: dPath, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                    try walk(src: effPath, dst: dPath)
+                    try walk(src: sPath, dst: dPath)
                 case S_IFREG:
-                    try fm.copyItem(atPath: effPath, toPath: dPath)
+                    try fm.copyItem(atPath: sPath, toPath: dPath)
                 default:
                     throw BladeTrustError.unsupportedEntry(name)
                 }
@@ -705,11 +697,25 @@ enum PluginCommands {
         return CLIOutput(stdout: "", stderr: "faber plugin: \(message)\n", exitCode: exitCode)
     }
 
+    static func sanitizedPythonEnvironment(from source: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env: [String: String] = [
+            "PATH": source["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        ]
+        for key in ["HOME", "FABER_HOME", "TMPDIR", "LANG", "LC_ALL"] {
+            if let value = source[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
     static func runPythonScript(_ script: URL, args: [String]) -> CLIOutput {
         do {
             let result = try SafeSubprocess.run(
                 executableURL: URL(fileURLWithPath: "/usr/bin/env"),
                 arguments: ["python3", script.path] + args,
+                environment: sanitizedPythonEnvironment(),
                 timeout: 300,
                 gracePeriod: 1.0,
                 stderrRedactor: SafeSubprocess.defaultStderrRedactor

@@ -570,22 +570,21 @@ struct ScreenSharingSheet: View {
                 }
                 let connectHost: String
                 let connectPort: Int
+                let daemonTunnelHost: String?
+                let daemonRemotePort: Int?
                 if tunnelEnabled {
-                    let lease = try await Task.detached {
-                        try SSHPortTunnelLease.open(
-                            host: address,
-                            remotePort: parsedPort,
-                            sshPort: resolvedSSHPort,
-                            proxyJump: resolvedProxyJump
-                        )
-                    }.value
-                    openedTunnel = lease
-                    connectHost = lease.localHost
-                    connectPort = lease.localPort
+                    // Let faberd itself open and own the SSHPortTunnelLease so loopback RFB
+                    // stays fail-closed for unowned callers.
+                    connectHost = "127.0.0.1"
+                    connectPort = parsedPort
+                    daemonTunnelHost = address
+                    daemonRemotePort = parsedPort
                 } else {
                     let endpoint = try RealMachineRFBEndpoint(host: address, port: parsedPort)
                     connectHost = endpoint.host
                     connectPort = endpoint.port
+                    daemonTunnelHost = nil
+                    daemonRemotePort = nil
                 }
                 guard !Task.isCancelled else {
                     openedTunnel?.close()
@@ -597,7 +596,11 @@ struct ScreenSharingSheet: View {
                     ephemeralPassword: enteredPassword.isEmpty ? nil : enteredPassword,
                     sshTunnel: openedTunnel,
                     displayHost: tunnelEnabled ? address : nil,
-                    displayPort: tunnelEnabled ? parsedPort : nil
+                    displayPort: tunnelEnabled ? parsedPort : nil,
+                    sshTunnelHost: daemonTunnelHost,
+                    sshRemotePort: daemonRemotePort,
+                    sshPort: tunnelEnabled ? resolvedSSHPort : nil,
+                    proxyJump: tunnelEnabled ? resolvedProxyJump : nil
                 )
                 // Ownership transferred to WorkbenchViewModel on success.
                 openedTunnel = nil

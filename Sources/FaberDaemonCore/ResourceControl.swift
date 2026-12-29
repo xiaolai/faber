@@ -591,14 +591,14 @@ extension DaemonRouter {
         }
     }
 
-    func stop(_ current: Session) throws -> JSONValue {
-        let result = try withOwnership(current.platform) { try stopUnderOwnershipLock(current) }
+    func stop(_ current: Session, allowHostWindow: Bool = false) throws -> JSONValue {
+        let result = try withOwnership(current.platform) { try stopUnderOwnershipLock(current, allowHostWindow: allowHostWindow) }
         media.show(nil, session: current.session)
         return result
     }
 
-    private func stopUnderOwnershipLock(_ current: Session) throws -> JSONValue {
-        let outcome = try runtime.stop(current)
+    private func stopUnderOwnershipLock(_ current: Session, allowHostWindow: Bool = false) throws -> JSONValue {
+        let outcome = try runtime.stop(current, allowHostWindow: allowHostWindow)
         let outcomeCode: UInt8 = switch outcome {
         case .stopped: 0
         case .detached: 1
@@ -649,7 +649,7 @@ extension DaemonRouter {
 
     /// Called under the session lane. Invalidate references before any
     /// potentially state-changing driver operation, even if the reply is lost.
-    func checkpoint(_ op: CheckpointOperation, _ session: Session) throws -> JSONValue {
+    func checkpoint(_ op: CheckpointOperation, _ session: Session, allowHostWindow: Bool = false) throws -> JSONValue {
         let id = session.session
         guard [.macos, .linux, .windows].contains(session.platform) else {
             throw JSONRPCError.offline("This target has no VM checkpoint driver.")
@@ -712,7 +712,7 @@ extension DaemonRouter {
                 case .invalidate:
                     try ledger.advanceEpoch(id)
                     media.end(session: id)
-                case .invoke: try runtime.checkpoint(op, session: session, tag: tag)
+                case .invoke: try runtime.checkpoint(op, session: session, tag: tag, allowHostWindow: allowHostWindow)
                 case .suspend:
                     try ledger.confirmSuspension(id)
                     if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }

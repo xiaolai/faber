@@ -172,6 +172,29 @@ struct FaberUpdateControllerTests {
         #expect(!FileManager.default.fileExists(atPath: logURL.path))
     }
 
+    @Test("FaberUpdateController preserves persisted failure log when read fails")
+    @MainActor
+    func controllerPreservesFailureLogOnReadError() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-unreadable-err-\(UUID().uuidString).txt")
+        try Data([0xFF, 0xFE, 0xFD]).write(to: logURL)
+        defer { try? FileManager.default.removeItem(at: logURL) }
+
+        let controller = FaberUpdateController(
+            checker: FaberUpdateChecker(
+                feedURL: FaberUpdateChecker.defaultFeedURL,
+                currentVersion: FaberVersionIdentity(version: "0.3.4", build: 8)
+            ),
+            failureLogURLProvider: { logURL },
+            dockBadgeApplier: { _ in },
+            appTerminationRequester: {},
+            urlOpener: { _ in }
+        )
+
+        #expect(controller.consumePersistedUpdateFailureIfAny() == nil)
+        #expect(FileManager.default.fileExists(atPath: logURL.path))
+    }
+
     @Test("StudioViewModel preserves and restores full project including hidden layers across update restart")
     @MainActor
     func studioViewModelPreservesProjectAcrossUpdateRestart() throws {

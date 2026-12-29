@@ -174,6 +174,7 @@ public final class FaberDaemonService: Sendable {
         linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
+        RealMachineRFBTunnelRegistry.shared.closeAll()
         server.stop()
         // Wait for any in-flight open, then release the owned browser sessions
         // under their normal per-board locks, including real guest WebDrivers.
@@ -290,9 +291,11 @@ struct TreeOnlySnapshot: Codable, Sendable {
 protocol SessionRuntime: Sendable {
     func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation
     func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String, allowHostWindow: Bool) throws
     func start(_ request: SessionStart) throws -> LiveSession
     func discardStart(_ live: LiveSession) throws
     func stop(_ session: Session) throws -> StopOutcome
+    func stop(_ session: Session, allowHostWindow: Bool) throws -> StopOutcome
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation
     func inspectTreeOnly(_ request: InspectRequest, session: Session) throws -> TreeOnlySnapshot
     func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer?
@@ -307,6 +310,14 @@ extension SessionRuntime {
 
     func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws {
         throw JSONRPCError.offline("The driver does not support this checkpoint operation.")
+    }
+
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String, allowHostWindow: Bool) throws {
+        try checkpoint(operation, session: session, tag: tag)
+    }
+
+    func stop(_ session: Session, allowHostWindow: Bool) throws -> StopOutcome {
+        try stop(session)
     }
 
     func inspectTreeOnly(_ request: InspectRequest, session: Session) throws -> TreeOnlySnapshot {
@@ -415,8 +426,11 @@ final class DaemonRouter: Sendable {
     let parity = Mutex<ParityEngine?>(nil)
     let paths: DaemonPaths
     let media: MediaHub
+    typealias RFBTunnelOpener = @Sendable (String, Int, Int?, String?) throws -> SSHPortTunnelLease
+
     let runtime: any SessionRuntime
     let rfbClient: RealMachineRFBClient
+    private let rfbTunnelOpener: RFBTunnelOpener
     let governor: ResourceGovernor
     let designCoordinator: DesignJobCoordinator
     let designProfile: DesignBuildProfile
@@ -501,7 +515,10 @@ final class DaemonRouter: Sendable {
         governor: ResourceGovernor? = nil,
         designProfile: DesignBuildProfile = .macDesignEnabled,
         designJobExecutor: DesignJobCoordinator.JobExecutor? = nil,
-        rfbClient: RealMachineRFBClient = RealMachineRFBClient()
+        rfbClient: RealMachineRFBClient = RealMachineRFBClient(),
+        rfbTunnelOpener: @escaping RFBTunnelOpener = { host, remotePort, sshPort, proxyJump in
+            try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, proxyJump: proxyJump)
+        }
     ) throws {
         self.governor = governor ?? ResourceGovernor(volume: paths == .standard
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
@@ -528,6 +545,7 @@ final class DaemonRouter: Sendable {
         )
         self.runtime = runtime
         self.rfbClient = rfbClient
+        self.rfbTunnelOpener = rfbTunnelOpener
         self.designProfile = designProfile
         self.designJobExecutor = designJobExecutor
         ledger = try SQLiteLedger(url: paths.databaseURL)
@@ -701,7 +719,9 @@ final class DaemonRouter: Sendable {
                     return try JSONValue(encoding: ReviewV2Receipt.failure("invalidRequest", "Invalid review.v2 request."))
                 }
                 let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(req)
-                onReviewMutated.withLock { $0 }?()
+                if !req.op.isReadOnly {
+                    onReviewMutated.withLock { $0 }?()
+                }
                 return try JSONValue(encoding: receipt)
             case "artifact.read":
                 guard case .string(let digest) = fields["digest"],
@@ -710,14 +730,10 @@ final class DaemonRouter: Sendable {
                 }
                 // Keep base64 expansion (~4/3x) + JSON envelope safely under JSONRPCCodec's 16 MiB frame cap.
                 let maxRawBytes = 10 * 1024 * 1024
-                if let url = try? artifacts.url(for: digest),
-                   let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                   let size = (attrs[.size] as? NSNumber)?.intValue,
-                   size > maxRawBytes {
-                    throw JSONRPCError(code: -32000, message: "Artifact exceeds \(maxRawBytes) byte RPC read cap.")
-                }
-                let data = try artifacts.read(digest)
-                guard data.count <= maxRawBytes else {
+                let data: Data
+                do {
+                    data = try artifacts.read(digest, maxBytes: maxRawBytes)
+                } catch ArtifactStore.Failure.objectTooLarge {
                     throw JSONRPCError(code: -32000, message: "Artifact exceeds \(maxRawBytes) byte RPC read cap.")
                 }
                 return .object([
@@ -1481,7 +1497,9 @@ final class DaemonRouter: Sendable {
                 throw JSONRPCError.invalid("Unknown session")
             }
             switch method {
-            case "session.stop": return try stop(current)
+            case "session.stop":
+                let allowHostWindow = try value.decode(HostConsent.self).allowHostWindow ?? false
+                return try stop(current, allowHostWindow: allowHostWindow)
             case "target.activity":
                 struct Activity: Decodable { let background: Bool; let priority: Int? }
                 let activity = try value.decode(Activity.self)
@@ -1491,7 +1509,8 @@ final class DaemonRouter: Sendable {
                 guard let op = CheckpointOperation(rawValue: String(method.dropFirst("target.".count))) else {
                     throw JSONRPCError.invalid()
                 }
-                return try checkpoint(op, current)
+                let allowHostWindow = try value.decode(HostConsent.self).allowHostWindow ?? false
+                return try checkpoint(op, current, allowHostWindow: allowHostWindow)
             case "console.input", "preview.input":
                 let request = try value.decode(PreviewInputRequest.self)
                 try requireLiveConsole(current, input: request)
@@ -1784,8 +1803,14 @@ final class DaemonRouter: Sendable {
         return clean
     }
 
+    private struct HostConsent: Decodable {
+        let allowHostWindow: Bool?
+    }
+
     /// Connects to an external real-machine VNC/RFB endpoint, registers the `tcp-rfb` session
     /// with zero credential persistence, and publishes the initial decoded frame into `MediaHub`.
+    /// When `sshTunnelHost` is provided, the daemon itself opens and owns the `SSHPortTunnelLease`
+    /// and authorizes loopback dialing strictly for that active lease's `(localHost, localPort)`.
     private func connectRealMachineRFB(_ value: JSONValue) throws -> JSONValue {
         struct Request: Decodable {
             let host: String
@@ -1794,37 +1819,97 @@ final class DaemonRouter: Sendable {
             let platform: FaberPlatform?
             let manifestPath: String?
             let ephemeralPassword: String?
+            let allowHostWindow: Bool?
+            let sshTunnelHost: String?
+            let sshRemotePort: Int?
+            let sshPort: Int?
+            let proxyJump: String?
         }
         let request = try value.decode(Request.self)
-        let endpoint = try RealMachineRFBEndpoint(host: request.host, port: request.port)
         let platform = request.platform ?? .macos
         guard let livePlatform = LivePlatform(rawValue: platform.rawValue) else {
             throw JSONRPCError.invalid("Unsupported platform '\(platform.rawValue)' for real-machine RFB connection.")
         }
-        let trimmedTarget = request.targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetId = (trimmedTarget?.isEmpty == false) ? trimmedTarget! : RealMachineRFBClient.targetId(for: endpoint)
 
-        let (frame, rfbResult) = try rfbClient.exchange(
-            endpoint: endpoint,
-            ephemeralPassword: request.ephemeralPassword
-        )
+        let trimmedTunnelHost = request.sshTunnelHost?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint: RealMachineRFBEndpoint
+        let displayDevice: String
+        let defaultTargetId: String
+        let allowLoopback: Bool
+        let explicitAllowHost = request.allowHostWindow ?? false
+        var extraMetadata: [String: String] = [:]
+        var ownedTunnel: SSHPortTunnelLease?
+        defer { ownedTunnel?.close() }
+
+        if let tunnelHost = trimmedTunnelHost, !tunnelHost.isEmpty {
+            let remotePort = request.sshRemotePort ?? request.port
+            guard (1...65535).contains(remotePort) else {
+                throw JSONRPCError.invalid("Enter a valid SSH-tunneled VNC port (1–65535).")
+            }
+            let lease = try rfbTunnelOpener(tunnelHost, remotePort, request.sshPort, request.proxyJump)
+            ownedTunnel = lease
+            endpoint = try RealMachineRFBEndpoint(host: lease.localHost, port: lease.localPort)
+            let safeHost = tunnelHost.map { ch -> Character in
+                ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == ".") ? ch : "-"
+            }
+            defaultTargetId = "real-machine-\(String(safeHost))-\(remotePort)"
+            displayDevice = tunnelHost.contains(":") ? "[\(tunnelHost)]:\(remotePort)" : "\(tunnelHost):\(remotePort)"
+            allowLoopback = true
+            extraMetadata["sshTunnelHost"] = tunnelHost
+            extraMetadata["sshRemotePort"] = String(remotePort)
+        } else {
+            endpoint = try RealMachineRFBEndpoint(host: request.host, port: request.port)
+            if endpoint.isLoopback && !explicitAllowHost {
+                throw JSONRPCError.invalid("Refusing non-tunneled loopback RFB target '\(endpoint.displayAddress)' without explicit allowHostWindow: true opt-in or daemon-managed sshTunnelHost.")
+            }
+            defaultTargetId = RealMachineRFBClient.targetId(for: endpoint)
+            displayDevice = endpoint.displayAddress
+            allowLoopback = explicitAllowHost
+        }
+
+        let trimmedTarget = request.targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetId = (trimmedTarget?.isEmpty == false) ? trimmedTarget! : defaultTargetId
+
+        let frame: NativeFrame
+        let rfbResult: FaberRFBResult
+        do {
+            (frame, rfbResult) = try rfbClient.exchange(
+                endpoint: endpoint,
+                ephemeralPassword: request.ephemeralPassword,
+                allowLoopback: allowLoopback
+            )
+        } catch let err as RealMachineRFBError {
+            if case .invalidInput(let detail) = err {
+                throw JSONRPCError.invalid(detail)
+            }
+            throw err
+        }
 
         let live = RealMachineRFBClient.makeExternalSession(
             endpoint: endpoint,
             platform: livePlatform,
-            targetId: targetId
+            targetId: targetId,
+            allowHostWindow: explicitAllowHost && ownedTunnel == nil,
+            extraMetadata: extraMetadata
         )
         if let password = request.ephemeralPassword, !password.isEmpty {
             RealMachineRFBEphemeralSecrets.shared.store(password, for: live.sessionId)
         }
+        var registeredLoopbackAuth = false
+        defer {
+            if !registeredLoopbackAuth {
+                RealMachineRFBEphemeralSecrets.shared.clear(for: live.sessionId)
+                RealMachineRFBTunnelRegistry.shared.closeAndRemove(forSession: live.sessionId)
+            }
+        }
         if let sessions = runtime as? RuntimeSessions {
-            try sessions.registerExternalRFBSession(live, targetId: targetId)
+            try sessions.registerExternalRFBSession(live, targetId: targetId, allowHostWindow: explicitAllowHost && ownedTunnel == nil)
         }
 
         let record = try ledger.startSession(
             targetId: targetId,
             platform: platform,
-            device: endpoint.displayAddress,
+            device: displayDevice,
             posture: "desktop",
             captureKind: frame.captureKind,
             sessionId: live.sessionId,
@@ -1840,6 +1925,16 @@ final class DaemonRouter: Sendable {
             width: rfbResult.width,
             height: rfbResult.height
         )
+        if let lease = ownedTunnel {
+            RealMachineRFBTunnelRegistry.shared.registerTunnel(lease, forSession: live.sessionId, endpoint: endpoint)
+            ownedTunnel = nil
+            registeredLoopbackAuth = true
+        } else if endpoint.isLoopback && explicitAllowHost {
+            RealMachineRFBTunnelRegistry.shared.authorizeLoopback(forSession: live.sessionId, endpoint: endpoint)
+            registeredLoopbackAuth = true
+        } else {
+            registeredLoopbackAuth = true
+        }
 
         guard case .object(var row) = try JSONValue(encoding: record) else {
             throw JSONRPCError.invalid("Failed to encode external RFB session summary.")

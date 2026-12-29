@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 
 /// Method 2: Single-file SwiftUI hot-swap safety gate & `swiftc` compiler wrapper.
@@ -60,22 +61,10 @@ public enum FaberStageHotSwap {
             return failure(code: code, sourcePath: sourceURL.path, error: "Hot-swap input must be a .swift file.")
         }
 
-        // Check file type & size BEFORE loading bytes into memory.
-        let byteCount: UInt64
-        do {
-            let attrs = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
-            if let fileType = attrs[.type] as? FileAttributeType, fileType != .typeRegular {
-                let code = StageKernelBridge.hotSwapGate(
-                    extIsSwift: true,
-                    hasImportSwiftUI: true,
-                    hasForbiddenCall: false,
-                    fileBytes: 0,
-                    compileOK: false
-                )
-                return failure(code: code, sourcePath: sourceURL.path, error: "Hot-swap input must be a regular file.")
-            }
-            byteCount = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-        } catch {
+        // Open with O_NOFOLLOW and verify regular file + size directly on the fd (no stat-then-read TOCTOU).
+        let sourceFD = open(sourceURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard sourceFD >= 0 else {
+            let errNo = errno
             let code = StageKernelBridge.hotSwapGate(
                 extIsSwift: true,
                 hasImportSwiftUI: true,
@@ -83,9 +72,25 @@ public enum FaberStageHotSwap {
                 fileBytes: 0,
                 compileOK: false
             )
-            return failure(code: code, sourcePath: sourceURL.path, error: "Unable to stat hot-swap file: \(error.localizedDescription)")
+            let msg = (errNo == ELOOP)
+                ? "Hot-swap input must not be a symlink."
+                : "Unable to open hot-swap file (errno=\(errNo))."
+            return failure(code: code, sourcePath: sourceURL.path, error: msg)
         }
+        defer { close(sourceFD) }
 
+        var st = stat()
+        guard fstat(sourceFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0 else {
+            let code = StageKernelBridge.hotSwapGate(
+                extIsSwift: true,
+                hasImportSwiftUI: true,
+                hasForbiddenCall: false,
+                fileBytes: 0,
+                compileOK: false
+            )
+            return failure(code: code, sourcePath: sourceURL.path, error: "Hot-swap input must be a regular file.")
+        }
+        let byteCount = UInt64(st.st_size)
         if byteCount == 0 || byteCount > StageKernelBridge.maxHotSwapBytes {
             let code = StageKernelBridge.hotSwapGate(
                 extIsSwift: true,
@@ -101,9 +106,44 @@ public enum FaberStageHotSwap {
             )
         }
 
-        let rawData = try? Data(contentsOf: sourceURL)
-        let actualBytes = UInt64(rawData?.count ?? 0)
-        let source = rawData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let maxBytesInt = Int(StageKernelBridge.maxHotSwapBytes)
+        var rawData = Data()
+        rawData.reserveCapacity(Int(byteCount))
+        var readBuf = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let remaining = maxBytesInt - rawData.count
+            let toRead = min(readBuf.count, remaining + 1)
+            let n = Darwin.read(sourceFD, &readBuf, toRead)
+            if n < 0 {
+                if errno == EINTR { continue }
+                let code = StageKernelBridge.hotSwapGate(
+                    extIsSwift: true,
+                    hasImportSwiftUI: true,
+                    hasForbiddenCall: false,
+                    fileBytes: 0,
+                    compileOK: false
+                )
+                return failure(code: code, sourcePath: sourceURL.path, error: "Failed reading hot-swap file (errno=\(errno)).")
+            }
+            if n == 0 { break }
+            rawData.append(contentsOf: readBuf[0..<n])
+            if UInt64(rawData.count) > StageKernelBridge.maxHotSwapBytes {
+                let code = StageKernelBridge.hotSwapGate(
+                    extIsSwift: true,
+                    hasImportSwiftUI: true,
+                    hasForbiddenCall: false,
+                    fileBytes: UInt64(rawData.count),
+                    compileOK: true
+                )
+                return failure(
+                    code: code,
+                    sourcePath: sourceURL.path,
+                    error: "Hot-swap file size (\(rawData.count) bytes) must be within 1...\(StageKernelBridge.maxHotSwapBytes) bytes."
+                )
+            }
+        }
+        let actualBytes = UInt64(rawData.count)
+        let source = String(data: rawData, encoding: .utf8) ?? ""
         let hasImportSwiftUI = source.contains("import SwiftUI")
         let forbiddenHit = forbiddenTokens.first { source.contains($0) }
 
@@ -157,7 +197,14 @@ public enum FaberStageHotSwap {
         let workDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-stage-hotswap-\(UUID().uuidString)", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: workDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            guard chmod(workDir.path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+            }
         } catch {
             return failure(
                 code: 5,
@@ -170,6 +217,7 @@ public enum FaberStageHotSwap {
             try? FileManager.default.removeItem(at: workDir)
         }
 
+        let sourceSnapshotFile = workDir.appendingPathComponent("HotSwapSource.swift")
         let hostFile = workDir.appendingPathComponent("HotSwapHost.swift")
         let binFile = workDir.appendingPathComponent("faber-stage-hotswap")
         let resolvedOutDir: URL? = outputPNG.map { target in
@@ -235,19 +283,10 @@ public enum FaberStageHotSwap {
         """
 
         do {
-            try hostCode.write(to: hostFile, atomically: true, encoding: .utf8)
+            try writePrivateFile(rawData, to: sourceSnapshotFile)
+            try writePrivateFile(Data(hostCode.utf8), to: hostFile)
         } catch {
             return failure(code: 5, sourcePath: sourceURL.path, viewType: viewType, error: "Failed to write host harness: \(error.localizedDescription)")
-        }
-
-        let canonicalSourcePath = canonicalPath(sourceURL)
-        guard canonicalSourcePath.hasPrefix("/") else {
-            return failure(
-                code: 5,
-                sourcePath: sourceURL.path,
-                viewType: viewType,
-                error: "Hot-swap source path could not be canonicalized to an absolute path."
-            )
         }
 
         let cLog = workDir.appendingPathComponent("swiftc.log")
@@ -256,12 +295,13 @@ public enum FaberStageHotSwap {
             arguments: [
                 "-parse-as-library",
                 "-swift-version", "6",
-                canonicalSourcePath,
+                sourceSnapshotFile.path,
                 hostFile.path,
                 "-o", binFile.path,
             ],
             logURL: cLog,
-            timeoutSeconds: compileTimeoutSeconds
+            timeoutSeconds: compileTimeoutSeconds,
+            environment: compilerEnvironment(workDir: workDir)
         )
         let compileOK = compileResult.exitCode == 0 && !compileResult.timedOut
         let postCode = StageKernelBridge.hotSwapGate(
@@ -301,13 +341,14 @@ public enum FaberStageHotSwap {
             return failure(code: 5, sourcePath: sourceURL.path, viewType: viewType, error: "Missing output PNG path.")
         }
 
-        let sandboxProfile = makeSandboxProfile(workDir: workDir, outputDir: resolvedOutDir)
+        let sandboxProfile = makeSandboxProfile(workDir: workDir, outputDir: resolvedOutDir, binaryPath: binFile.path)
         let runLog = workDir.appendingPathComponent("run.log")
         let runResult = runWithTimeout(
             executableURL: URL(fileURLWithPath: "/usr/bin/sandbox-exec"),
             arguments: ["-p", sandboxProfile, binFile.path],
             logURL: runLog,
-            timeoutSeconds: runTimeoutSeconds
+            timeoutSeconds: runTimeoutSeconds,
+            environment: sandboxEnvironment(workDir: workDir)
         )
         guard !runResult.timedOut,
               runResult.exitCode == 0,
@@ -343,19 +384,82 @@ public enum FaberStageHotSwap {
         return url.standardizedFileURL.path
     }
 
-    private static func makeSandboxProfile(workDir: URL, outputDir: URL) -> String {
+    private static func writePrivateFile(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var written = 0
+            while written < data.count {
+                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                guard n > 0 else { throw POSIXError(.EIO) }
+                written += n
+            }
+        }
+    }
+
+    private static func compilerEnvironment(workDir: URL) -> [String: String] {
+        let current = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "PATH": current["PATH"] ?? "/usr/bin:/bin",
+            "TMPDIR": workDir.path,
+        ]
+        for key in ["HOME", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "LANG", "LC_ALL"] {
+            if let value = current[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
+    private static func sandboxEnvironment(workDir: URL) -> [String: String] {
+        [
+            "PATH": "/usr/bin:/bin",
+            "HOME": workDir.path,
+            "TMPDIR": workDir.path,
+        ]
+    }
+
+    static func makeSandboxProfile(workDir: URL, outputDir: URL, binaryPath: String? = nil) -> String {
         let workEsc = sandboxLiteral(canonicalPath(workDir))
         let outEsc = sandboxLiteral(canonicalPath(outputDir))
-        return """
-        (version 1)
-        (allow default)
-        (deny network*)
-        (deny file-write*)
-        (allow file-write*
-            (subpath "\(workEsc)")
-            (subpath "\(outEsc)")
-            (literal "/dev/null"))
-        """
+        let binEsc = sandboxLiteral(canonicalPath(URL(fileURLWithPath: binaryPath ?? workDir.appendingPathComponent("faber-stage-hotswap").path)))
+        let homeReal = canonicalPath(FaberEnvironment.systemHomeDirectory)
+        let homeEsc = sandboxLiteral(homeReal)
+        var lines: [String] = [
+            "(version 1)",
+            "(deny default)",
+            "(import \"system.sb\")",
+            "(allow sysctl-read)",
+            "(allow mach-lookup (global-name \"com.apple.system.logger\"))",
+            "(allow file-read-metadata)",
+            "(allow file-read* (literal \"/dev/null\") (literal \"/dev/urandom\") (literal \"/dev/random\") (literal \"/dev/dtracehelper\"))",
+            "(allow file-read* (subpath \"/usr/lib\") (subpath \"/usr/share\") (subpath \"/System/Library\") (subpath \"/System/Volumes/Preboot/Cryptexes\") (subpath \"/Library/Apple\") (subpath \"/usr/bin\") (subpath \"/Library/Fonts\"))",
+        ]
+        for extra in [
+            "/Applications/Xcode.app/Contents/Developer/usr/lib",
+            "/Library/Developer/CommandLineTools/usr/lib",
+        ] where FileManager.default.fileExists(atPath: extra) {
+            lines.append("(allow file-read* (subpath \"\(sandboxLiteral(extra))\"))")
+        }
+        lines += [
+            "(allow file-read* (subpath \"\(workEsc)\"))",
+            "(allow file-write* (subpath \"\(workEsc)\") (subpath \"\(outEsc)\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))",
+            "(deny process-fork)",
+            "(deny process-exec)",
+            "(allow process-exec (literal \"\(binEsc)\"))",
+            "(deny network*)",
+            "(deny file-read* (literal \"/etc/passwd\") (literal \"/private/etc/passwd\") (literal \"/etc/master.passwd\") (literal \"/private/etc/master.passwd\") (literal \"\(workEsc)/.env\"))",
+            "(deny file-read* (subpath \"\(homeEsc)/.ssh\") (subpath \"\(homeEsc)/.aws\") (subpath \"\(homeEsc)/.gnupg\") (subpath \"\(homeEsc)/.env\") (subpath \"\(homeEsc)/.faber\"))",
+        ]
+        return lines.joined(separator: "\n")
     }
 
     private static func sandboxLiteral(_ value: String) -> String {
@@ -366,51 +470,110 @@ public enum FaberStageHotSwap {
             .replacingOccurrences(of: "\r", with: "")
     }
 
-    private struct ProcessOutcome {
+    struct ProcessOutcome: Sendable {
         let exitCode: Int32
         let timedOut: Bool
         let output: String
     }
 
-    private static func runWithTimeout(
+    static func runWithTimeout(
         executableURL: URL,
         arguments: [String],
         logURL: URL,
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        environment: [String: String] = ["PATH": "/usr/bin:/bin"]
     ) -> ProcessOutcome {
-        FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        guard let logHandle = try? FileHandle(forWritingTo: logURL) else {
-            return ProcessOutcome(exitCode: -1, timedOut: false, output: "Failed to open log file.")
+        let logFD = open(logURL.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard logFD >= 0 else {
+            return ProcessOutcome(exitCode: -1, timedOut: false, output: "Failed to open log file (errno=\(errno)).")
         }
-        let proc = Process()
-        proc.executableURL = executableURL
-        proc.arguments = arguments
-        proc.standardOutput = logHandle
-        proc.standardError = logHandle
 
+        var fileActions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&fileActions) == 0 else {
+            close(logFD)
+            return ProcessOutcome(exitCode: -1, timedOut: false, output: "Failed to init spawn file actions.")
+        }
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+        posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&fileActions, logFD, STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, logFD, STDERR_FILENO)
+
+        var attr: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attr) == 0 else {
+            close(logFD)
+            return ProcessOutcome(exitCode: -1, timedOut: false, output: "Failed to init spawn attributes.")
+        }
+        defer { posix_spawnattr_destroy(&attr) }
+        _ = posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        _ = posix_spawnattr_setpgroup(&attr, 0)
+
+        let argvStrings = [executableURL.path] + arguments
+        var cArgs: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
+        cArgs.append(nil)
+        defer { cArgs.forEach { if let p = $0 { free(p) } } }
+
+        let envStrings = environment.map { "\($0.key)=\($0.value)" }.sorted()
+        var cEnv: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
+        cEnv.append(nil)
+        defer { cEnv.forEach { if let p = $0 { free(p) } } }
+
+        var pid: pid_t = 0
+        let spawnRC = cArgs.withUnsafeMutableBufferPointer { argBuf in
+            cEnv.withUnsafeMutableBufferPointer { envBuf in
+                posix_spawn(&pid, executableURL.path, &fileActions, &attr, argBuf.baseAddress, envBuf.baseAddress)
+            }
+        }
+        close(logFD)
+        guard spawnRC == 0, pid > 0 else {
+            return ProcessOutcome(exitCode: -1, timedOut: false, output: "posix_spawn failed (errno=\(spawnRC)).")
+        }
+
+        let childPID = pid
         let done = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in done.signal() }
-
-        do {
-            try proc.run()
-        } catch {
-            try? logHandle.close()
-            return ProcessOutcome(exitCode: -1, timedOut: false, output: error.localizedDescription)
+        let statusBox = WaitStatusBox()
+        DispatchQueue.global(qos: .userInitiated).async {
+            var status: Int32 = 0
+            while true {
+                let waited = waitpid(childPID, &status, 0)
+                if waited < 0 && errno == EINTR { continue }
+                statusBox.store(waited == childPID ? status : -1)
+                break
+            }
+            done.signal()
         }
 
         let waitResult = done.wait(timeout: .now() + timeoutSeconds)
         var timedOut = false
         if waitResult == .timedOut {
             timedOut = true
-            proc.terminate()
+            _ = kill(-childPID, SIGTERM)
             if done.wait(timeout: .now() + 2) == .timedOut {
-                kill(proc.processIdentifier, SIGKILL)
+                _ = kill(-childPID, SIGKILL)
                 _ = done.wait(timeout: .now() + 1)
             }
         }
-        try? logHandle.close()
+        let exitCode: Int32
+        if timedOut {
+            exitCode = -1
+        } else {
+            let rawStatus = statusBox.load()
+            if rawStatus < 0 {
+                exitCode = -1
+            } else if (rawStatus & 0x7f) == 0 {
+                exitCode = (rawStatus >> 8) & 0xff
+            } else {
+                exitCode = 128 + (rawStatus & 0x7f)
+            }
+        }
         let output = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-        return ProcessOutcome(exitCode: timedOut ? -1 : proc.terminationStatus, timedOut: timedOut, output: output)
+        return ProcessOutcome(exitCode: exitCode, timedOut: timedOut, output: output)
+    }
+
+    private final class WaitStatusBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Int32 = -1
+        func store(_ status: Int32) { lock.withLock { value = status } }
+        func load() -> Int32 { lock.withLock { value } }
     }
 
     private static func failure(

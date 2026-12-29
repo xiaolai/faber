@@ -82,7 +82,11 @@
       "properties": {
         "fs": { "enum": ["read-packet-only", "none"] },
         "network": { "type": "boolean" },
-        "exec": { "type": "boolean" }
+        "exec": { "type": "boolean" },
+        "execPaths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "conformanceProfiles": {

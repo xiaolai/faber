@@ -239,6 +239,13 @@ def validate_blade_manifest(manifest: Dict[str, Any]) -> List[str]:
         for pk in ("network", "exec"):
             if not isinstance(perms.get(pk), bool):
                 errors.append(f"permissions.{pk} must be a boolean.")
+        if "execPaths" in perms and perms["execPaths"] is not None:
+            ep = perms["execPaths"]
+            if not isinstance(ep, list) or not all(
+                isinstance(p, str) and p.startswith("/") and "\x00" not in p and "\n" not in p and "\r" not in p
+                for p in ep
+            ):
+                errors.append("permissions.execPaths must be a list of absolute paths without NUL or newline characters.")
     if "uiTier" in manifest and manifest["uiTier"] not in UI_TIERS:
         errors.append(f"uiTier must be one of {', '.join(UI_TIERS)}.")
     if "inspectorSchema" in manifest:

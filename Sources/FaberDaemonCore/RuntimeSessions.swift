@@ -327,6 +327,10 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws {
+        try checkpoint(operation, session: session, tag: tag, allowHostWindow: false)
+    }
+
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String, allowHostWindow: Bool) throws {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
         try lifecycle(platform) {
@@ -343,14 +347,16 @@ struct RuntimeSessions: SessionRuntime {
                 newPID = try windowsCheckpoint(operation, live: live, name: name, tag: tag)
             } else {
                 let hasAllowHostFlag = live.metadata["allowHostWindow"] == "1"
-                let opted = hasAllowHostFlag || SessionAuthorityKernel.hostAuthorityDecision(
+                let isHostBound = hasAllowHostFlag || live.metadata["mode"] == "local-window"
+                let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
                     opMutates: false,
-                    targetKind: .hostBound,
+                    targetKind: isHostBound ? .hostBound : .guest,
                     sessionMetaAllowHost: hasAllowHostFlag,
-                    reqExplicitHostConsent: false
-                ) == .host
-                guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
-                      opted: opted, matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                    reqExplicitHostConsent: allowHostWindow
+                )
+                guard hostDecision == .guest,
+                      AdapterWorkflow.isolatedGuest(local: live.host == "local",
+                      opted: isHostBound, matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
                 // T2-3 op:2: enforce persisted lease expiry strictly when recorded (fail closed on malformed expiry).
                 let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))
                 if let rawExpiry = live.metadata["leaseExpiresAt"] {
@@ -972,7 +978,7 @@ struct RuntimeSessions: SessionRuntime {
 
     /// Registers an external real-machine `tcp-rfb` session in `LiveSessionManager`
     /// so `preview.input`, `media.subscribe`, and `session.stop` resolve it cleanly.
-    func registerExternalRFBSession(_ live: LiveSession, targetId: String) throws {
+    func registerExternalRFBSession(_ live: LiveSession, targetId: String, allowHostWindow: Bool = false) throws {
         let registrationManager = LiveSessionManager(
             sessionsFileURL: sessionsURL,
             customAdapters: [live.platform: ExternalRFBSessionRegistrationAdapter(session: live)],
@@ -980,7 +986,7 @@ struct RuntimeSessions: SessionRuntime {
         )
         let allowExternalHost = SessionAuthorityKernel.nextSessionAllowHost(
             prevMetaAllowHost: live.metadata["allowHostWindow"] == "1",
-            reqExplicitHostConsent: true
+            reqExplicitHostConsent: allowHostWindow
         )
         let options = LiveStartOptions(
             device: live.device,
@@ -998,9 +1004,13 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     func stop(_ session: Session) throws -> StopOutcome {
+        try stop(session, allowHostWindow: false)
+    }
+
+    func stop(_ session: Session, allowHostWindow: Bool) throws -> StopOutcome {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
-        // Validate lease ownership/epoch before observable native.close(live) teardown on desktop sessions.
+        // Validate lease ownership/epoch and host-bound consent BEFORE observable native.close(live) teardown.
         if platform != .web, let live = manager.activeSession(for: platform, sessionId: session.session) {
             if let rawEpoch = live.metadata["leaseEpoch"] {
                 guard let persistedEpoch = UInt64(rawEpoch), persistedEpoch == UInt64(max(0, session.epoch)) else {
@@ -1009,8 +1019,24 @@ struct RuntimeSessions: SessionRuntime {
             }
             if live.metadata["transport"] == RealMachineRFBClient.transportTag {
                 RealMachineRFBEphemeralSecrets.shared.clear(for: session.session)
+                RealMachineRFBTunnelRegistry.shared.closeAndRemove(forSession: session.session)
                 try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
                 return .remoteDetached
+            }
+            let hasAllowHostFlag = live.metadata["allowHostWindow"] == "1"
+            let isHostBound = hasAllowHostFlag || live.metadata["mode"] == "local-window"
+            let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
+                opMutates: false,
+                targetKind: isHostBound ? .hostBound : .guest,
+                sessionMetaAllowHost: hasAllowHostFlag,
+                reqExplicitHostConsent: allowHostWindow
+            )
+            if isHostBound {
+                guard hostDecision == .host else {
+                    throw JSONRPCError.offline("Refusing host-bound session stop without explicit allowHostWindow consent.")
+                }
+                try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
+                return .detached
             }
             try native.close(live)
         }
@@ -1032,14 +1058,22 @@ struct RuntimeSessions: SessionRuntime {
                 }
                 let name = live.metadata["vmName"] ?? live.metadata["instance"]
                 let hasAllowHostFlag = live.metadata["allowHostWindow"] == "1"
-                let opted = hasAllowHostFlag || SessionAuthorityKernel.hostAuthorityDecision(
+                let isHostBound = hasAllowHostFlag || live.metadata["mode"] == "local-window"
+                let hostDecision = SessionAuthorityKernel.hostAuthorityDecision(
                     opMutates: false,
-                    targetKind: .hostBound,
+                    targetKind: isHostBound ? .hostBound : .guest,
                     sessionMetaAllowHost: hasAllowHostFlag,
-                    reqExplicitHostConsent: false
-                ) == .host
-                let managed = AdapterWorkflow.isolatedGuest(local: live.host == "local",
-                    opted: opted, matching: name != nil && name == session.device)
+                    reqExplicitHostConsent: allowHostWindow
+                )
+                if isHostBound {
+                    guard hostDecision == .host else {
+                        throw JSONRPCError.offline("Refusing host-bound session stop without explicit allowHostWindow consent.")
+                    }
+                    try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
+                    return .detached
+                }
+                let managed = hostDecision == .guest && AdapterWorkflow.isolatedGuest(local: live.host == "local",
+                    opted: isHostBound, matching: name != nil && name == session.device)
                 // T2-3 op:3: validate lease stop transition using real persisted ownership and epoch.
                 if managed && live.status != "suspended" {
                     let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))

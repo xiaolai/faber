@@ -1482,8 +1482,8 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func runPatch(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
-        guard let rawPath = request.path else {
-            return .failure("invalidRequest", "patch requires source path.")
+        guard let rawPath = request.path, rawPath.hasPrefix("/"), !rawPath.utf8.contains(0) else {
+            return .failure("invalidRequest", "patch requires an absolute local path.")
         }
         let url = URL(fileURLWithPath: rawPath).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -1829,37 +1829,67 @@ public struct ReviewV2Engine: Sendable {
         let ruleId = request.ruleId ?? "SCAR-\(scarId.uppercased())"
         let bladeId = request.bladeId ?? "faber.doc-v1"
         let inbox = FileManager.default.temporaryDirectory.appendingPathComponent("faber-scar-inbox-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(
+                at: inbox,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            guard chmod(inbox.path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+            }
+        } catch {
+            return .failure("failed", "Failed to create private scar inbox: \(error.localizedDescription)")
+        }
         defer { try? FileManager.default.removeItem(at: inbox) }
+
+        var canonicalProjectRoot: String?
+        if request.apply == true, let proj = request.projectRoot {
+            guard proj.hasPrefix("/"), !proj.utf8.contains(0),
+                  let resolved = BladeMerkleDigest.realPath(of: proj) else {
+                return .failure("invalidRequest", "promoteScar projectRoot must be an existing absolute directory path.")
+            }
+            var projStat = stat()
+            guard stat(resolved, &projStat) == 0, (projStat.st_mode & S_IFMT) == S_IFDIR else {
+                return .failure("invalidRequest", "promoteScar projectRoot must be an existing directory.")
+            }
+            canonicalProjectRoot = resolved
+        }
 
         let tierArg = (request.detect?.isEmpty == false) ? "static" : "blade"
         var learnArgs = [
             script.path, "learn",
-            "--id", scarId,
-            "--rule-id", ruleId,
-            "--rule-tier", ruleTier,
-            "--blade-id", bladeId,
-            "--tier", tierArg,
-            "--platform", "all",
-            "--inbox", inbox.path,
-            "--note", request.note ?? "Promoted from review issue",
-            "--rationale", request.rationale ?? request.note ?? "",
-            "--origin-issue-id", request.issueId ?? "",
+            "--id=\(scarId)",
+            "--rule-id=\(ruleId)",
+            "--rule-tier=\(ruleTier)",
+            "--blade-id=\(bladeId)",
+            "--tier=\(tierArg)",
+            "--platform=all",
+            "--inbox=\(inbox.path)",
+            "--note=\(request.note ?? "Promoted from review issue")",
+            "--rationale=\(request.rationale ?? request.note ?? "")",
+            "--origin-issue-id=\(request.issueId ?? "")",
             "--json",
         ]
-        if let detect = request.detect, !detect.isEmpty { learnArgs += ["--detect", detect] }
-        if let bad = request.badPath { learnArgs += ["--bad", bad] }
-        if let good = request.goodPath { learnArgs += ["--good", good] }
-        if let clean = request.cleanPath { learnArgs += ["--clean", clean] }
-        if let cite = request.officialCitation { learnArgs += ["--citation", cite] }
-        if let csha = request.citationSha256 { learnArgs += ["--citation-sha256", csha] }
+        if let detect = request.detect, !detect.isEmpty { learnArgs.append("--detect=\(detect)") }
+        for (flag, raw) in [("--bad", request.badPath), ("--good", request.goodPath), ("--clean", request.cleanPath)] {
+            if let value = raw, !value.isEmpty {
+                guard value.hasPrefix("/"), !value.utf8.contains(0) else {
+                    return .failure("invalidRequest", "promoteScar \(flag) must be an absolute path without NUL bytes.")
+                }
+                learnArgs.append("\(flag)=\(value)")
+            }
+        }
+        if let cite = request.officialCitation { learnArgs.append("--citation=\(cite)") }
+        if let csha = request.citationSha256 { learnArgs.append("--citation-sha256=\(csha)") }
 
         _ = try runPython(learnArgs)
 
-        var promoteArgs = [script.path, "promote", "--id", scarId, "--inbox", inbox.path, "--json"]
+        var promoteArgs = [script.path, "promote", "--id=\(scarId)", "--inbox=\(inbox.path)", "--json"]
         if request.apply == true {
             promoteArgs.append("--apply")
-            if let proj = request.projectRoot {
-                promoteArgs += ["--project-root", proj]
+            if let canonicalProjectRoot {
+                promoteArgs.append("--project-root=\(canonicalProjectRoot)")
             }
         }
         let promoteOut = try runPython(promoteArgs)
@@ -2268,10 +2298,24 @@ public struct ReviewV2Engine: Sendable {
         }
     }
 
+    static func sanitizedPythonEnvironment(from source: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env: [String: String] = [
+            "PATH": source["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        ]
+        for key in ["HOME", "FABER_HOME", "TMPDIR", "LANG", "LC_ALL"] {
+            if let value = source[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
     private func runPython(_ args: [String]) throws -> [String: JSONValue] {
         let result = try SafeSubprocess.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/env"),
             arguments: ["python3"] + args,
+            environment: Self.sanitizedPythonEnvironment(),
             timeout: 60,
             gracePeriod: 1.0,
             stderrRedactor: SafeSubprocess.defaultStderrRedactor

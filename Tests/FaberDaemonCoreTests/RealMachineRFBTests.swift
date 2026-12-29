@@ -202,7 +202,7 @@ struct RealMachineRFBTests {
 
         let endpoint = try RealMachineRFBEndpoint(host: "127.0.0.1", port: server.port)
         let client = RealMachineRFBClient(keychain: VNCKeychainStore(backend: InMemoryVNCKeychainBackend()))
-        let streamed = try client.streamFrame(endpoint: endpoint, to: router.media, session: session, seq: 1)
+        let streamed = try client.streamFrame(endpoint: endpoint, to: router.media, session: session, seq: 1, allowLoopback: true)
         #expect(streamed.result.status == 0)
         #expect(streamed.result.rfb_minor == 8)
         #expect(streamed.result.width == 4 && streamed.result.height == 4)
@@ -250,7 +250,7 @@ struct RealMachineRFBTests {
     func rfb33AndDirectTapInput() throws {
         let server33 = try MockRFBTCPServer(mode: .rfb33None(width: 2, height: 2))
         let client = RealMachineRFBClient(keychain: VNCKeychainStore(backend: InMemoryVNCKeychainBackend()))
-        let res33 = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: server33.port))
+        let res33 = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: server33.port), allowLoopback: true)
         #expect(res33.result.status == 0)
         #expect(res33.result.rfb_minor == 3)
 
@@ -259,7 +259,8 @@ struct RealMachineRFBTests {
             endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: serverTap.port),
             width: 4,
             height: 4,
-            action: .tap(x: 2, y: 2, target: nil)
+            action: .tap(x: 2, y: 2, target: nil),
+            allowLoopback: true
         )
         #expect(resTap.result.status == 0)
     }
@@ -270,7 +271,7 @@ struct RealMachineRFBTests {
 
         let appleServer = try MockRFBTCPServer(mode: .rfb38AppleDH)
         do {
-            _ = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: appleServer.port))
+            _ = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: appleServer.port), allowLoopback: true)
             Issue.record("Expected AppleDH error")
         } catch let error as RealMachineRFBError {
             #expect(error.suggestScreenSharingFallback)
@@ -279,7 +280,7 @@ struct RealMachineRFBTests {
 
         let venServer = try MockRFBTCPServer(mode: .rfb38VeNCrypt)
         do {
-            _ = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: venServer.port))
+            _ = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: venServer.port), allowLoopback: true)
             Issue.record("Expected VeNCrypt error")
         } catch let error as RealMachineRFBError {
             // Honest guidance: macOS Screen Sharing often rejects TLS-only VeNCrypt on Linux.
@@ -824,7 +825,7 @@ struct RealMachineRFBTests {
         try store.savePassword(secret, host: rejectEndpoint.host, port: rejectEndpoint.port)
         let client = RealMachineRFBClient(keychain: store)
         do {
-            _ = try client.exchange(endpoint: rejectEndpoint)
+            _ = try client.exchange(endpoint: rejectEndpoint, allowLoopback: true)
             Issue.record("Expected authFailed error")
         } catch let error as RealMachineRFBError {
             let desc = error.localizedDescription
@@ -860,6 +861,7 @@ struct RealMachineRFBTests {
         let params: JSONValue = .object([
             "host": .string("127.0.0.1"),
             "port": .integer(Int64(server.port)),
+            "allowHostWindow": .bool(true),
         ])
         let response = try router.handle("session.connect_rfb", params)
         guard case .object(let fields) = response,

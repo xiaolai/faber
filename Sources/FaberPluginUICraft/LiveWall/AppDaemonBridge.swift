@@ -199,6 +199,17 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient, FaberCompanionHealthProviding
         host: String,
         port: Int,
         manifestPath: String?,
+        ephemeralPassword: String?,
+        sshTunnelHost: String?,
+        sshRemotePort: Int?,
+        sshPort: Int?,
+        proxyJump: String?,
+        allowHostWindow: Bool
+    ) async throws -> DaemonSessionSummary
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
         ephemeralPassword: String?
     ) async throws -> DaemonSessionSummary
     func stopSession(session: String) async throws -> Bool
@@ -318,6 +329,25 @@ extension AppDaemonBridgeProtocol {
 
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
         .failure("unsupported", "Universal Artifact Reviewer requires Faber’s companion daemon.")
+    }
+
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?,
+        sshTunnelHost: String?,
+        sshRemotePort: Int?,
+        sshPort: Int?,
+        proxyJump: String?,
+        allowHostWindow: Bool
+    ) async throws -> DaemonSessionSummary {
+        try await connectRealMachineRFB(
+            host: host,
+            port: port,
+            manifestPath: manifestPath,
+            ephemeralPassword: ephemeralPassword
+        )
     }
 
     func connectRealMachineRFB(
@@ -503,6 +533,30 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         manifestPath: String?,
         ephemeralPassword: String?
     ) async throws -> DaemonSessionSummary {
+        try await connectRealMachineRFB(
+            host: host,
+            port: port,
+            manifestPath: manifestPath,
+            ephemeralPassword: ephemeralPassword,
+            sshTunnelHost: nil,
+            sshRemotePort: nil,
+            sshPort: nil,
+            proxyJump: nil,
+            allowHostWindow: false
+        )
+    }
+
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?,
+        sshTunnelHost: String? = nil,
+        sshRemotePort: Int? = nil,
+        sshPort: Int? = nil,
+        proxyJump: String? = nil,
+        allowHostWindow: Bool = false
+    ) async throws -> DaemonSessionSummary {
         var params: [String: JSONValue] = [
             "host": .string(host),
             "port": .integer(Int64(port)),
@@ -512,6 +566,21 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         }
         if let ephemeralPassword, !ephemeralPassword.isEmpty {
             params["ephemeralPassword"] = .string(ephemeralPassword)
+        }
+        if let sshTunnelHost, !sshTunnelHost.isEmpty {
+            params["sshTunnelHost"] = .string(sshTunnelHost)
+        }
+        if let sshRemotePort {
+            params["sshRemotePort"] = .integer(Int64(sshRemotePort))
+        }
+        if let sshPort {
+            params["sshPort"] = .integer(Int64(sshPort))
+        }
+        if let proxyJump, !proxyJump.isEmpty {
+            params["proxyJump"] = .string(proxyJump)
+        }
+        if allowHostWindow {
+            params["allowHostWindow"] = .bool(true)
         }
         let value = try await call(method: "session.connect_rfb", params: .object(params), timeout: 30)
         return try decodeValue(DaemonSessionSummary.self, from: value)

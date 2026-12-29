@@ -11,7 +11,7 @@ public struct BladeSandboxConfig: Sendable {
     public let mailboxDirectory: URL?
     public let trustedBladesURL: URL
     /// When non-nil, only the resolved interpreter plus these resolved paths may be executed.
-    /// When nil and `permissions.exec == true`, `process-exec` / `process-fork` are allowed.
+    /// When nil and `permissions.exec == true`, `SeatbeltSandboxRunner.buildProfile` fails closed.
     /// When `permissions.exec == false`, `process-fork` is always denied and only the resolved interpreter may exec.
     public let allowedExecPaths: [String]?
     /// Optional explicit read-only file paths granted strictly for built-in runtime imports (e.g. `protocol.py`).
@@ -213,14 +213,42 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
             "(import \"system.sb\")",
             "(allow sysctl-read)",
             "(allow mach-lookup (global-name \"com.apple.system.logger\"))",
-            "(allow file-read-metadata)",
             "(allow file-read* (literal \"/dev/null\") (literal \"/dev/urandom\") (literal \"/dev/random\") (literal \"/dev/dtracehelper\"))",
             "(allow file-write* (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))",
             // Narrow read-only system runtime libraries needed for Python/Node/Ruby dynamic loading.
             "(allow file-read* (subpath \"/usr/lib\") (subpath \"/usr/share\") (subpath \"/System/Library\") (subpath \"/System/Volumes/Preboot/Cryptexes\") (subpath \"/Library/Apple\") (subpath \"/usr/bin\"))",
+            "(allow file-read-metadata (literal \"/\") (literal \"/private\") (literal \"/var\") (literal \"/private/var\") (literal \"/tmp\") (literal \"/private/tmp\") (literal \"/opt\") (literal \"/Library\") (literal \"/System\") (literal \"/usr\") (literal \"/bin\") (subpath \"/usr/lib\") (subpath \"/usr/share\") (subpath \"/System/Library\") (subpath \"/System/Volumes/Preboot/Cryptexes\") (subpath \"/Library/Apple\") (subpath \"/usr/bin\"))",
         ]
+        var metadataAncestors: Set<String> = []
+        func recordMetadataAncestors(_ path: String) {
+            // Preserve canonical /private/tmp and /private/var prefixes — URL.standardizedFileURL
+            // collapses /private/tmp -> /tmp on macOS, which Seatbelt literal rules will not match.
+            var cursor = path
+            while cursor.count > 1 && cursor.hasSuffix("/") {
+                cursor.removeLast()
+            }
+            while cursor.count > 1 {
+                if !metadataAncestors.insert(cursor).inserted { break }
+                guard let slash = cursor.lastIndex(of: "/") else { break }
+                let parent = slash == cursor.startIndex ? "/" : String(cursor[..<slash])
+                if parent == cursor { break }
+                cursor = parent
+            }
+        }
+        recordMetadataAncestors(resolvedExe)
+        recordMetadataAncestors(bladeDirReal)
+        if let mailbox = config.mailboxDirectory {
+            recordMetadataAncestors(BladeMerkleDigest.realPath(of: mailbox.path) ?? mailbox.standardizedFileURL.path)
+        }
+        for extra in config.additionalReadPaths {
+            recordMetadataAncestors(BladeMerkleDigest.realPath(of: extra) ?? extra)
+        }
+        for dirLiteral in config.additionalReadDataLiterals {
+            recordMetadataAncestors(BladeMerkleDigest.realPath(of: dirLiteral) ?? dirLiteral)
+        }
         if FileManager.default.fileExists(atPath: "/Applications/Xcode.app/Contents/Developer/usr/lib") {
             lines.append("(allow file-read* (subpath \"/Applications/Xcode.app/Contents/Developer/usr/lib\"))")
+            recordMetadataAncestors("/Applications/Xcode.app/Contents/Developer/usr/lib")
         }
 
         // Grant read-only access strictly to the resolved interpreter's runtime prefix (e.g. Homebrew Cellar, uv cpython, Python3.framework).
@@ -255,6 +283,9 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
                 let escBrew = try escapeSBPL(brewPrefix)
                 lines.append("(allow file-read* (regex #\"^\(escBrew)/opt/[^/]+/lib(/|$)\"))")
                 lines.append("(allow file-read* (regex #\"^\(escBrew)/Cellar/[^/]+/[^/]+/lib(/|$)\"))")
+                lines.append("(allow file-read-metadata (literal \"\(escBrew)/opt\") (literal \"\(escBrew)/Cellar\"))")
+                lines.append("(allow file-read-metadata (regex #\"^\(escBrew)/opt/[^/]+(/lib(/|$))?$\"))")
+                lines.append("(allow file-read-metadata (regex #\"^\(escBrew)/Cellar/[^/]+(/|(/[^/]+(/lib(/|$))?)?)?$\"))")
                 let etcDir = "\(brewPrefix)/etc"
                 if let entries = try? FileManager.default.contentsOfDirectory(atPath: etcDir) {
                     for entry in entries.sorted() where entry == "openssl" || entry.hasPrefix("openssl@") {
@@ -263,9 +294,11 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
                             let cnfReal = BladeMerkleDigest.realPath(of: cnf) ?? cnf
                             let escCnf = try escapeSBPL(cnf)
                             lines.append("(allow file-read* (literal \"\(escCnf)\"))")
+                            recordMetadataAncestors(cnf)
                             if cnfReal != cnf {
                                 let escReal = try escapeSBPL(cnfReal)
                                 lines.append("(allow file-read* (literal \"\(escReal)\"))")
+                                recordMetadataAncestors(cnfReal)
                             }
                         }
                     }
@@ -314,7 +347,10 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
                 }
             }
         }
-        if config.permissions.exec, let allowed = config.allowedExecPaths {
+        if config.permissions.exec {
+            guard let allowed = config.allowedExecPaths else {
+                throw BladeSandboxError.invalidPermission("permissions.exec=true requires an explicit allowedExecPaths allowlist.")
+            }
             for path in allowed {
                 let real = BladeMerkleDigest.realPath(of: path) ?? path
                 if !execLiterals.contains(real) {
@@ -322,26 +358,34 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
                 }
                 let escapedRead = try escapeSBPL(real)
                 lines.append("(allow file-read* (literal \"\(escapedRead)\"))")
+                recordMetadataAncestors(real)
                 if real == "/usr/bin/ruby" {
                     lines.append("(allow file-read* (subpath \"/Library/Ruby\"))")
                 }
             }
-            lines.append("(allow process-fork)")
+            if !allowed.isEmpty {
+                lines.append("(allow process-fork)")
+            } else {
+                lines.append("(deny process-fork)")
+            }
             lines.append("(deny process-exec)")
             for exe in execLiterals {
                 let esc = try escapeSBPL(exe)
                 lines.append("(allow process-exec (literal \"\(esc)\"))")
+                recordMetadataAncestors(exe)
             }
-        } else if config.permissions.exec {
-            lines.append("(allow process-fork)")
-            lines.append("(allow process-exec)")
         } else {
             lines.append("(deny process-fork)")
             lines.append("(deny process-exec)")
             for exe in execLiterals {
                 let esc = try escapeSBPL(exe)
                 lines.append("(allow process-exec (literal \"\(esc)\"))")
+                recordMetadataAncestors(exe)
             }
+        }
+        for ancestor in metadataAncestors.sorted() {
+            let esc = try escapeSBPL(ancestor)
+            lines.append("(allow file-read-metadata (literal \"\(esc)\"))")
         }
 
         // Network policy.
@@ -518,6 +562,7 @@ public enum BladePacketMailbox {
         let reqDir = resolvedMailbox.appendingPathComponent("req-\(requestId)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
         var createdReqDir = false
         var stagedCount = 0
+        var totalBytes: UInt64 = 0
 
         func ensureReqDir() throws {
             if !createdReqDir {
@@ -561,7 +606,6 @@ public enum BladePacketMailbox {
             )
             let destName = srcURL.lastPathComponent
             let destURL = slotDir.appendingPathComponent(destName)
-            var totalBytes: UInt64 = 0
             var visitedDirs: Set<DirID> = []
             try copyRootReadOnly(
                 srcPath: srcReal,

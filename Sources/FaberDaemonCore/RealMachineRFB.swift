@@ -31,6 +31,39 @@ public struct RealMachineRFBEndpoint: Equatable, Hashable, Codable, Sendable {
         host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
     }
 
+    /// Returns true when the endpoint targets the local host via loopback or unspecified address
+    /// (`localhost`, `*.localhost`, `127.0.0.0/8`, `0.0.0.0`, `::1`, `::`, or IPv4-mapped loopback).
+    public var isLoopback: Bool {
+        var lower = host.lowercased()
+        while lower.hasSuffix(".") {
+            lower.removeLast()
+        }
+        if lower == "localhost" || lower.hasSuffix(".localhost") {
+            return true
+        }
+        var v4 = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &v4) == 1 }) {
+            let addr = UInt32(bigEndian: v4.s_addr)
+            return (addr & 0xff00_0000) == 0x7f00_0000 || addr == 0
+        }
+        let zoneStripped = host.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? host
+        var v6 = in6_addr()
+        if zoneStripped.withCString({ inet_pton(AF_INET6, $0, &v6) == 1 }) {
+            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+            guard bytes.count == 16 else { return false }
+            let isAllZeroPrefix10 = bytes[0..<10].allSatisfy { $0 == 0 }
+            // :: or ::1
+            if isAllZeroPrefix10 && bytes[10] == 0 && bytes[11] == 0 && bytes[12] == 0 && bytes[13] == 0 && bytes[14] == 0 && (bytes[15] == 0 || bytes[15] == 1) {
+                return true
+            }
+            // ::ffff:127.x.x.x or ::ffff:0.0.0.0
+            if isAllZeroPrefix10 && bytes[10] == 0xff && bytes[11] == 0xff && (bytes[12] == 127 || (bytes[12] == 0 && bytes[13] == 0 && bytes[14] == 0 && bytes[15] == 0)) {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func canonicalHost(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 253,
@@ -144,7 +177,75 @@ public final class RealMachineRFBEphemeralSecrets: @unchecked Sendable {
     }
 }
 
-/// External real-machine VNC/RFB client bridging Rust `faber_rfb_tcp_exchange_v1`,
+/// Process-local daemon registry tracking active daemon-owned SSH tunnels and explicit
+/// per-session loopback RFB authorizations. Never persisted to disk or trusted from metadata.
+public final class RealMachineRFBTunnelRegistry: @unchecked Sendable {
+    public static let shared = RealMachineRFBTunnelRegistry()
+
+    private struct Entry {
+        let host: String
+        let port: Int
+        let tunnel: SSHPortTunnelLease?
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    public func registerTunnel(_ lease: SSHPortTunnelLease, forSession sessionId: String, endpoint: RealMachineRFBEndpoint) {
+        let prior: SSHPortTunnelLease? = lock.withLock {
+            let old = entries.removeValue(forKey: sessionId)?.tunnel
+            entries[sessionId] = Entry(host: endpoint.host.lowercased(), port: endpoint.port, tunnel: lease)
+            return old
+        }
+        prior?.close()
+    }
+
+    public func authorizeLoopback(forSession sessionId: String, endpoint: RealMachineRFBEndpoint) {
+        let prior: SSHPortTunnelLease? = lock.withLock {
+            let old = entries.removeValue(forKey: sessionId)?.tunnel
+            entries[sessionId] = Entry(host: endpoint.host.lowercased(), port: endpoint.port, tunnel: nil)
+            return old
+        }
+        prior?.close()
+    }
+
+    public func isLoopbackAuthorized(sessionId: String?, endpoint: RealMachineRFBEndpoint) -> Bool {
+        guard let sessionId, !sessionId.isEmpty else { return false }
+        return lock.withLock {
+            guard let entry = entries[sessionId],
+                  entry.host == endpoint.host.lowercased(),
+                  entry.port == endpoint.port else {
+                return false
+            }
+            if let tunnel = entry.tunnel {
+                return tunnel.isActive
+            }
+            return true
+        }
+    }
+
+    public func closeAndRemove(forSession sessionId: String) {
+        let lease: SSHPortTunnelLease? = lock.withLock {
+            entries.removeValue(forKey: sessionId)?.tunnel
+        }
+        lease?.close()
+    }
+
+    public func closeAll() {
+        let leases: [SSHPortTunnelLease] = lock.withLock {
+            let all = entries.values.compactMap(\.tunnel)
+            entries.removeAll()
+            return all
+        }
+        for lease in leases {
+            lease.close()
+        }
+    }
+}
+
+/// External real-machine VNC/RFB client bridging Rust `faber_rfb_tcp_exchange_v2`,
 /// macOS Keychain credentials, PNG encoding, and `MediaHub` live frame publishing.
 public struct RealMachineRFBClient: Sendable {
     public static let transportTag = "tcp-rfb"
@@ -179,20 +280,25 @@ public struct RealMachineRFBClient: Sendable {
     }
 
     /// Constructs a real-machine external RFB `LiveSession` with zero credential persistence.
+    /// Remote endpoints strictly stamp `transport = "tcp-rfb"` and never inherit `mode = "local-window"` or sticky `allowHostWindow = "1"`.
     public static func makeExternalSession(
         endpoint: RealMachineRFBEndpoint,
         platform: LivePlatform = .macos,
         targetId: String = "real-machine",
         sessionId: String = "rfb-\(UUID().uuidString.lowercased())",
+        allowHostWindow: Bool = false,
         extraMetadata: [String: String] = [:]
     ) -> LiveSession {
         var meta = sanitizeSessionMetadata(extraMetadata)
+        meta.removeValue(forKey: "mode")
+        meta.removeValue(forKey: "allowHostWindow")
         meta["transport"] = transportTag
         meta["rfbHost"] = endpoint.host
         meta["rfbPort"] = String(endpoint.port)
         meta["targetId"] = targetId
-        meta["mode"] = "local-window"
-        meta["allowHostWindow"] = "1"
+        if endpoint.isLoopback && allowHostWindow {
+            meta["rfbLoopback"] = "1"
+        }
         return LiveSession(
             sessionId: sessionId,
             platform: platform,
@@ -224,7 +330,8 @@ public struct RealMachineRFBClient: Sendable {
         width: Int = 0,
         height: Int = 0,
         action: LiveInputAction? = nil,
-        wheel: ActRequest.Action? = nil
+        wheel: ActRequest.Action? = nil,
+        allowLoopback: Bool = false
     ) throws -> (frame: NativeFrame, result: FaberRFBResult) {
         var command = FaberRFBAction()
         guard let w = UInt32(exactly: width), let h = UInt32(exactly: height) else {
@@ -279,6 +386,10 @@ public struct RealMachineRFBClient: Sendable {
         }
         defer { VNCKeychainStore.zeroize(&secretBytes) }
 
+        let permittedLoopback = allowLoopback || RealMachineRFBTunnelRegistry.shared.isLoopbackAuthorized(
+            sessionId: sessionId,
+            endpoint: endpoint
+        )
         let hostBytes = Array(endpoint.host.utf8)
         let encoder = RFBFrameEncoder()
         let rfbResult: FaberRFBResult = hostBytes.withUnsafeBufferPointer { hostPtr in
@@ -286,12 +397,13 @@ public struct RealMachineRFBClient: Sendable {
                 Array(text.utf8).withUnsafeBufferPointer { textPtr in
                     command.text = textPtr.baseAddress
                     command.length = textPtr.count
-                    return faber_rfb_tcp_exchange_v1(
+                    return faber_rfb_tcp_exchange_v2(
                         hostPtr.baseAddress,
                         hostPtr.count,
                         UInt16(endpoint.port),
                         passPtr.baseAddress,
                         passPtr.count,
+                        permittedLoopback,
                         command,
                         Unmanaged.passUnretained(encoder).toOpaque()
                     ) { context, pxW, pxH, pixels in
@@ -365,9 +477,10 @@ public struct RealMachineRFBClient: Sendable {
         ephemeralPassword: String? = nil,
         to media: MediaHub,
         session: Session,
-        seq: UInt64
+        seq: UInt64,
+        allowLoopback: Bool = false
     ) throws -> (frame: NativeFrame, result: FaberRFBResult) {
-        let output = try exchange(endpoint: endpoint, ephemeralPassword: ephemeralPassword)
+        let output = try exchange(endpoint: endpoint, ephemeralPassword: ephemeralPassword, allowLoopback: allowLoopback)
         try publishFrame(
             to: media,
             session: session,

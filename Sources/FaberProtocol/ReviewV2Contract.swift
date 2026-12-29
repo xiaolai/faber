@@ -819,11 +819,13 @@ public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
         public var fs: String
         public var network: Bool
         public var exec: Bool
+        public var execPaths: [String]?
 
-        public init(fs: String, network: Bool, exec: Bool) {
+        public init(fs: String, network: Bool, exec: Bool, execPaths: [String]? = nil) {
             self.fs = fs
             self.network = network
             self.exec = exec
+            self.execPaths = execPaths
         }
     }
 
