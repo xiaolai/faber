@@ -20,8 +20,8 @@
     "sha256": "076341b6db536143b80f6dc1e497f10ed5b22a2963418183cdae788ea5ac7d1e"
   },
   "Sources/FaberApp/Shell/FaberAppRoute.swift": {
-    "role": "presentation",
     "reason": "Pure launch-route parser (--faber-route / FABER_ROUTE) mapping manifest routes onto workspace state and accessibility identifiers (Wave D, #3621).",
+    "role": "presentation",
     "sha256": "b65edf5f77e96166bc43ba6f524bd744aa5e354765a56435fd3b87dc53d52825"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
@@ -50,23 +50,23 @@
     "sha256": "d8d89eac789d711368c58d24c5523814ba927f9c6ddda6cdc8287d3db8018639"
   },
   "Sources/FaberApp/Workbench/UniversalReviewDetailView.swift": {
-    "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; pure SwiftUI review stage and declarative surface renderer with semantic hairlines and a11y identifiers (Wave D, #3621).",
+    "role": "presentation",
     "sha256": "1dc56a2d6f70a10239deaec4babea982645b85ec1e039746bfdb7c0c64e107db"
   },
   "Sources/FaberApp/Workbench/UniversalReviewModel.swift": {
-    "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; delegates review-source-paths.json persistence and bundle digest verification to faberd/core (Wave D, #3621).",
+    "role": "presentation",
     "sha256": "4e19c78b569870338390af8629425be17a5ae40f5ad462bd2995200ac66a5d05"
   },
   "Sources/FaberApp/Workbench/UniversalReviewSheets.swift": {
-    "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; patch preview sheet, scar promotion sheet, and trace timeline popover with a11y identifiers (Wave D, #3621).",
+    "role": "presentation",
     "sha256": "6307535d52b4c497b81ac4e0453acf41dcdd497fe4b4818becf29ad7b33bbcee"
   },
   "Sources/FaberApp/Workbench/UniversalReviewSidebarView.swift": {
-    "role": "presentation",
     "reason": "Split from UniversalReviewView.swift; native sidebar packet list with semantic hairline separators (Wave D, #3621).",
+    "role": "presentation",
     "sha256": "86c6f2bf57518da054bae28bdb7508085c4f87a8ae12e6db08d8b8bdfbcbf484"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
@@ -715,23 +715,23 @@
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine+Open.swift": {
-    "role": "adapter",
     "reason": "Split from ReviewV2Engine.swift; artifact opening, blade resolution, CAS storage, and magic-byte gate (Wave D, #3621).",
+    "role": "adapter",
     "sha256": "879e4d970ec737aed21a8eb35ec3abcb797f281249ce6670ea8476009263d204"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine+Patch.swift": {
-    "role": "adapter",
     "reason": "Split from ReviewV2Engine.swift; optimistic patch target resolution, dry-run/CAS patch staging, and digest checks (Wave D, #3621).",
+    "role": "adapter",
     "sha256": "f7ad4ee5958548a63e42109a0a1eee42d222ccdd28868c24c47116508c3e1878"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine+Queries.swift": {
-    "role": "adapter",
     "reason": "Split from ReviewV2Engine.swift; packet/context/list/attention/trace queries and ledger decoders (Wave D, #3621).",
+    "role": "adapter",
     "sha256": "bac46bb010399c61f5963bb3d19ad172bd0c2f030a7afe89f23ea6556c21c920"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine+Scar.swift": {
-    "role": "adapter",
     "reason": "Split from ReviewV2Engine.swift; anchor marking, review decisions, read-only blade actions, and scar promotion (Wave D, #3621).",
+    "role": "adapter",
     "sha256": "985e338187f7ac78baa6f47c37eedcd2184b20d6bc76413c5ea49ecb5d810d19"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
@@ -2162,7 +2162,7 @@
   "Sources/FaberSpecRegistry/FaberVersion.swift": {
     "reason": "Single authoritative FaberVersion.current constant shared across CLI, daemon, portable probe, onboarding, doctor, and updater targets (Gate #4).",
     "role": "contract",
-    "sha256": "f7409493905ee6cf44b20838f41a392595a1e257b11f9b94b6cbbf3b067f40fb"
+    "sha256": "3451e4ee9bdb64164ca535db0c7fc4612f375dc9eeec05dd591d6976e169c4a2"
   },
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",
