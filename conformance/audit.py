@@ -60,6 +60,9 @@ if __package__ in (None, ""):
     from conformance.analyzers.rust_ast import analyze_gtk_css
     from conformance.analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from conformance.rubric import build_rubric, MAX_SCREENS
+    from conformance.surface_coverage import scan_surface_coverage, surface_coverage_warning  # type: ignore[import-not-found]
+    from conformance.evidence_freshness import check_evidence_freshness  # type: ignore[import-not-found]
+    from conformance.critique import run_critique  # type: ignore[import-not-found]
     from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
     from conformance.core_adapter import evaluate
     from conformance.rules import ALL_RULES, Finding  # type: ignore[import-not-found]
@@ -96,6 +99,9 @@ else:
     from .analyzers.rust_ast import analyze_gtk_css
     from .analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
+    from .surface_coverage import scan_surface_coverage, surface_coverage_warning
+    from .evidence_freshness import check_evidence_freshness
+    from .critique import run_critique
     from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
     from .core_adapter import evaluate
     from .rules import ALL_RULES, Finding
@@ -381,6 +387,10 @@ def run_unified_audit(
     project_rules: Optional[Dict[str, Any]] = None,
     max_suppressions: Optional[int] = None,
     require_full: bool = False,
+    evidence_receipt_path: Optional[Path] = None,
+    critique: bool = False,
+    require_critique: bool = False,
+    author_family: str = "google",
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
     if static is None:
@@ -412,6 +422,9 @@ def run_unified_audit(
     reason: Optional[str] = None
     static_executed = False
     live_executed = False
+    surface_coverage: Optional[Dict[str, Any]] = None
+    evidence_freshness: Optional[Dict[str, Any]] = None
+    critique_result: Optional[Dict[str, Any]] = None
     faber_cfg: Dict[str, Any] = {}
     cfg_max_suppressions: Optional[int] = None
     if target_path is not None:
@@ -520,6 +533,7 @@ def run_unified_audit(
                 file_findings = [f for f in file_findings if f.rule_id != "TOK-002"]
             raw_static.extend(file_findings)
         static_executed = files_scanned > 0
+        surface_coverage = scan_surface_coverage(resolved, platform=platform, faber_cfg=faber_cfg)
 
         for sf in raw_static:
             if sf.rule_id in excluded or sf.legacy_alias in excluded:
@@ -758,6 +772,94 @@ def run_unified_audit(
             }
         )
 
+    # 7. Wave 3: surface-inventory completeness, SHA-bound evidence freshness, optional critique
+    if surface_coverage is not None and require_full and surface_coverage.get("status") != "FULL":
+        missing_parts: List[str] = []
+        if surface_coverage.get("missingSurfaces"):
+            missing_parts.append(f"uncovered={', '.join(surface_coverage['missingSurfaces'])}")
+        if surface_coverage.get("missingEmptyStates"):
+            missing_parts.append(f"missingEmpty={', '.join(surface_coverage['missingEmptyStates'])}")
+        findings.append(
+            {
+                "ruleId": "AUD-SURFACE-COVERAGE",
+                "legacyAlias": None,
+                "source": "audit",
+                "tier": "static",
+                "severity": "error",
+                "confidence": "measured",
+                "message": (
+                    f"Surface inventory coverage is {surface_coverage.get('status')} "
+                    f"({surface_coverage.get('coveredSurfaces')}/{surface_coverage.get('declaredSurfaces')} covered"
+                    f"{'; ' + '; '.join(missing_parts) if missing_parts else ''})."
+                ),
+                "path": "",
+                "line": 0,
+                "snippet": "",
+                "elementId": "",
+                "officialCitation": None,
+                "nativeFix": "Declare every sheet, popover, settings tab, and workspace route with empty+populated fixtures in faber.yaml.",
+            }
+        )
+
+    if target_path is not None:
+        fresh_root = target_path.resolve()
+        if fresh_root.exists():
+            fresh_dir = fresh_root if fresh_root.is_dir() else fresh_root.parent
+            evidence_freshness = check_evidence_freshness(
+                fresh_dir,
+                evidence_receipt_path=evidence_receipt_path,
+                strict=strict,
+                require_full=require_full,
+            )
+            findings.extend(evidence_freshness.get("findings") or [])
+
+    if critique:
+        panels: List[Dict[str, Any]] = []
+        if shelf is not None and isinstance(shelf.get("screens"), list):
+            for s in shelf["screens"]:
+                if isinstance(s, dict):
+                    panels.append({
+                        "panelId": str(s.get("id") or "panel"),
+                        "bounds": s.get("bounds"),
+                        "image": s.get("image"),
+                        "citation": s.get("citation"),
+                    })
+        repo_for_critique = (
+            (target_path.resolve() if target_path.resolve().is_dir() else target_path.resolve().parent)
+            if target_path is not None and target_path.resolve().exists()
+            else None
+        )
+        critique_result = run_critique(
+            platform=platform,
+            panels=panels,
+            author_family=author_family,
+            repo_root=repo_for_critique,
+            detectors_metrics={"findingCount": len(findings)},
+            require_critique=require_critique,
+            som=True,
+        )
+        if require_critique and critique_result.get("exitCode", 0) != 0:
+            findings.append(
+                {
+                    "ruleId": "AUD-CRITIQUE-REQUIRED",
+                    "legacyAlias": None,
+                    "source": "critique",
+                    "tier": "rubric",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "message": (
+                        f"Required cross-family critique status={critique_result.get('status')} "
+                        f"(evaluator={critique_result.get('evaluatorFamily')})."
+                    ),
+                    "path": "",
+                    "line": 0,
+                    "snippet": "",
+                    "elementId": "",
+                    "officialCitation": None,
+                    "nativeFix": "Configure a decoupled cross-family evaluator via FABER_CRITIQUE_CMD or omit --require-critique.",
+                }
+            )
+
     measured_count = sum(1 for f in findings if f["confidence"] == "measured")
     inferred_count = sum(1 for f in findings if f["confidence"] == "inferred")
     advisory_count = sum(1 for f in findings if f["confidence"] == "advisory")
@@ -792,6 +894,11 @@ def run_unified_audit(
         "suppressed": suppressed,
         "baseline": baseline_meta,
         **({"rubric": shelf} if shelf is not None else {}),
+        **({"surfaceCoverage": surface_coverage} if surface_coverage is not None else {}),
+        **({"evidenceFreshness": evidence_freshness} if evidence_freshness is not None else {}),
+        **({"headSha": evidence_freshness.get("headSha")} if evidence_freshness is not None and evidence_freshness.get("headSha") else {}),
+        **({"visualEvidenceSha": evidence_freshness.get("visualEvidenceSha")} if evidence_freshness is not None and evidence_freshness.get("visualEvidenceSha") else {}),
+        **({"critique": critique_result} if critique_result is not None else {}),
         "reason": reason,
     }
 
@@ -830,6 +937,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--allowlist", type=Path, default=None, help="Optional faber.allowlist.json")
     parser.add_argument("--max-suppressions", type=_non_negative_int, default=None, help="Fail if active suppressions exceed N")
     parser.add_argument("--require-full", action="store_true", help="Fail if coverageStatus != FULL")
+    parser.add_argument("--evidence-receipt", type=Path, default=None, help="Saved visual/matrix receipt JSON to check against HEAD")
+    parser.add_argument("--critique", action="store_true", help="Run opt-in decoupled Analyze-then-Judge critique")
+    parser.add_argument("--require-critique", action="store_true", help="Fail if --critique is UNMEASURED or reports FAIL items")
+    parser.add_argument("--author-family", type=str, default="google", help="Author model family for cross-family critique enforcement")
     parser.add_argument("--project-rules", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
@@ -871,6 +982,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         project_rules=json.loads(args.project_rules.read_text(encoding="utf-8")) if args.project_rules else None,
         max_suppressions=args.max_suppressions,
         require_full=args.require_full,
+        evidence_receipt_path=args.evidence_receipt,
+        critique=args.critique,
+        require_critique=args.require_critique,
+        author_family=args.author_family,
     )
 
     if args.json:
@@ -895,6 +1010,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if sup_count > 0:
                 clauses.append(f"{sup_count} faber-allow suppressions active")
             print(f"WARNING: {cov_status} — {'; '.join(clauses)}")
+        surf_cov = receipt.get("surfaceCoverage")
+        if isinstance(surf_cov, dict):
+            surf_warn = surface_coverage_warning(surf_cov)
+            if surf_warn:
+                print(surf_warn)
+        fresh = receipt.get("evidenceFreshness")
+        if isinstance(fresh, dict) and fresh.get("status") == "STALE":
+            print(f"WARNING: AUD-STALE-EVIDENCE — {len(fresh.get('staleReceipts') or [])} stale visual receipt(s) against HEAD")
         for f in receipt["findings"]:
             loc = f"{f['path']}:{f['line']}" if f.get("line") else (f.get("elementId") or f.get("path") or "-")
             print(f"  {f['ruleId']} ({f['confidence']}/{f['severity']}) {loc}: {f['message']}")
