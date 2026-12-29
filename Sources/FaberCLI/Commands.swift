@@ -175,6 +175,18 @@ enum CLIRunner {
             case .initRepo(let directory, let write, let force, let json):
                 return try runRepoInit(directory: directory, write: write, force: force, json: json)
 
+            case .initShell(let directory, let archetype, let platforms, let name, let appId, let write, let force, let json):
+                return try runShellInit(
+                    directory: directory,
+                    archetype: archetype,
+                    platforms: platforms,
+                    name: name,
+                    appId: appId,
+                    write: write,
+                    force: force,
+                    json: json
+                )
+
             case .skill(let subcommand):
                 return try SkillCommands.run(subcommand)
 
@@ -457,6 +469,53 @@ enum CLIRunner {
             lines.append("Dry-run preview (pass --write to create \(report.faberYamlPath)):")
             lines.append("---")
             lines.append(report.generatedYaml.trimmingCharacters(in: .newlines))
+        }
+        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
+
+    private static func runShellInit(
+        directory: String?,
+        archetype: GoldenShellArchetype?,
+        platforms: [FaberPlatform],
+        name: String?,
+        appId: String?,
+        write: Bool,
+        force: Bool,
+        json: Bool
+    ) throws -> CLIOutput {
+        let targetDir = directory ?? FileManager.default.currentDirectoryPath
+        let plan: GoldenShellPlan
+        do {
+            let scaffolded = try GoldenShellScaffolder.scaffold(
+                directory: targetDir,
+                archetype: archetype,
+                platforms: platforms,
+                name: name,
+                appId: appId,
+                write: write,
+                force: force
+            )
+            plan = try EraCommands.lockGoldenShellPlan(scaffolded)
+        } catch RepoInitError.runtime(let message) {
+            throw CLIError.runtime(message)
+        }
+        if json {
+            let text = try encodeJSON(plan)
+            return CLIOutput(stdout: text + "\n", stderr: "", exitCode: 0)
+        }
+
+        var lines: [String] = []
+        lines.append("Repository: \(plan.repoPath)")
+        lines.append("App name:   \(plan.appName) (\(plan.moduleName))")
+        lines.append("Archetype:  \(plan.archetype)")
+        lines.append("Platforms:  \(plan.platforms.joined(separator: ", "))")
+        if plan.wroteFiles {
+            lines.append("Wrote \(plan.files.count) file(s):")
+        } else {
+            lines.append("Dry-run preview (pass --write to create \(plan.files.count) file(s)):")
+        }
+        for rel in plan.files {
+            lines.append("  \(rel)")
         }
         return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
     }

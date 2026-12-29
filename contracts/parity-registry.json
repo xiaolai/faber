@@ -401,6 +401,21 @@
       }
     },
     {
+      "id": "onboard project",
+      "cli_command": "onboard",
+      "cli_parser_file": "Sources/FaberCLI/OnboardCommands.swift",
+      "cli_parser_func": "parseOnboard",
+      "mcp_tool": "faber_onboard",
+      "mcp_op": "project",
+      "flags": {
+        "--archetype": "archetype",
+        "--platform": "platform",
+        "--with-shell": "withShell",
+        "--write": "write",
+        "--force": "force"
+      }
+    },
+    {
       "id": "review.v2 read",
       "cli_command": "review",
       "cli_parser_file": "Sources/FaberCLI/ReviewCommands.swift",

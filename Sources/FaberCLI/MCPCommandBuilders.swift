@@ -1,6 +1,7 @@
 import FaberIconCore
 import FaberRust
 import FaberCore
+import FaberCore
 import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
@@ -707,11 +708,40 @@ extension MCPServer {
                 json: true
             ))
         case "project":
+            let archetype: GoldenShellArchetype?
+            if let rawArchetype = MCPTransport.nonEmptyString(arguments["archetype"]) {
+                guard let parsed = GoldenShellArchetype(rawValue: rawArchetype.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else {
+                    let valid = GoldenShellArchetype.allCases.map(\.rawValue).joined(separator: ", ")
+                    throw MCPDispatchError("Invalid 'archetype' '\(rawArchetype)'. Valid archetypes: \(valid).")
+                }
+                archetype = parsed
+            } else {
+                archetype = nil
+            }
+            let withShell = (try MCPTransport.strictBoolArg(arguments["withShell"], name: "withShell")) == true
+            let force = (try MCPTransport.strictBoolArg(arguments["force"], name: "force")) == true
+            let write = (try MCPTransport.strictBoolArg(arguments["write"], name: "write")) == true
+            let repair = (try MCPTransport.strictBoolArg(arguments["repair"], name: "repair")) == true
+            let explicitDryRun = try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")
+            let effectiveDryRun = explicitDryRun ?? ((archetype != nil || withShell) ? !write : true)
+            var projectPlatforms: [FaberPlatform] = []
+            if let platform {
+                projectPlatforms.append(platform)
+            } else if MCPTransport.nonEmptyString(arguments["platform"]) == "all", archetype != nil || withShell {
+                throw MCPDispatchError("faber_onboard(op='project') does not support platform='all' for golden shell scaffolding. Specify 'macos' or 'web'.")
+            } else if !platformsList.isEmpty {
+                projectPlatforms = try platformsList.map { try faberPlatform($0) }
+            }
             return .onboard(.project(
                 dir: dir,
-                write: (try MCPTransport.strictBoolArg(arguments["write"], name: "write")) == true,
-                repair: (try MCPTransport.strictBoolArg(arguments["repair"], name: "repair")) == true,
-                dryRun: (try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")) ?? true,
+                write: write,
+                repair: repair,
+                dryRun: effectiveDryRun,
+                archetype: archetype,
+                platforms: projectPlatforms,
+                withShell: withShell,
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                force: force,
                 json: true
             ))
         case "machines.list":

@@ -50,14 +50,14 @@
     "sha256": "df6b1501d44d7a60a296c07ee74db01c3772c28963dd7e31dbfdf22d12d9648e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Command syntax and help text including faber check and deprecated faber routes notice (#3524).",
+    "reason": "Command syntax and help text including faber check, deprecated faber routes notice (#3524), and golden shell init flags (#3528).",
     "role": "presentation",
-    "sha256": "ef099066302b4172060e9c37493b174b624428262cf362350a591bd3eda07919"
+    "sha256": "e60cdace92bf5a04253b61bf6f88292d47d08c953609d481925244f5d665e245"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
-    "reason": "Parses and routes CLI verbs including faber check and orthogonal audit honesty flags (#3524).",
+    "reason": "Parses and routes CLI verbs including faber check (#3524) and backward-compatible initShell routing (#3528).",
     "role": "transport",
-    "sha256": "a2fe9a807d55c535c8524f6e615c8c6fcf144771adde2560896b0459cfabad51"
+    "sha256": "b46f5baa26f4f3c89ca95ceb8c831c6ad7008a7a5d313315496490b321a7080c"
   },
   "Sources/FaberCLI/CheckCommands.swift": {
     "reason": "CLI parser and orchestrator for faber check with cross-platform repo-relative suppression deduplication, honest post-execution coverageStatus/unmeasuredTiers, asset_gate.py, and Wave 2 native hook (#3524).",
@@ -65,9 +65,9 @@
     "sha256": "d0adc6f200c736f536d8f19c012c9e1dab925157022739d55dfb9e6d18a9f913"
   },
   "Sources/FaberCLI/Commands.swift": {
-    "reason": "Dispatches typed commands including faber check (#3524).",
+    "reason": "Dispatches typed commands including faber check (#3524) and initShell with automatic faber.lock.json pinning (#3528).",
     "role": "transport",
-    "sha256": "7e4c67e63ebf699088c305b6fce5dc28d88fbfcc17f930c47c369ef7c8efc172"
+    "sha256": "5fe779710ec7db0f8c54634e19b737495e98a95d8d97ee3b136f8b222d97c545"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -85,9 +85,9 @@
     "sha256": "68d12bb2c2340808bed5a6ead716b246b6a293168e1e7223e6adc35d39b03d04"
   },
   "Sources/FaberCLI/EraCommands.swift": {
-    "reason": "Performs native pin and object storage and emits the Rust pin action.",
+    "reason": "Performs native pin and object storage, emits the Rust pin action, and locks newly written golden shell projects (#3528).",
     "role": "adapter",
-    "sha256": "f1a5aaa7a764cde64086be533a3452a824e09ceb7361f9667645b1f20728f618"
+    "sha256": "2fe51e4a709b8ebdb3e669d6cd4a887c4d194661a0b0b37d2ed90ffd364d1d02"
   },
   "Sources/FaberCLI/FaberCLI.swift": {
     "reason": "main passes arguments to the runner and emits output, diagnostics and process status.",
@@ -120,9 +120,9 @@
     "sha256": "3774558e8ea8b6e57d0b5fdcf1093d7e3e349a4da9d55841ab495852fc74f368"
   },
   "Sources/FaberCLI/IconCommandAdapter.swift": {
-    "reason": "Thin CLI forwarding adapter mounting FaberIconCore CLI commands into FaberCLI (Wave D3, #3291).",
+    "reason": "Thin CLI forwarding adapter preserving legacy icon/repo init while routing --archetype/--with-shell to GoldenShellScaffolder (#3528).",
     "role": "adapter",
-    "sha256": "96d985683c66f0e5340326eb6eb9be8e4a927755f458104c660de90b8fe2db2c"
+    "sha256": "73a12b15a9dc4809aeb3a215abd673747a264ddcc279e5901cfcc6f7ffdad6f9"
   },
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission. Passes explicit statelessFallback write owner and delivery label when faberd socket is offline. Forward --manifest on app route and exit 0 when act dispatches and post-action inspect verifies change without failing --expect-route (#3232); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -160,9 +160,9 @@
     "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
-    "reason": "Maps typed MCP arguments including faber_check and faber_audit maxSuppressions/requireFull to CLI commands (#3524).",
-    "role": "adapter",
-    "sha256": "346c8ce25d1e31f03690f2faa38451ae8dedd36aa06d0893a5b75b46c60428f4"
+    "reason": "Maps typed MCP arguments including faber_check (#3524) and faber_onboard project shell scaffolding flags (#3528).",
+    "role": "transport",
+    "sha256": "905ee89142807fa45a3e27ce860cd3812855ab2efa62509396fee87e03cc1735"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and dispatches faber_check alongside existing MCP tools (#3524).",
@@ -175,9 +175,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes 21-registered / 20-enabled MCP schemas including faber_check and faber_audit honesty flags (#3524).",
-    "role": "contract",
-    "sha256": "71939d4fa33d94b695dcb2d6a8fad6c4ff2df9e24b3ee3f22423148015c308d3"
+    "reason": "Publishes 21-registered / 20-enabled MCP schemas including faber_check (#3524) and faber_onboard archetype/withShell/force (#3528).",
+    "role": "transport",
+    "sha256": "9fa874c711b88d1dfda798ae006b84b9f279ffe417f98461ea2973282adb856f"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -190,19 +190,19 @@
     "sha256": "bb2299c1e23368fe56125de6be811c23b7ca503c745f017dd2b1796d563f6bb0"
   },
   "Sources/FaberCLI/OnboardAIProjectHandlers.swift": {
-    "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project.",
+    "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project including golden shell scaffolding and locking (#3528).",
     "role": "transport",
-    "sha256": "12aa93212b929f45460eae97dd32b2125b06f2f3f81f4cd93147f348a26e1ef4"
+    "sha256": "e0554377b5402546db0673b439762f34fcb72ef9a4be52ef36bb3381dab30041"
   },
   "Sources/FaberCLI/OnboardCommands.swift": {
-    "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope dispatch for faber onboard verbs including wired pair, ai, and project handlers.",
-    "role": "transport",
-    "sha256": "f35f06ba30a56aef9946fd06ddc4beb98f91769e393ab7f5872ac483239aa47f"
+    "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope dispatch for faber onboard verbs including golden shell flags on project (#3528).",
+    "role": "adapter",
+    "sha256": "2e760705a10e1761f11b16d89e105f5eeb91d0ce9896e7f7054448912b6fc459"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
-    "reason": "Describes console operations in CLI help; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Describes console operations and mirrored golden shell flags on faber onboard project (#3528).",
     "role": "presentation",
-    "sha256": "8368f51bd2a7e891b1d2b7fffaf4f567316827514d292e1b0a4352e268e6374a"
+    "sha256": "0c97a50109f57b3e1de1e2cc8e0d4eecd56dca6ad3edca64662ab23c51e7f332"
   },
   "Sources/FaberCLI/ParityCommands.swift": {
     "reason": "parse, decode and run convert parity JSON to RPC messages and receipts.",
@@ -368,6 +368,11 @@
     "reason": "Runs URLSession, signature, archive and OS installation effects using Rust candidate, response, retry, rollback and cleanup decisions; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
     "sha256": "f8257deca6c45ff4e50f9603c088b5d5949672d7391b45efa3094a03768c58cb"
+  },
+  "Sources/FaberCore/GoldenShellScaffolder.swift": {
+    "reason": "Zero-suppression macOS 26/27 Liquid Glass SwiftPM and Web golden shell scaffolder emitting DESIGN.md, faber.yaml, and .legion/verification.yaml via SafeFileIO (#3528).",
+    "role": "adapter",
+    "sha256": "3becd9468f4b4d7bea8040863ab7518b0917e4b97a12a71f74b3b6ed0f5ff314"
   },
   "Sources/FaberCore/ParityFrames.swift": {
     "reason": "Asynchronous frame transport and CGImage cache. Rust plans reuse, fetch and receipt matching.",

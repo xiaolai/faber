@@ -57,6 +57,16 @@ enum CLICommand: Equatable, Sendable {
         force: Bool,
         json: Bool
     )
+    case initShell(
+        directory: String?,
+        archetype: GoldenShellArchetype?,
+        platforms: [FaberPlatform],
+        name: String?,
+        appId: String?,
+        write: Bool,
+        force: Bool,
+        json: Bool
+    )
     case skill(SkillSubcommand)
     case importForeground(
         inputImage: String,

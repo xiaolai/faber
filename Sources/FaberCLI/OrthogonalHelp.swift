@@ -24,7 +24,7 @@ enum OrthogonalHelp {
               faber onboard apply [--dir <repo>] [--dry-run] [--auto-accept-local] [--skip-downloads|--allow-downloads] [--fix-safe] [--prefer-lan] [--resume] [--json]
               faber onboard pair [--host <alias>] [--platforms <csv>] [--install-helpers] [--dry-run] [--json]
               faber onboard ai <status|scan|probe|set|remove> [--provider <id>] [--kind <k>] [--base-url <url>] [--model <id>] [--allow-cloud-ai] [--json]
-              faber onboard project [--dir <repo>] [--write|--repair] [--dry-run] [--json]
+              faber onboard project [--dir <repo>] [--archetype <split-workspace|media-player|web-app>] [--platform <macos|web>]... [--with-shell] [--name <appName>] [--write|--repair] [--force] [--dry-run] [--json]
               faber onboard verify [--dir <repo>] [--platform <p>] [--deep] [--json]
 
             Guided onboarding workflow backed by faber doctor and ~/.faber/machines.json.

@@ -25,12 +25,118 @@ extension CLIParser {
         if args.contains("-h") || args.contains("--help") {
             return .help(subcommand: "init")
         }
+        if containsShellInitFlag(args) {
+            return try parseShellInit(args)
+        }
         switch IconStudioCLI.classifyInitRoute(args) {
         case .iconProject: return try parseIconProjectInit(args)
         case .repoInit: return try parseRepoInit(args)
         case .conflict:
             throw CLIError.usage("Cannot combine icon-project options (--name/--material/--app-id) with repo-init options (--dir/--write).")
         }
+    }
+
+    private static func containsShellInitFlag(_ args: [String]) -> Bool {
+        let valueTakingFlags: Set<String> = ["--name", "--material", "--app-id", "--dir", "--archetype", "--platform"]
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if let (flag, inlineValue) = splitFlag(arg) {
+                if flag == "--archetype" || flag == "--with-shell" {
+                    return true
+                }
+                if valueTakingFlags.contains(flag), inlineValue == nil {
+                    i += 2
+                } else {
+                    i += 1
+                }
+            } else {
+                i += 1
+            }
+        }
+        return false
+    }
+
+    private static func parseShellInit(_ args: [String]) throws -> CLICommand {
+        var dirFlagValue: String?
+        var positionalDir: String?
+        var archetype: GoldenShellArchetype?
+        var platforms: [FaberPlatform] = []
+        var name: String?
+        var appId: String?
+        var write = false
+        var force = false
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "init")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if arg == "--write" {
+                write = true
+                i += 1
+            } else if arg == "--with-shell" {
+                i += 1
+            } else if arg == "--force" || arg == "-f" {
+                force = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--dir":
+                    let value = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw CLIError.usage("Option '--dir' requires a non-blank directory path.")
+                    }
+                    dirFlagValue = value
+                case "--archetype":
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    guard let parsed = GoldenShellArchetype(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else {
+                        let valid = GoldenShellArchetype.allCases.map(\.rawValue).joined(separator: ", ")
+                        throw CLIError.usage("Unknown archetype '\(raw)'. Valid archetypes: \(valid).")
+                    }
+                    archetype = parsed
+                case "--platform":
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    let parsed = try faberPlatform(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+                    platforms.append(parsed)
+                case "--name":
+                    name = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--app-id":
+                    appId = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--material":
+                    throw CLIError.usage("Cannot combine icon-only option '--material' with '--archetype' or '--with-shell'.")
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'init'.")
+                }
+            } else if positionalDir == nil {
+                guard !arg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw CLIError.usage("Directory argument for 'init' must not be blank.")
+                }
+                positionalDir = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'init'.")
+            }
+        }
+
+        if dirFlagValue != nil && positionalDir != nil {
+            throw CLIError.usage("Cannot specify both '--dir' and a positional directory for 'init'.")
+        }
+
+        return .initShell(
+            directory: dirFlagValue ?? positionalDir,
+            archetype: archetype,
+            platforms: platforms,
+            name: name,
+            appId: appId,
+            write: write,
+            force: force,
+            json: json
+        )
     }
 
     private static func parseRepoInit(_ args: [String]) throws -> CLICommand {

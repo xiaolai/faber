@@ -1,3 +1,4 @@
+import FaberCore
 import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
@@ -127,9 +128,65 @@ extension OrthogonalCommands {
         write: Bool,
         repair: Bool,
         dryRun: Bool,
+        archetype: GoldenShellArchetype? = nil,
+        platforms: [FaberPlatform] = [],
+        withShell: Bool = false,
+        name: String? = nil,
+        force: Bool = false,
         json: Bool
     ) throws -> CLIOutput {
         let targetDir = dir ?? FileManager.default.currentDirectoryPath
+        let tier = currentReadinessTier(paths: paths)
+        if archetype != nil || withShell {
+            if repair {
+                throw CLIError.usage("Cannot combine '--repair' with '--archetype' or '--with-shell'.")
+            }
+            let shouldWrite = write && !dryRun
+            let plan: GoldenShellPlan
+            do {
+                let scaffolded = try GoldenShellScaffolder.scaffold(
+                    directory: targetDir,
+                    archetype: archetype,
+                    platforms: platforms,
+                    name: name,
+                    appId: nil,
+                    write: shouldWrite,
+                    force: force
+                )
+                plan = try EraCommands.lockGoldenShellPlan(scaffolded)
+            } catch RepoInitError.runtime(let message) {
+                throw CLIError.runtime(message)
+            }
+            let summary = plan.wroteFiles
+                ? "Scaffolded \(plan.archetype) golden shell (\(plan.files.count) files) for \(plan.platforms.joined(separator: ", "))."
+                : "Planned \(plan.archetype) golden shell (\(plan.files.count) files) for \(plan.platforms.joined(separator: ", ")) (dry run)."
+            let nextAction = plan.wroteFiles
+                ? AgentNextAction(
+                    id: "check-shell",
+                    command: "faber check \(plan.repoPath) --native --json",
+                    safe: true,
+                    estimatedSeconds: 5
+                )
+                : AgentNextAction(
+                    id: "write-shell",
+                    command: "faber onboard project --dir \(plan.repoPath) --archetype \(plan.archetype) --with-shell --write --json",
+                    safe: true,
+                    estimatedSeconds: 2
+                )
+            let envelope = AgentEnvelope(
+                ok: true,
+                readinessTier: tier,
+                blockingReason: nil,
+                retryable: false,
+                exitCode: 0,
+                summary: summary,
+                remediation: nil,
+                nextActions: [nextAction],
+                data: plan
+            )
+            return emit(envelope, exit: 0, json: json, plain: formatShellProjectPlain(envelope))
+        }
+
         let backupRoot = paths.rootURL.appendingPathComponent("backups", isDirectory: true)
         let report = try RepoInitAnalyzer.inspectProject(
             directory: targetDir,
@@ -138,7 +195,6 @@ extension OrthogonalCommands {
             dryRun: dryRun,
             backupRoot: backupRoot
         )
-        let tier = currentReadinessTier(paths: paths)
 
         // When a repair/write mutated disk successfully, re-check the written manifest strictly.
         let effectiveStatus: String
@@ -257,6 +313,19 @@ extension OrthogonalCommands {
             lines.append("Wrote: \(r.faberYamlPath)")
         } else if r.hasChanges {
             lines.append("Dry run — faber.yaml was not modified.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func formatShellProjectPlain(_ envelope: AgentEnvelope<GoldenShellPlan>) -> String {
+        let p = envelope.data
+        var lines: [String] = [
+            "Project \(p.repoPath) — \(envelope.summary)",
+            "Archetype: \(p.archetype) | Platforms: \(p.platforms.joined(separator: ", "))",
+            p.wroteFiles ? "Wrote files:" : "Planned files (dry run):",
+        ]
+        for file in p.files {
+            lines.append("  \(file)")
         }
         return lines.joined(separator: "\n")
     }

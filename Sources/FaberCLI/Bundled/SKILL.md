@@ -9,10 +9,9 @@ Faber is an app-agnostic UI quality, HIG compliance, icon smith, and visual veri
 
 ## 3-Command Agent Fast Path
 
-1. **Scaffold project & shell** (`--archetype` / `--with-shell` arriving in Wave 1):
+1. **Scaffold project & shell** (auto-locks `faber.lock.json`; for existing repos run `faber init --dir <repo> --write --json && faber spec lock --project <repo> --json`):
    ```bash
    faber init --archetype <split-workspace|media-player|web-app> --platform <macos|web> --with-shell --write
-   # Current Wave 0 form: faber init --dir <repo> --write --json && faber spec lock --project <repo> --json
    ```
 2. **Run unified honest check** (static AST + `faber.yaml` `token_prefixes` + suppression ratchet + built-binary asset gate + native OS hook):
    ```bash

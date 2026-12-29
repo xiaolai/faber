@@ -1,3 +1,4 @@
+import FaberCore
 import FaberRust
 import FaberProtocol
 import FaberSpecEngine
@@ -20,6 +21,27 @@ enum EraCommands {
 
     static func lock(project: String, json: Bool) throws -> CLIOutput {
         try run(project: project, write: true, json: json)
+    }
+
+    static func lockGoldenShellPlan(_ plan: GoldenShellPlan) throws -> GoldenShellPlan {
+        guard plan.wroteFiles else { return plan }
+        _ = try lock(project: plan.repoPath, json: true)
+        var files = plan.files
+        if !files.contains("faber.lock.json") {
+            files.append("faber.lock.json")
+            files.sort()
+        }
+        return GoldenShellPlan(
+            repoPath: plan.repoPath,
+            appName: plan.appName,
+            moduleName: plan.moduleName,
+            bundleID: plan.bundleID,
+            archetype: plan.archetype,
+            platforms: plan.platforms,
+            files: files,
+            wroteFiles: plan.wroteFiles,
+            faberYamlPath: plan.faberYamlPath
+        )
     }
 
     /// Read-only unless the user explicitly invokes spec lock. An existing pin

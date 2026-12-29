@@ -22,6 +22,7 @@ extension CLIParser {
             return """
             Usage:
               faber init [--dir <path>] [--write] [--force] [--json]
+              faber init --archetype <split-workspace|media-player|web-app> [--platform <macos|web>]... [--with-shell] [--dir <path>] [--name <appName>] [--app-id <id>] [--write] [--force] [--json]
               faber init <dir> [--name <appName>] [--material <preset>] [--app-id <id>] [--force] [--json]
 
             Repo analyzer mode (default when no positional <dir> is passed, or with --dir / --write):
@@ -29,13 +30,22 @@ extension CLIParser {
               design token prefixes, deep-link schemes, and route manifests, and previews or
               writes a valid faber.yaml manifest.
 
-            Icon project mode (when a positional <dir> is passed without --dir / --write, or with --name / --material / --app-id):
+            Golden shell mode (when --archetype or --with-shell is passed):
+              Scaffolds a zero-suppression macOS 26/27 Liquid Glass SwiftPM shell and/or
+              semantic Web shell plus DESIGN.md, faber.yaml, and .legion/verification.yaml.
+
+            Icon project mode (when a positional <dir> is passed without --dir / --write / --archetype / --with-shell, or with --name / --material / --app-id):
               Creates a starter faber.json icon project with normalized starter assets.
 
             Options:
               --dir <path>              Target repository directory (default: current directory)
-              --write                   Write faber.yaml to the target directory
-              -f, --force               Overwrite existing faber.yaml (or icon project files)
+              --archetype <kind>        Golden shell archetype: split-workspace, media-player, web-app
+              --platform <name>         Target shell platform (repeatable): macos, web
+              --with-shell              Scaffold golden shell sources alongside DESIGN.md and faber.yaml
+              --name <appName>          App display name (icon project or golden shell mode)
+              --app-id <id>             Reverse-DNS bundle / app identifier
+              --write                   Write faber.yaml (or golden shell files) to the target directory
+              -f, --force               Overwrite existing files
               --json                    Emit machine-readable JSON output
               -h, --help                Show this help text
             """

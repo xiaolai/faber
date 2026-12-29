@@ -1,3 +1,4 @@
+import FaberCore
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
@@ -22,7 +23,18 @@ enum OnboardVerb: Equatable, Sendable {
     case apply(OnboardApplyRequest, json: Bool)
     case pair(discover: Bool, host: String?, platforms: [String], installHelpers: Bool, dryRun: Bool, json: Bool)
     case ai(action: String, provider: String?, kind: String?, baseURL: String?, model: String?, allowCloudAI: Bool, json: Bool)
-    case project(dir: String?, write: Bool, repair: Bool, dryRun: Bool, json: Bool)
+    case project(
+        dir: String?,
+        write: Bool,
+        repair: Bool,
+        dryRun: Bool,
+        archetype: GoldenShellArchetype? = nil,
+        platforms: [FaberPlatform] = [],
+        withShell: Bool = false,
+        name: String? = nil,
+        force: Bool = false,
+        json: Bool
+    )
     case verify(dir: String?, platform: FaberPlatform?, deep: Bool, json: Bool)
 }
 
@@ -71,13 +83,18 @@ extension OrthogonalCommands {
                 allowCloudAI: allowCloudAI,
                 json: json
             )
-        case .project(let dir, let write, let repair, let dryRun, let json):
+        case .project(let dir, let write, let repair, let dryRun, let archetype, let platforms, let withShell, let name, let force, let json):
             return try onboardProject(
                 paths: paths,
                 dir: dir,
                 write: write,
                 repair: repair,
                 dryRun: dryRun,
+                archetype: archetype,
+                platforms: platforms,
+                withShell: withShell,
+                name: name,
+                force: force,
                 json: json
             )
         case .verify(let dir, let platform, let deep, let json):
@@ -197,6 +214,11 @@ extension CLIParser {
         var repair = false
         var deep = false
         var singlePlatform: FaberPlatform?
+        var repeatedPlatforms: [FaberPlatform] = []
+        var archetype: GoldenShellArchetype?
+        var withShell = false
+        var force = false
+        var projectName: String?
         var aiAction = "status"
         var provider: String?
         var kind: String?
@@ -228,6 +250,8 @@ extension CLIParser {
             else if arg == "--install-helpers" { installHelpers = true; i += 1 }
             else if arg == "--write" { write = true; i += 1 }
             else if arg == "--repair" { repair = true; i += 1 }
+            else if arg == "--with-shell" { withShell = true; i += 1 }
+            else if arg == "--force" || arg == "-f" { force = true; i += 1 }
             else if arg == "--deep" { deep = true; i += 1 }
             else if arg == "--allow-cloud-ai" { allowCloudAI = true; i += 1 }
             else if arg == "-h" || arg == "--help" { return .help(subcommand: "onboard") }
@@ -242,7 +266,22 @@ extension CLIParser {
                     platforms = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 case "--platform":
                     let raw = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
-                    singlePlatform = raw == "all" ? nil : try faberPlatform(raw)
+                    if raw == "all" {
+                        singlePlatform = nil
+                    } else {
+                        let parsed = try faberPlatform(raw)
+                        singlePlatform = parsed
+                        repeatedPlatforms.append(parsed)
+                    }
+                case "--archetype":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+                    guard let parsed = GoldenShellArchetype(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else {
+                        let valid = GoldenShellArchetype.allCases.map(\.rawValue).joined(separator: ", ")
+                        throw CLIError.usage("Unknown archetype '\(raw)'. Valid archetypes: \(valid).")
+                    }
+                    archetype = parsed
+                case "--name":
+                    projectName = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
                 case "--provider":
                     provider = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
                 case "--kind":
@@ -256,6 +295,15 @@ extension CLIParser {
                 }
             } else {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'onboard \(verb)'.")
+            }
+        }
+
+        switch verb {
+        case "project":
+            break
+        default:
+            if archetype != nil || withShell || force || projectName != nil {
+                throw CLIError.usage("Options '--archetype', '--with-shell', '--name', and '--force' are only supported for 'onboard project'.")
             }
         }
 
@@ -287,7 +335,22 @@ extension CLIParser {
             }
             return .onboard(.ai(action: aiAction, provider: provider, kind: kind, baseURL: baseURL, model: model, allowCloudAI: allowCloudAI, json: json))
         case "project":
-            return .onboard(.project(dir: dir, write: write, repair: repair, dryRun: explicitDryRun ? dryRun : !(write || repair), json: json))
+            var projectPlatforms = repeatedPlatforms
+            if projectPlatforms.isEmpty && !platforms.isEmpty {
+                projectPlatforms = try platforms.map { try faberPlatform($0) }
+            }
+            return .onboard(.project(
+                dir: dir,
+                write: write,
+                repair: repair,
+                dryRun: explicitDryRun ? dryRun : !(write || repair),
+                archetype: archetype,
+                platforms: projectPlatforms,
+                withShell: withShell,
+                name: projectName,
+                force: force,
+                json: json
+            ))
         case "verify":
             let plat = singlePlatform ?? platforms.first.flatMap(FaberPlatform.init(rawValue:))
             return .onboard(.verify(dir: dir, platform: plat, deep: deep, json: json))
