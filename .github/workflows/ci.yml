@@ -70,7 +70,7 @@ jobs:
       - name: Install Python test dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install pytest
+          python3 -m pip install pytest Pillow
 
       - name: Run conformance test suite
         run: pytest conformance/tests -q
@@ -104,7 +104,7 @@ jobs:
       - name: Build faber-conformance helper
         run: cargo build --frozen --release --manifest-path core/Cargo.toml --bin faber-conformance
 
-      - name: Verify tree-sitter parser backends and protocol lockstep
+      - name: Verify tree-sitter parser backends, chained AST calls, and protocol lockstep
         run: |
           python3 -c '
           import json, re, subprocess
@@ -114,16 +114,22 @@ jobs:
           for lang in ("swift", "rust", "c_sharp"):
               backend = ts_backend.get_backend_name(lang)
               assert backend == "tree-sitter", f"{lang} expected tree-sitter, got {backend}"
-          assert swift_ast.analyze_swift_with_meta(Path("A.swift"), "import SwiftUI\nstruct A: View { var body: some View { Text(\"hi\").padding(12) } }\n")[1]["parser_backend"] == "tree-sitter"
-          assert rust_ast.analyze_rust_with_meta(Path("a.rs"), "fn f() { let _ = 1; }\n")[1]["parser_backend"] == "tree-sitter"
-          assert csharp_ast.analyze_csharp_with_meta(Path("A.cs"), "class A {}\n")[1]["parser_backend"] == "tree-sitter"
+          sf, sm = swift_ast.analyze_swift_with_meta(Path("A.swift"), "import SwiftUI\nstruct A: View { var body: some View { Text(\"hi\").padding(12) } }\n")
+          assert sm["parser_backend"] == "tree-sitter"
+          assert any(f.rule_id == "TOK-001" for f in sf), f"Expected Swift chained .padding(12) TOK-001, got {sf}"
+          rf, rm = rust_ast.analyze_rust_with_meta(Path("a.rs"), "fn f() { let b = gtk4::Box::new(gtk4::Orientation::Vertical, 0).margin_top(12); }\n")
+          assert rm["parser_backend"] == "tree-sitter"
+          assert any(f.rule_id == "TOK-001" for f in rf), f"Expected Rust chained .margin_top(12) TOK-001, got {rf}"
+          cf, cm = csharp_ast.analyze_csharp_with_meta(Path("A.cs"), "class A { void F() { var c = Color.FromArgb(255, 1, 2, 3); } }\n")
+          assert cm["parser_backend"] == "tree-sitter"
+          assert any(f.rule_id == "TOK-002" for f in cf), f"Expected C# Color.FromArgb TOK-002, got {cf}"
           main_rs = Path("core/conformance/src/main.rs").read_text(encoding="utf-8")
           m = re.search(r"\"protocol\":\s*(\d+)", main_rs)
           assert m, "protocol constant missing in core/conformance/src/main.rs"
           assert int(m.group(1)) == core_adapter._PROTOCOL, f"protocol drift: {m.group(1)} != {core_adapter._PROTOCOL}"
           out = subprocess.check_output(["core/target/release/faber-conformance", "protocol", "--json"], text=True)
           assert json.loads(out) == {"protocol": core_adapter._PROTOCOL}
-          print("OK tree-sitter + protocol lockstep:", core_adapter._PROTOCOL)
+          print("OK tree-sitter + chained AST + protocol lockstep:", core_adapter._PROTOCOL)
           '
 
       - name: Run real headless Playwright _NODE_RUNNER_JS integration test

@@ -9,6 +9,7 @@ from typing import Dict, List, Sequence, Set
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     LAUNDERING_CONTAINER_RE,
     extract_balanced_calls,
@@ -141,7 +142,7 @@ def analyze_kotlin(
     if generated_source("kotlin", path):
         return findings
 
-    raw_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".kt")
     code = strip_c_comments(source, nested_block=False)
     local_consts = _extract_kt_constants(code)
 
@@ -255,16 +256,55 @@ def analyze_kotlin(
                 )
             )
 
-    # XPL-002: Android bottom dock / IME composable missing imePadding() / navigationBarsPadding() (balanced params)
+    # XPL-002: Android bottom dock / IME composable missing imePadding() / navigationBarsPadding()
+    # (handles both block-bodied `{ ... }` and expression-bodied `= Row(Modifier.imePadding()) { ... }`).
     for m in re.finditer(r"@Composable\s+fun\s+([A-Za-z_][A-Za-z0-9_]*(?:Dock|Composer|InputBar|ImeRoot|BottomBar)[A-Za-z0-9_]*)\s*\(", code):
         close_p = _match_balanced_parens(code, m.end() - 1)
         if close_p == -1:
             continue
-        brace_idx = code.find("{", close_p + 1)
-        semi_idx = code.find("\n", close_p + 1)
-        if brace_idx == -1:
+        tail_idx = close_p + 1
+        n = len(code)
+        body = ""
+        # Skip optional whitespace and return type before `{` or `=`
+        while tail_idx < n and code[tail_idx].isspace():
+            tail_idx += 1
+        if tail_idx < n and code[tail_idx] == ":":
+            while tail_idx < n and code[tail_idx] not in "{=":
+                tail_idx += 1
+        if tail_idx < n and code[tail_idx] == "{":
+            body, _ = extract_brace_block(code, tail_idx)
+        elif tail_idx < n and code[tail_idx] == "=":
+            expr_start = tail_idx + 1
+            j = expr_start
+            depth_p = depth_b = depth_k = 0
+            while j < n:
+                ch = code[j]
+                if ch == "(":
+                    depth_p += 1
+                elif ch == ")":
+                    depth_p = max(0, depth_p - 1)
+                elif ch == "{":
+                    depth_b += 1
+                elif ch == "}":
+                    if depth_b > 0:
+                        depth_b -= 1
+                        if depth_b == 0 and depth_p == 0:
+                            j += 1
+                            break
+                    else:
+                        break
+                elif ch == "[":
+                    depth_k += 1
+                elif ch == "]":
+                    depth_k = max(0, depth_k - 1)
+                elif depth_p == 0 and depth_b == 0 and depth_k == 0 and ch == "\n":
+                    rest = code[j + 1 :].lstrip()
+                    if not rest or rest.startswith(("@", "fun ", "private ", "internal ", "public ", "class ", "object ", "val ", "var ")):
+                        break
+                j += 1
+            body = code[expr_start:j]
+        else:
             continue
-        body, _ = extract_brace_block(code, brace_idx)
         if evaluate("mobile-insets", "imePadding(" in body, "navigationBarsPadding(" in body, "windowInsetsPadding(" in body):
             findings.append(
                 make_finding(

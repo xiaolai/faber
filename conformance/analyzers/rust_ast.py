@@ -16,6 +16,7 @@ from ..core_adapter import evaluate
 
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     CallExpr,
     HEX_COLOR_RE,
@@ -489,7 +490,7 @@ def _function_scopes(code: str, root: Any, source: bytes) -> Iterator[Tuple[int,
 
 def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root: Any, source_bytes: bytes) -> None:
     # A string that documents an exception tag is not itself an exception.
-    raw = _STRING.sub(lambda m: "\n" * m.group().count("\n"), source).splitlines() if "faber-allow:" in source else []
+    raw = comment_only_lines(source, ext=path.suffix or ".rs") if "faber-allow:" in source else []
     for first_line, fragment in _function_scopes(code, root, source_bytes):
 
         def report(match: re.Match, rule: str, message: str) -> None:

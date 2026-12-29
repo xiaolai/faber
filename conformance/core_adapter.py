@@ -13,7 +13,7 @@ import threading
 
 
 # Keep in sync with the faber-conformance protocol subcommand.
-_PROTOCOL = 18
+_PROTOCOL = 19
 
 
 def _build(manifest: Path, *extra: str) -> Path:

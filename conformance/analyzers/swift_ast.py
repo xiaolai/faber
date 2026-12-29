@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     LAUNDERING_CONTAINER_RE,
     CallExpr,
@@ -731,7 +732,7 @@ def _extract_constants_from_decl_pairs(decl_pairs: List[Tuple[str, str]]) -> Dic
 
 
 _PROP_DECL_RE = re.compile(
-    r"\b(?:private\s+|fileprivate\s+|internal\s+|static\s+)*(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)"
+    r"\b(?:private[ \t]+|fileprivate[ \t]+|internal[ \t]+|static[ \t]+)*(?:let|var)[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*:[ \t]*[A-Za-z0-9_.<>?]+)?[ \t]*=[ \t]*([^\n;]+)"
 )
 
 
@@ -857,17 +858,21 @@ def _check_fake_traffic_lights(
     raw_lines: List[str],
     file_str: str,
     findings: List[Finding],
+    *,
+    unmasked_code: Optional[str] = None,
 ) -> None:
-    """Detect hand-drawn macOS traffic-light dots (3 Circles with red/yellow/green)."""
+    """Detect hand-drawn macOS traffic-light dots (3 Circles with red/yellow/green, incl. quoted Color(hex:))."""
+    color_source = unmasked_code if unmasked_code is not None else code
     for m in re.finditer(r"\bHStack\b[^{]*\{", code):
-        body, _ = extract_brace_block(code, m.end() - 1)
+        body, close_idx = extract_brace_block(code, m.end() - 1)
+        color_body = color_source[m.end() : close_idx]
         circles = re.findall(r"\bCircle\s*\(\s*\)", body)
         line_no = line_at_offset(code, m.start())
         if evaluate(
             "chrome-dots", len(circles),
-            bool(re.search(r"\.red\b|Color\.red|#FF5F56|#FF5F57|0xFF5F56", body, re.IGNORECASE)),
-            bool(re.search(r"\.yellow\b|Color\.yellow|#FFBD2E|0xFFBD2E", body, re.IGNORECASE)),
-            bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", body, re.IGNORECASE)),
+            bool(re.search(r"\.red\b|Color\.red|#FF5F56|#FF5F57|0xFF5F56", color_body, re.IGNORECASE)),
+            bool(re.search(r"\.yellow\b|Color\.yellow|#FFBD2E|0xFFBD2E", color_body, re.IGNORECASE)),
+            bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", color_body, re.IGNORECASE)),
             has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES),
         ):
             findings.append(
@@ -1395,7 +1400,7 @@ def _check_sidebar_fake_selection(
         ):
             continue
         seen_lines.add(line_no)
-        snippet = raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else m.group(0)
+        snippet = (raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else "") or m.group(0)
         findings.append(
             make_finding(
                 "macos.sidebar.native-selection",
@@ -1522,22 +1527,22 @@ def _check_apple_hig_rules(
                     )
                 )
 
-    # 6. Nested .glassEffect inside .glassEffect (handles multiline chains; `code` has string literals masked)
+    # 6. Nested .glassEffect inside .glassEffect (handles multiline chains; excludes sibling .sheet/.popover closures)
     _, close_for_open = _build_delim_maps(code)
     seen_glass_lines: Set[int] = set()
     for open_idx, close_idx in sorted(close_for_open.items()):
         if code[open_idx] != "{":
             continue
-        inner = code[open_idx + 1 : close_idx]
+        inner = _blank_modal_closures(code[open_idx + 1 : close_idx])
         if not GLASS_CALL_RE.search(inner):
             continue
-        mod_tail = _extract_modifier_tail(code, close_idx + 1, max_chars=400)
+        mod_tail = _blank_modal_closures(_extract_modifier_tail(code, close_idx + 1, max_chars=400))
         gm = GLASS_CALL_RE.search(mod_tail)
         if gm:
             glass_line = line_at_offset(code, close_idx + 1 + gm.start())
             if glass_line not in seen_glass_lines:
                 seen_glass_lines.add(glass_line)
-                snippet = raw_lines[glass_line - 1].strip() if 1 <= glass_line <= len(raw_lines) else gm.group(0)
+                snippet = (raw_lines[glass_line - 1].strip() if 1 <= glass_line <= len(raw_lines) else "") or gm.group(0)
                 findings.append(
                     make_finding(
                         "SDK-003",
@@ -1820,17 +1825,46 @@ def _root_modifier_tail(body: str) -> str:
     return ""
 
 
+def _top_level_frame_calls(tail: str) -> List[str]:
+    """Return raw `.frame(...)` calls attached directly to the root view (never inside `.toolbar { ... }` / `.overlay { ... }`)."""
+    frames: List[str] = []
+    i = 0
+    n = len(tail)
+    depth_b = 0
+    while i < n:
+        ch = tail[i]
+        if ch == "{":
+            depth_b += 1
+            i += 1
+            continue
+        if ch == "}":
+            depth_b = max(0, depth_b - 1)
+            i += 1
+            continue
+        if depth_b == 0 and ch == ".":
+            m = re.match(r"\.frame\s*\(", tail[i:])
+            if m:
+                open_idx = i + m.end() - 1
+                _, close_idx = _extract_paren_block(tail, open_idx)
+                if close_idx > open_idx:
+                    frames.append(tail[i : close_idx + 1])
+                    i = close_idx + 1
+                    continue
+        i += 1
+    return frames
+
+
 def _root_has_height_frame(body: str) -> bool:
-    """Check whether the root view inside `body` has `.frame(minHeight:/idealHeight:/height:)`."""
-    tail = _root_modifier_tail(body)
-    return bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
+    """Check whether the root view inside `body` has direct `.frame(minHeight:/idealHeight:/height:)`."""
+    direct_frames = " ".join(_top_level_frame_calls(_root_modifier_tail(body)))
+    return bool(_SWIFT_HEIGHT_FRAME_RE.search(direct_frames) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(direct_frames))
 
 
 def _root_has_size_frame(body: str) -> Tuple[bool, bool]:
-    """Return `(has_width, has_height)` for the root view's `.frame(...)` modifier chain."""
-    tail = _root_modifier_tail(body)
-    has_w = bool(_SWIFT_WIDTH_FRAME_RE.search(tail))
-    has_h = bool(_SWIFT_HEIGHT_FRAME_RE.search(tail) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(tail))
+    """Return `(has_width, has_height)` for direct `.frame(...)` modifiers on the root view only."""
+    direct_frames = " ".join(_top_level_frame_calls(_root_modifier_tail(body)))
+    has_w = bool(_SWIFT_WIDTH_FRAME_RE.search(direct_frames))
+    has_h = bool(_SWIFT_HEIGHT_FRAME_RE.search(direct_frames) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(direct_frames))
     return has_w, has_h
 
 
@@ -2166,7 +2200,7 @@ def _check_mochie_swiftui_rules(
                 continue
             if re.search(r"\.help\s*\(", mod_tail):
                 continue
-            snippet = raw_lines[line_no - 1].strip()[:80] if 1 <= line_no <= len(raw_lines) else "Button"
+            snippet = (raw_lines[line_no - 1].strip()[:80] if 1 <= line_no <= len(raw_lines) else "") or "Button"
             findings.append(
                 make_finding(
                     "SWIFT-ICON-BUTTON-HELP",
@@ -2201,7 +2235,8 @@ def analyze_swift_with_meta(
         source = _mask_inactive_platform_branches(source, platform)
 
     root, source_bytes, backend = parse_source("swift", source)
-    raw_lines = source.splitlines()
+    source_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".swift")
 
     if root is not None:
         code = strip_comments_from_tree(root, source_bytes, {"comment", "multiline_comment"})
@@ -2243,7 +2278,7 @@ def analyze_swift_with_meta(
                         f"Hand-rolled AppKit chrome '{m.group(0)}' forbidden in pure SwiftUI targets (or document with '// faber-allow: chrome-native <reason>').",
                         path=file_str,
                         line=line_no,
-                        snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else m.group(0),
+                        snippet=source_lines[line_no - 1] if line_no <= len(source_lines) else m.group(0),
                     )
                 )
 
@@ -2279,11 +2314,11 @@ def analyze_swift_with_meta(
                             f"Hand-rolled AppKit chrome '{hm.group(0)}' hides native standardWindowButton (or document with '// faber-allow: chrome-native <reason>').",
                             path=file_str,
                             line=line_no,
-                            snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else hm.group(0),
+                            snippet=source_lines[line_no - 1] if line_no <= len(source_lines) else hm.group(0),
                         )
                     )
 
-        _check_fake_traffic_lights(code_no_strings, raw_lines, file_str, findings)
+        _check_fake_traffic_lights(code_no_strings, raw_lines, file_str, findings, unmasked_code=code)
 
     # SDK-003: iOS grouped chrome / toolbarBackground override on macOS
     for m in IOS_CHROME_ON_MACOS_RE.finditer(code_no_strings) if macos else ():
@@ -2509,7 +2544,7 @@ def analyze_swift_with_meta(
                 before = source_bytes[line_start_b:start_b].decode("utf-8", errors="replace")
                 after = source_bytes[end_b:line_end_b].decode("utf-8", errors="replace")
                 if not evaluate("swift-placeholder",
-                                is_hotkey_unassigned_context(raw_lines, line_no, lit, col_start=len(before)),
+                                is_hotkey_unassigned_context(source_lines, line_no, lit, col_start=len(before)),
                                 has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)),
                                 bool(SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after))):
                     continue

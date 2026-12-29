@@ -14,6 +14,9 @@ from typing import Any, Dict, List, Sequence, Set, Tuple
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    _COLOR_CTOR_BEFORE_RE,
+    _COLOR_PROP_CONTEXT_RE,
+    comment_only_lines,
     generated_source,
     HEX_COLOR_RE,
     find_placeholders,
@@ -78,7 +81,7 @@ def analyze_csharp_with_meta(
         return findings, {"parser_backend": get_parser_backend()}
 
     root, source_bytes, backend = parse_source("c_sharp", source)
-    raw_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".cs")
 
     if root is not None:
         code = strip_comments_from_tree(root, source_bytes, {"comment"})
@@ -87,11 +90,10 @@ def analyze_csharp_with_meta(
 
     tokens = is_token_definition_file(path, source)
     tests = is_test_file(path)
-    guarded = bool(IME_GUARD_RE.search(code))
 
-    def report(kind, line, snippet, message, tag=None, *, hit=True, ast=False):
+    def report(kind, line, snippet, message, tag=None, *, hit=True, ast=False, handler_guarded=False):
         allowed = has_allow_comment(raw_lines, line, tag) if tag else False
-        rule = evaluate("cs-rule", kind, hit, allowed, tokens, guarded, tests, ast)
+        rule = evaluate("cs-rule", kind, hit, allowed, tokens, handler_guarded, tests, ast)
         if rule:
             findings.append(make_finding(rule, message, path=file_str, line=line, snippet=snippet))
         return bool(rule)
@@ -145,24 +147,56 @@ def analyze_csharp_with_meta(
             report("hex", line, lit[:100],
                    f"Raw hex color '{match.group()}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                    "raw-color")
+    _CS_HEX_COLOR_CTX_RE = re.compile(
+        r"\b(?:Color\.FromArgb|ColorHelper\.FromArgb|Windows\.UI\.Color\.FromArgb|SolidColorBrush)\b"
+    )
     for m in re.finditer(r"\b0x[0-9a-fA-F]{6,8}\b", code):
         if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
             continue
         if any(m.group(0).startswith(p) for p in extra_prefixes):
             continue
-        # Avoid double-reporting hex literals already inside Color.FromArgb(...)
-        line_no = line_at_offset(code, m.start())
         line_start = code.rfind("\n", 0, m.start()) + 1
-        if "FromArgb" in code[line_start : m.start()]:
+        line_end = code.find("\n", m.end())
+        if line_end == -1:
+            line_end = len(code)
+        line_text = code[line_start:line_end]
+        before = code[line_start : m.start()]
+        # Restrict 0x hex detection to explicit color contexts (never Win32 bitflags like `PwRenderFullContent = 0x00000002`).
+        if not (
+            _CS_HEX_COLOR_CTX_RE.search(line_text)
+            or _COLOR_PROP_CONTEXT_RE.search(line_text)
+            or _COLOR_CTOR_BEFORE_RE.search(before)
+        ):
             continue
+        # Avoid double-reporting hex literals already inside Color.FromArgb(...)
+        if "FromArgb" in before:
+            continue
+        line_no = line_at_offset(code, m.start())
         report("hex", line_no, m.group(0),
                f"Raw hex color '{m.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
                "raw-color")
 
     for m in IME_KEY_HANDLER_RE.finditer(code):
+        brace_idx = code.find("{", m.end())
+        semi_idx = code.find(";", m.end())
+        if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):
+            n = len(code)
+            depth = 1
+            j = brace_idx + 1
+            while j < n and depth > 0:
+                if code[j] == "{":
+                    depth += 1
+                elif code[j] == "}":
+                    depth -= 1
+                j += 1
+            handler_body = code[brace_idx : j]
+        else:
+            line_end = code.find("\n", m.end())
+            handler_body = code[m.start() : (len(code) if line_end == -1 else line_end)]
+        handler_guarded = bool(IME_GUARD_RE.search(handler_body))
         report("ime", line_at_offset(code, m.start()), m.group(),
                "WinUI 3 KeyDown handler lacks CJK IME composition guard (check VirtualKey.Process / 229 / IsComposing).",
-               "ime-handled")
+               "ime-handled", handler_guarded=handler_guarded)
 
     for line, lit in find_placeholders(code):
         report("placeholder", line, lit, f"Forbidden placeholder string {lit} found in WinUI 3 C# UI.")

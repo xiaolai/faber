@@ -328,11 +328,15 @@ def _normalize_single_node(
         return None
     if raw.get("visible") is False or raw.get("hidden") is True:
         return None
-    raw_role = raw.get("role") or raw.get("tag") or raw.get("widgetClass") or "generic"
+    explicit_role = raw.get("role")
+    explicit_role_low = str(explicit_role).strip().lower() if explicit_role is not None else ""
+    raw_role = explicit_role or raw.get("tag") or raw.get("widgetClass") or "generic"
     raw_role_low = str(raw_role).strip().lower()
     raw_tag_low = str(raw.get("tag") or "").strip().lower()
     input_type = str(raw.get("type") or raw.get("inputType") or "").strip().lower()
-    if (raw_role_low == "input" or raw_tag_low == "input") and input_type in _INPUT_TYPE_ROLES:
+    # Preserve explicit ARIA roles (e.g. `role="switch"` on `<input type="checkbox">`).
+    has_semantic_explicit_role = bool(explicit_role_low) and explicit_role_low not in {"input", "generic"}
+    if not has_semantic_explicit_role and (raw_role_low == "input" or raw_tag_low == "input") and input_type in _INPUT_TYPE_ROLES:
         role = _INPUT_TYPE_ROLES[input_type]
         if role == "hidden":
             return None
@@ -422,24 +426,59 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
     if not has_parent_ref:
         return dicts
 
-    # Only reconstruct if no item already embeds non-empty nested children for those refs
+    # Index embedded children FIRST so duplicate flat records resolve to the canonical retained object,
+    # ensuring flat descendants referencing an embedded row attach to the retained row instead of a discarded duplicate.
     copies: List[Dict[str, Any]] = []
     by_key: Dict[str, Dict[str, Any]] = {}
+    embedded_by_key: Dict[str, Dict[str, Any]] = {}
+    embedded_ids: set[int] = set()
+
+    def _register_node_keys(target: Dict[str, Any], mapping: Dict[str, Dict[str, Any]]) -> None:
+        for id_key in ("ref", "id", "element_id", "identifier", "nativeId"):
+            val = _normalize_id(target.get(id_key))
+            if val and val not in mapping:
+                mapping[val] = target
+
+    def _clone_embedded_tree(children: Sequence[Any]) -> List[Dict[str, Any]]:
+        cloned: List[Dict[str, Any]] = []
+        for ch in children:
+            if not isinstance(ch, dict):
+                continue
+            ch_copy = dict(ch)
+            if isinstance(ch.get("children"), list):
+                ch_copy["children"] = _clone_embedded_tree(ch["children"])
+            else:
+                ch_copy["children"] = []
+            embedded_ids.add(id(ch_copy))
+            _register_node_keys(ch_copy, embedded_by_key)
+            _register_node_keys(ch_copy, by_key)
+            cloned.append(ch_copy)
+        return cloned
+
     for item in dicts:
         copied = dict(item)
         if isinstance(item.get("children"), list):
-            copied["children"] = list(item["children"])
+            copied["children"] = _clone_embedded_tree(item["children"])
         else:
             copied["children"] = []
         copies.append(copied)
-        for id_key in ("ref", "id", "element_id", "identifier", "nativeId"):
-            val = _normalize_id(copied.get(id_key))
-            if val and val not in by_key:
-                by_key[val] = copied
+
+    # Deduplicate flat entries whose key already belongs to a retained embedded child.
+    canonical_copies: List[Dict[str, Any]] = []
+    for copied in copies:
+        item_keys = [
+            _normalize_id(copied.get(k))
+            for k in ("ref", "id", "element_id", "identifier", "nativeId")
+            if _normalize_id(copied.get(k))
+        ]
+        if item_keys and any(k in embedded_by_key for k in item_keys):
+            continue
+        _register_node_keys(copied, by_key)
+        canonical_copies.append(copied)
 
     roots: List[Dict[str, Any]] = []
     attached: set[int] = set()
-    for node in copies:
+    for node in canonical_copies:
         pref = _normalize_id(node.get("parentRef") or node.get("parent_ref") or node.get("parentId"))
         parent = by_key.get(pref) if pref else None
         if parent is None or parent is node:
@@ -460,27 +499,7 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
             roots.append(node)
             continue
         if id(node) not in attached:
-            node_keys = {
-                _normalize_id(node.get(k))
-                for k in ("ref", "id", "element_id", "identifier", "nativeId")
-                if _normalize_id(node.get(k))
-            }
-            already_embedded = False
-            for existing in parent["children"]:
-                if existing is node:
-                    already_embedded = True
-                    break
-                if isinstance(existing, dict) and node_keys:
-                    ex_keys = {
-                        _normalize_id(existing.get(k))
-                        for k in ("ref", "id", "element_id", "identifier", "nativeId")
-                        if _normalize_id(existing.get(k))
-                    }
-                    if node_keys & ex_keys:
-                        already_embedded = True
-                        break
-            if not already_embedded:
-                parent["children"].append(node)
+            parent["children"].append(node)
             attached.add(id(node))
 
     return roots

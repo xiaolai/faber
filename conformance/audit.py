@@ -1188,31 +1188,47 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (OSError, ValueError, RuntimeError):
             inspect_payload = {"status": "INFRA_ERROR", "reason": "INVALID_INSPECT_EVIDENCE"}
 
-    receipt = run_unified_audit(
-        target_path=args.target,
-        inspect_payload=inspect_payload,
-        bundle_dir=args.bundle,
-        image_path=args.image,
-        platform=args.platform,
-        static=run_static,
-        live=run_live,
-        rubric=args.rubric,
-        strict=args.strict,
-        include_inferred=args.include_inferred,
-        changed_only=args.changed_only,
-        git_ref=args.git_ref,
-        baseline_path=args.baseline,
-        allowlist_path=args.allowlist,
-        project_rules=json.loads(args.project_rules.read_text(encoding="utf-8")) if args.project_rules else None,
-        max_suppressions=args.max_suppressions,
-        require_full=args.require_full,
-        evidence_receipt_path=args.evidence_receipt,
-        critique=args.critique,
-        require_critique=args.require_critique,
-        author_family=args.author_family,
-        source_paths=args.source_paths,
-        skip_surface_coverage=args.skip_surface_coverage,
-    )
+    try:
+        receipt = run_unified_audit(
+            target_path=args.target,
+            inspect_payload=inspect_payload,
+            bundle_dir=args.bundle,
+            image_path=args.image,
+            platform=args.platform,
+            static=run_static,
+            live=run_live,
+            rubric=args.rubric,
+            strict=args.strict,
+            include_inferred=args.include_inferred,
+            changed_only=args.changed_only,
+            git_ref=args.git_ref,
+            baseline_path=args.baseline,
+            allowlist_path=args.allowlist,
+            project_rules=json.loads(args.project_rules.read_text(encoding="utf-8")) if args.project_rules else None,
+            max_suppressions=args.max_suppressions,
+            require_full=args.require_full,
+            evidence_receipt_path=args.evidence_receipt,
+            critique=args.critique,
+            require_critique=args.require_critique,
+            author_family=args.author_family,
+            source_paths=args.source_paths,
+            skip_surface_coverage=args.skip_surface_coverage,
+        )
+    except ValueError as exc:
+        if args.json:
+            print(json.dumps({
+                "schemaVersion": "1.0",
+                "verdict": Verdict.INFRA_ERROR.value,
+                "exitCode": EXIT_USAGE,
+                "platform": args.platform,
+                "strict": args.strict,
+                "findings": [],
+                "suppressed": [],
+                "reason": str(exc),
+            }, indent=2))
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_USAGE
 
     if args.json:
         print(json.dumps(receipt, indent=2))

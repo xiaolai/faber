@@ -9,6 +9,7 @@ from typing import Dict, List, Sequence, Set
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     extract_balanced_calls,
     extract_brace_block,
@@ -142,7 +143,7 @@ def analyze_arkts(
     if generated_source("arkts", path):
         return findings
 
-    raw_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".ets")
     code = strip_c_comments(source, nested_block=False)
     local_consts = _extract_arkts_constants(code)
 

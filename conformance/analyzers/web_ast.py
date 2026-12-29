@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Sequence, Set
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     HEX_COLOR_RE,
     LAUNDERING_CONTAINER_RE,
@@ -1433,7 +1434,8 @@ def analyze_css(
 
     exempt_tok001 = is_generated_token_file(path, source)
     exempt_tok002 = is_token_definition_file(path, source)
-    raw_lines = raw_lines_override if raw_lines_override is not None else source.splitlines()
+    source_lines = source.splitlines()
+    raw_lines = raw_lines_override if raw_lines_override is not None else comment_only_lines(source, ext=path.suffix or ".css")
     code = _strip_css_comments(source)
     is_gtk_css = bool(
         re.search(r"@define-color\b|@(?:window|view|card|accent|success|warning|error)_[a-z_]+|alpha\s*\(\s*@", code)
@@ -1895,7 +1897,8 @@ def analyze_ts_html(
     """Analyze TypeScript / TSX / HTML files for Tier 1 scar and Web HIG rules."""
     findings: List[Finding] = []
     file_str = str(path)
-    raw_lines = source.splitlines()
+    source_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".tsx")
     is_html = path.suffix.lower() in {".html", ".htm", ".vue", ".svelte"}
     token_prefixes = merge_token_prefixes(WEB_TOKEN_PREFIXES, extra_token_prefixes)
     extra_all_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip())
@@ -1997,7 +2000,7 @@ def analyze_ts_html(
     # web.focus.outline-none: Tailwind/utility outline-none without focus-visible replacement
     for m in re.finditer(r"\boutline-none\b", code_markup):
         line_no = line_at_offset(code_markup, m.start())
-        line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+        line_text = source_lines[line_no - 1] if 0 <= line_no - 1 < len(source_lines) else ""
         if re.search(r"\bfocus-visible:(?:outline|ring)\b", line_text):
             continue
         if not has_allow_comment(raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)):
@@ -2119,8 +2122,10 @@ def analyze_ts_html(
                 )
             )
 
-    # TOK-004: Icon-only <button> missing aria-label (JSX `>` safe, no `data-aria-label` false negative)
+    # TOK-004: Icon-only <button> missing aria-label (JSX `>` safe, skip self-closing tags, no `data-aria-label` false negative)
     for tag_start, tag_end, attrs, _full_tag in _iter_opening_tags(code_markup, "button"):
+        if attrs.rstrip().endswith("/"):
+            continue
         close_btn = re.search(r"</button\s*>", code_markup[tag_end:], re.IGNORECASE)
         if not close_btn:
             continue

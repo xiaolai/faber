@@ -12,6 +12,7 @@ from typing import Dict, List, Sequence, Tuple
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    comment_only_lines,
     generated_source,
     has_allow_comment,
     has_token_arithmetic,
@@ -140,7 +141,7 @@ def analyze_xaml(
         return findings
 
     exempt_tok002 = is_token_definition_file(path, source)
-    raw_lines = source.splitlines()
+    raw_lines = comment_only_lines(source, ext=path.suffix or ".xaml")
 
     try:
         root, elem_loc, raw_bytes = _parse_xaml_with_lines(source)
@@ -163,36 +164,38 @@ def analyze_xaml(
             _local_tag(e.tag) in {"MicaBackdrop", "DesktopAcrylicBackdrop"}
             for e in root.iter()
         )
-        webview_node = next((e for e in root.iter() if _local_tag(e.tag) == "WebView2"), None)
-        wv_line = elem_loc.get(id(webview_node), (root_line, 0))[0] if webview_node is not None else root_line
         window = evaluate(
             "xaml-window",
             has_native_backdrop,
             has_allow_comment(raw_lines, root_line, "custom-backdrop"),
-            webview_node is not None,
-            has_allow_comment(raw_lines, wv_line, "sidecar-webview"),
+            False,
+            False,
         )
         if window & 1:
             findings.append(
                 make_finding(
                     "SDK-001",
-                    "WinUI 3 <Window> is missing native <MicaBackdrop /> or <DesktopAcrylicBackdrop /> (add 'faber-allow: custom-backdrop' only if justified).",
+                    "WinUI 3 <Window> is missing native <MicaBackdrop /> or <DesktopAcrylicBackdrop /> (add '<!-- faber-allow: custom-backdrop -->' only if justified).",
                     path=file_str,
                     line=root_line,
                     snippet="<Window>",
                 )
             )
-        # Reject WebView2 as root/primary window shell (sidecars only, Decision #197)
-        if window & 2:
-            findings.append(
-                make_finding(
-                    "SDK-004",
-                    "<WebView2> cannot be used inside a <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
-                    path=file_str,
-                    line=wv_line,
-                    snippet="<WebView2>",
+        # Reject every unwaived descendant <WebView2> inside <Window> (never let a waived first hide a second).
+        for wv_node in root.iter():
+            if _local_tag(wv_node.tag) != "WebView2":
+                continue
+            wv_line = elem_loc.get(id(wv_node), (root_line, 0))[0]
+            if not has_allow_comment(raw_lines, wv_line, "sidecar-webview"):
+                findings.append(
+                    make_finding(
+                        "SDK-004",
+                        "<WebView2> cannot be used inside a <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
+                        path=file_str,
+                        line=wv_line,
+                        snippet="<WebView2>",
+                    )
                 )
-            )
 
     for elem in root.iter():
         tag = _local_tag(elem.tag)

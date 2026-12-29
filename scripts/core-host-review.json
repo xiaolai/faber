@@ -2215,34 +2215,34 @@
     "sha256": "a82569a51382edb9433d5bf9b4231f4cdb769428bf44d4b24fc0fcced256163a"
   },
   "conformance/analyzers/arkts_ast.py": {
-    "reason": "Handles action==2 laundered metrics in object literals, all Color.* / Color.rgb(a), balanced onKeyEvent params, ternary-safe colon split, and is_test_file guard (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines for inline waivers (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "432a1fc3bef7228452377276c46bd07942a40cb8945eb731767dff29bb68a9ad"
+    "sha256": "e701481ec39a50dde123884f92d14328619c9471797c5ab5a254831ee3fd2859"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Adds 64 SHA-256 K constants and 0x7fffffff/0xffffffff, language-aware strip_c_comments, targets.<platform>.sourcePaths loading, token-token arithmetic, u8/i8/u16/i16/i128/u128 suffixes, and multiline/template placeholders (Wave C, #3620).",
+    "reason": "Adds comment_only_lines() (incl. multiline block/XML continuation markers), hardens extract_allow_reason() to require real comment tokens outside quotes, and preserves single-quoted HTML attribute URLs (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "aaf047de5265f75529eebe8695e2e729fbb4faff76f803d60d293f84d09b2b2a"
+    "sha256": "46623cc8b5304683f6f5ef266d848ecaa3d50e5019fcee16055576847becf645"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Replaces bare 229 IME match with Key==229 check, reports all KeyDown handlers, and filters 0x hex via is_non_color_hex_literal (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines, restricts 0x hex checks to color contexts (no Win32 bitflag FPs), and evaluates IME 229 guards per handler body (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "df44f1a8c6dc1282f74148f5303b110e24ff96357858ef0aa87265105c4bbd0d"
+    "sha256": "6043d46892408e2c1ac1f31d88b584ffe4987d7db571034896a7573a07f6d878"
   },
   "conformance/analyzers/kotlin_ast.py": {
-    "reason": "Detects all named Color.* literals (excl. Transparent/Unspecified), balanced IconButton/Dock parens, word-boundary Composing, ==-safe named-arg split, and is_test_file guard (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines and handles expression-bodied @Composable fun ...Dock() = Row(...) { ... } in XPL-002 (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "b0aa1e06494b1240adb30f4639d9000578fa23cc07f389564b73c2ca9dabe2b6"
+    "sha256": "fff2ced2c5f2b8a7041d25fb18aa050cfc16beb888ff1ae0e50053e47a221b29"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Ignores non-layout consts like MAX_RETRIES in mod layout, expands destructive action regex, isolates nested fn scopes, and lowercases response checks (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines for inline waivers (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "d34df2d63c329a7737b74f43a0cc788490d2dd4fb03abe25b40a85fa05798a44"
+    "sha256": "880c1fa79f5e7865cd16342b6c368611829cba53df8f5c25e3ed8b608f72c0c3"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Masks strings once before chrome/HIG/layout checks, recognizes Commands/case .divider with span-indexed scope lookup, unifies width+height SWIFT-SHEET-FRAME (incl. closure params & NavigationStack unwrap), fixes multiline .glassEffect/TOK-004/SWIFT-ICON-BUTTON-HELP, scopes constants per type, optimizes brace lookup, and exempts flush stack spacing: 0 (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines, stops _PROP_DECL_RE from crossing newlines, checks unmasked hex in _check_fake_traffic_lights, blanks sibling .sheet/.popover closures for .glassEffect, and checks only top-level sheet root .frame(...) modifiers (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "dd6be516202e9360d7c9b33f49f86174fa13c4529be4a42788624d01486fd99a"
+    "sha256": "2d4bd22b399747d174dbdb1e714a7b920ed9fe20a6bb85da88eb5d0ff2b74746"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2250,24 +2250,24 @@
     "sha256": "250d06cfad3f0720654ac8734c504c330f6dd1a874ae277f96a7d99d94581dd9"
   },
   "conformance/analyzers/web_ast.py": {
-    "reason": "Uses balanced var() stripping, ignores transition/animation: none, quote-aware CSS comment/declaration splitting, top-level style={{}} splitting, visible-only focus halo check, !important user-select, JSX > safe tag scanning, exact aria-label match, function handleKeyDown + keyCode 229, real traffic-light line, and HTML/Vue/Svelte comments (Wave C, #3620).",
+    "reason": "Uses comment-only allow lines (keeping source_lines for Tailwind checks) and skips self-closing JSX <button ... /> tags when pairing </button> (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "a1f1911f693b2b3f404f0e88dfe102b705b527f683033ecc9c0703a2d6425a1d"
+    "sha256": "c1204c5a3079759565512ceed55038cb0fc9578266dde1fe8578eb0e18221267"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Tightens XAML_TOKEN_PREFIXES (removes bare DS), checks descendant WebView2 inside Window, emits XAML-PARSE-ERROR on malformed XML, and uses line-scoped has_allow_comment waivers (Wave C, #3620).",
+    "reason": "Uses XML comment-only lines for waivers (never attribute text) and checks every descendant <WebView2> independently (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "62d5da3378797faf31286e065df46eda13959929c98d8e9de1a47d64f4965821"
+    "sha256": "3a8d84c662966ce6b578a90d6598405cd69c02c667797e0907cb582fd6d946f8"
   },
   "conformance/asset_gate.py": {
-    "reason": "Supports BMP/DIB Windows .ico frames, ignores defs/clipPath/mask and transparent rects in svg_is_plated, skips hidden and notes translated .icon layers, and records tuple sdkVersion (Wave C, #3620).",
+    "reason": "Excludes hidden group/layer image names from _first_png fallback and checks standalone opacity / fill-opacity without matching stroke-opacity (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "280e2d3d7049d308cfe40bf26b5b1d79e284be2c53afd796786ce9613aef3bf3"
+    "sha256": "71710d87ed5d481e56d6d7f73e57708a2d0514a40d9bd116c78a4690894f4511"
   },
   "conformance/audit.py": {
-    "reason": "Unifies PLATFORM_EXTENSIONS with evaluate(audit-extensions) incl. js/mjs/cjs/vue/svelte, restricts inline faber-allow to WAIVABLE_INLINE_RULES outside string literals, honors faber.yaml sourcePaths, and removes silent author_family default (Wave C, #3620).",
+    "reason": "Emits structured JSON receipt with exit 2 instead of uncaught ValueError when --critique --json lacks author_family (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "4838e53a3561a0bd70e0ed9553a3cd78506905f5570fe48fa50dc5036a08c2f5"
+    "sha256": "331590787dd20db4d1764b15a3909246934373684536e42372cc4d44062aadcc"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",
@@ -2350,9 +2350,9 @@
     "sha256": "42faf2437e365653ff6fbd444cde790fd30dbc5829594f6f0ba1967b10fc0e55"
   },
   "conformance/core_adapter.py": {
-    "reason": "Resolves FABER_CONFORMANCE_BIN, core/target/{release,debug}, and ~/.local/bin prebuilt binaries directly; gates runtime cargo build behind FABER_ALLOW_RUNTIME_CARGO_BUILD=1 (Wave B, #3619).",
+    "reason": "Bumps wire protocol version to 19 matching core/conformance/src/main.rs so stale protocol-18 helpers cannot bypass Wave C policies (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "18f06025b2754990201924fff95346bd5aad57a9bfd222d5d1b01ca48580e7bd"
+    "sha256": "6cfff8c75c2b839a95ed5b32fc23cf094d45710fd65f8d9ba844605a3c043013"
   },
   "conformance/critique.py": {
     "reason": "Requires explicit author_family (no silent google default), returns UNMEASURED on empty panels even without require_critique, and disambiguates agy Claude vs Gemini by CLI args (Wave C, #3620).",
@@ -2440,9 +2440,9 @@
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
   },
   "conformance/semantic_tree.py": {
-    "reason": "Uses LCS SequenceMatcher diffing, deduplicates embedded children in parentRef reconstruction, preserves pressed/active/focused/level, and maps input[type] accurately (Wave C, #3620).",
+    "reason": "Preserves explicit semantic roles over input[type] inference and clones/indexes embedded children first so flat descendants attach to canonical retained nodes (Wave C R1, #3620).",
     "role": "adapter",
-    "sha256": "416b08c355b9fa829d2cbb2dedadfd228615d3c77a046c252da7a6f62da4b9b6"
+    "sha256": "dd6b725ca1a2d2f783ce3ba282f533f328993e9f38e735697a0e96a91aa53a57"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":18}}"#);
+        println!(r#"{{"protocol":19}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {

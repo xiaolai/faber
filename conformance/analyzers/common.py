@@ -631,7 +631,23 @@ def _consume_lang_string(source: str, start: int, language: Optional[str]) -> Op
                     return i + 1
                 i += 1
             return n
-        return None  # Do not treat apostrophes like `Don't` as string delimiters
+        # Preserve single-quoted HTML attribute values (e.g. `src='https://cdn.example.com/logo.png'`)
+        # without treating prose apostrophes like `Don't` as string delimiters.
+        if ch == "'":
+            j = start - 1
+            while j >= 0 and source[j] in " \t":
+                j -= 1
+            if j >= 0 and source[j] == "=":
+                i = start + 1
+                while i < n:
+                    if source[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    if source[i] == "'":
+                        return i + 1
+                    i += 1
+                return n
+        return None
 
     if lang == "rust":
         if ch in ("r", "b", "c"):
@@ -691,7 +707,7 @@ def strip_c_comments(
     elif lang == "swift":
         tok_re = re.compile(r'#+"""|#+"|"""|"|//|/\*')
     elif lang in ("html", "htm"):
-        tok_re = re.compile(r'"|//|/\*')
+        tok_re = re.compile(r'["\']|//|/\*')
     else:
         tok_re = _COMMENT_OR_STRING_TOKEN_RE
     out: List[str] = []
@@ -762,20 +778,118 @@ def strip_c_comments(
     return "".join(out)
 
 
+_ALLOW_COMMENT_PREFIX_RE = re.compile(r"(?:^|[\s;{}()\[\],])(?://|#|/\*|<!--)[^\n]*$")
+
+
+def _prefix_comment_continuation(comment_text: str, marker: str) -> str:
+    """Keep exact line count while marking multiline block/XML comment lines so line-scoped checks match."""
+    lines = comment_text.splitlines(keepends=True)
+    if len(lines) <= 1:
+        return comment_text
+    out = [lines[0]]
+    for ln in lines[1:]:
+        if "faber-allow:" in ln and not ln.lstrip().startswith((marker, "//", "#")):
+            out.append(f"{marker} {ln}")
+        else:
+            out.append(ln)
+    return "".join(out)
+
+
+def comment_only_lines(source: str, *, ext: str = "") -> List[str]:
+    """Return lines preserving ONLY real language comments (`//`, `/* ... */`, `<!-- ... -->`, `#`).
+
+    Everything outside comments (including string literals and XML attribute values) is blanked to
+    spaces while preserving exact line numbers, so `faber-allow:` inside string literals or XML
+    attributes can never suppress findings.
+    """
+    low_ext = ext.lower()
+    if low_ext in {".xaml", ".xml"}:
+        out: List[str] = []
+        pos = 0
+        for m in re.finditer(r"<!--[\s\S]*?-->", source):
+            gap = source[pos : m.start()]
+            out.append("".join("\n" if c == "\n" else " " for c in gap))
+            out.append(_prefix_comment_continuation(m.group(0), "<!--"))
+            pos = m.end()
+        tail = source[pos:]
+        out.append("".join("\n" if c == "\n" else " " for c in tail))
+        return "".join(out).splitlines()
+
+    lang_map = {
+        ".swift": "swift",
+        ".rs": "rust",
+        ".html": "html",
+        ".htm": "html",
+        ".vue": "html",
+        ".svelte": "html",
+        ".cs": "c_sharp",
+    }
+    lang = lang_map.get(low_ext)
+    out = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            nl = source.find("\n", i + 2)
+            end = n if nl == -1 else nl
+            out.append(source[i:end])
+            i = end
+            continue
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            close = source.find("*/", i + 2)
+            end = n if close == -1 else close + 2
+            out.append(_prefix_comment_continuation(source[i:end], "/*"))
+            i = end
+            continue
+        if ch == "<" and source.startswith("<!--", i):
+            close = source.find("-->", i + 4)
+            end = n if close == -1 else close + 3
+            out.append(_prefix_comment_continuation(source[i:end], "<!--"))
+            i = end
+            continue
+        if ch == "#" and low_ext in {".py", ".sh", ".yaml", ".yml"}:
+            nl = source.find("\n", i + 1)
+            end = n if nl == -1 else nl
+            out.append(source[i:end])
+            i = end
+            continue
+        if ch in ('"', "'", "`", "#", "r", "b", "c"):
+            lit_end = _consume_lang_string(source, i, lang)
+            if lit_end is not None and lit_end > i:
+                out.append("".join("\n" if c == "\n" else " " for c in source[i:lit_end]))
+                i = lit_end
+                continue
+        out.append("\n" if ch == "\n" else " ")
+        i += 1
+    return "".join(out).splitlines()
+
+
 def extract_allow_reason(
     raw_lines: Sequence[str],
     line_no: int,
     tag: str,
     aliases: Sequence[str] = (),
 ) -> Optional[str]:
-    """Return justification reason if `faber-allow: <tag>` (or alias) appears on `line_no` or the preceding line."""
+    """Return justification reason if `faber-allow: <tag>` (or alias) appears inside a real comment on `line_no` or the preceding line."""
     candidates = [tag, *aliases]
     for idx in (line_no - 1, line_no - 2):
         if 0 <= idx < len(raw_lines):
             line = raw_lines[idx]
+            if "faber-allow:" not in line:
+                continue
             for cand in candidates:
                 m = re.search(rf"faber-allow:\s*{re.escape(cand)}(?=$|[\s*/>\-])(.*)$", line)
-                if m and evaluate("source-waiver", idx == line_no - 1, idx == line_no - 2, cand != tag):
+                if not m:
+                    continue
+                # Verify the waiver sits inside an actual comment token, never inside a quoted string/attribute.
+                prefix = line[: m.start()]
+                if not _ALLOW_COMMENT_PREFIX_RE.search(prefix):
+                    continue
+                # Also reject naive single-line quoted wrappers like `let s = "// faber-allow: ..."`
+                if prefix.count('"') % 2 == 1 or prefix.count("`") % 2 == 1:
+                    continue
+                if evaluate("source-waiver", idx == line_no - 1, idx == line_no - 2, cand != tag):
                     tail = m.group(1).strip()
                     tail = re.sub(r"(?:\*/|-->)\s*$", "", tail).strip()
                     return tail or "explicit faber-allow comment"

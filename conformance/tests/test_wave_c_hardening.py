@@ -567,3 +567,187 @@ def test_detectors_and_asset_gate_wave_c(tmp_path: Path) -> None:
     checks = []
     asset_gate._audit_icon_bundle(icon_json, checks, "macos", "APPLE-DOCK-INK")
     assert checks and "non-zero translation" in checks[0]["detail"]
+
+
+def test_codex_r1_all_24_regressions(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    # P0 #1: protocol bumped to 19
+    assert core_adapter._PROTOCOL == 19
+
+    # P0 #2: string literals can NEVER satisfy has_allow_comment or suppress analyzer findings
+    assert common.has_allow_comment(['let s = "// faber-allow: TOK-001 fake"'], 1, "TOK-001") is False
+    tsx_str_bypass = 'const s = "// faber-allow: TOK-003";\nconst v = <hr />;\n'
+    assert any(f.rule_id == "TOK-003" for f in web_ast.analyze_ts_html(Path("Bypass.tsx"), tsx_str_bypass))
+    # Multiline block comment waiver still works
+    ml_lines = common.comment_only_lines("/*\n  faber-allow: TOK-003 intentional\n*/\n<hr />\n", ext=".tsx")
+    assert common.has_allow_comment(ml_lines, 3, "TOK-003") is True
+    # Note: line 3 is `*/`, line 2 has `faber-allow: TOK-003`, line 4 is `<hr />` -> check line 2..3
+    ml_lines2 = common.comment_only_lines("/*\n  faber-allow: TOK-003 intentional */\n<hr />\n", ext=".tsx")
+    assert common.has_allow_comment(ml_lines2, 3, "TOK-003") is True
+
+    # P0 #3: XAML attribute text cannot waive WebView2; waived 1st WebView2 cannot hide unwaived 2nd
+    xaml_attr_waive = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">'
+        '<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>'
+        '<Grid><TextBlock Text="faber-allow: sidecar-webview docs"/><WebView2/></Grid>'
+        "</Window>"
+    )
+    assert any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("W1.xaml"), xaml_attr_waive))
+    xaml_two_wv = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        '<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n'
+        '<Grid>\n'
+        '<!-- faber-allow: sidecar-webview preview pane -->\n'
+        '<WebView2/>\n'
+        '<WebView2/>\n'
+        '</Grid>\n'
+        '</Window>\n'
+    )
+    wv_hits = [f for f in xaml_ast.analyze_xaml(Path("W2.xaml"), xaml_two_wv) if f.rule_id == "SDK-004"]
+    assert len(wv_hits) == 1 and wv_hits[0].line == 6
+
+    # P1 #7: masked string initializer must not swallow next line's `let gap: CGFloat = 12`
+    swift_next_line = (
+        "import SwiftUI\n"
+        "struct NextLine: View {\n"
+        '    let title = "Profile"\n'
+        "    let gap: CGFloat = 12\n"
+        "    var body: some View { Text(title).padding(gap) }\n"
+        "}\n"
+    )
+    f_nl = swift_ast.analyze_swift(Path("NextLine.swift"), swift_next_line, platform="macos")
+    assert any(f.rule_id == "TOK-001" and "gap" in f.snippet for f in f_nl)
+
+    # P1 #8: quoted hex traffic lights inside Color(hex:) still trigger SDK-001
+    swift_quoted_lights = (
+        "import SwiftUI\n"
+        "struct Dots: View {\n"
+        "    var body: some View {\n"
+        "        HStack {\n"
+        '            Circle().fill(Color(hex: "#FF5F56"))\n'
+        '            Circle().fill(Color(hex: "#FFBD2E"))\n'
+        '            Circle().fill(Color(hex: "#27C93F"))\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert any(f.rule_id == "SDK-001" for f in swift_ast.analyze_swift(Path("Dots.swift"), swift_quoted_lights, platform="macos"))
+
+    # P1 #9: sibling .sheet closure .glassEffect() must NOT trigger nested SDK-003
+    swift_sheet_glass = (
+        "import SwiftUI\n"
+        "struct SheetGlass: View {\n"
+        "    @State var show = false\n"
+        "    var body: some View {\n"
+        '        VStack { Text("Hello").glassEffect() }\n'
+        "            .sheet(isPresented: $show) {\n"
+        '                Text("Other").glassEffect().frame(minWidth: 300, idealWidth: 400, minHeight: 200, idealHeight: 300)\n'
+        "            }\n"
+        "    }\n"
+        "}\n"
+    )
+    f_sg = swift_ast.analyze_swift(Path("SheetGlass.swift"), swift_sheet_glass, platform="macos")
+    assert not any(f.rule_id == "SDK-003" and ".glassEffect" in f.message for f in f_sg)
+
+    # P1 #10: sheet root with frame only inside nested .toolbar closure still flagged
+    swift_toolbar_frame = (
+        "import SwiftUI\n"
+        "struct ToolbarFrameSheet: View {\n"
+        "    @State var show = false\n"
+        "    var body: some View {\n"
+        '        Text("Host")\n'
+        "            .sheet(isPresented: $show) {\n"
+        "                VStack { ScrollView { Text(\"Body\") } }\n"
+        '                    .toolbar { Button("Save") {}.frame(width: 80, height: 24) }\n'
+        "            }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert any(f.rule_id == "SWIFT-SHEET-FRAME" for f in swift_ast.analyze_swift(Path("ToolbarFrameSheet.swift"), swift_toolbar_frame, platform="macos"))
+
+    # P1 #11: HTML single-quoted URL preserved while apostrophe doesn't swallow comment
+    html_url = "<img src='https://cdn.example.com/logo.png' alt='logo'>\n"
+    assert "https://cdn.example.com/logo.png" in common.strip_c_comments(html_url, language="html")
+    assert "drop" not in common.strip_c_comments("<p>Don't break</p> // drop\n<div/>", language="html")
+
+    # P1 #12: self-closing JSX <button ... /> never steals sibling's <svg />
+    jsx_self_close = '<button aria-label="Go" />\n<span><svg /></span></button>\n'
+    assert not any(f.rule_id == "TOK-004" for f in web_ast.analyze_ts_html(Path("SelfClose.tsx"), jsx_self_close))
+
+    # P1 #13: CaptureService.cs Win32 bitflags produce 0 windows.color.semantic findings
+    cap_cs = REPO_ROOT / "tools/faber-win-agent/CaptureService.cs"
+    cap_res = audit.run_unified_audit(target_path=cap_cs, platform="windows", static=True)
+    assert not any(f["ruleId"] == "windows.color.semantic" for f in cap_res["findings"])
+
+    # P1 #14: C# IME guard is per-handler (guarded OnKeyDown does NOT excuse unguarded OnPreviewKeyDown)
+    cs_mixed = (
+        "class View {\n"
+        "  void OnKeyDown(object s, KeyRoutedEventArgs e) { if (e.Key == (VirtualKey)229) return; }\n"
+        "  void OnPreviewKeyDown(object s, KeyRoutedEventArgs e) { Submit(); }\n"
+        "}\n"
+    )
+    cs_ime = [f for f in csharp_ast.analyze_csharp(Path("Mixed.cs"), cs_mixed) if f.rule_id == "STA-001"]
+    assert len(cs_ime) == 1 and cs_ime[0].snippet == "OnPreviewKeyDown"
+
+    # P1 #15: expression-bodied Kotlin @Composable fun ChatDock() = Row(Modifier.imePadding().navigationBarsPadding()) { ... }
+    kt_expr = (
+        "@Composable\n"
+        "fun ChatDock() = Row(Modifier.imePadding().navigationBarsPadding()) {\n"
+        '    Text("Send")\n'
+        "}\n"
+    )
+    assert not any(f.rule_id == "XPL-002" for f in kotlin_ast.analyze_kotlin(Path("Dock.kt"), kt_expr))
+
+    # P1 #16: audit.py --critique --json without author-family emits structured JSON receipt with exit 2 (no traceback)
+    env_clean = {k: v for k, v in __import__("os").environ.items() if k != "FABER_AUTHOR_FAMILY"}
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "conformance/audit.py"), "--target", str(tmp_path), "--platform", "macos", "--critique", "--json"],
+        capture_output=True,
+        text=True,
+        env=env_clean,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "Traceback" not in proc.stderr
+    err_json = json.loads(proc.stdout)
+    assert err_json["exitCode"] == 2 and "author_family" in err_json["reason"]
+
+    # P1 #17: hidden group/layer image-name excluded from _first_png fallback
+    hidden_bundle = tmp_path / "HiddenOnly.icon"
+    (hidden_bundle / "Assets").mkdir(parents=True)
+    secret = Image.new("RGBA", (64, 64), (0, 0, 0, 255))
+    secret.save(hidden_bundle / "Assets" / "secret_hidden.png")
+    hidden_json = hidden_bundle / "icon.json"
+    hidden_json.write_text(
+        json.dumps({"groups": [{"name": "Hidden", "hidden": True, "layers": [{"image-name": "secret_hidden.png"}]}]}),
+        encoding="utf-8",
+    )
+    hidden_checks = []
+    asset_gate._audit_icon_bundle(hidden_json, hidden_checks, "macos", "APPLE-DOCK-INK")
+    assert hidden_checks and hidden_checks[0]["status"] == "FAIL"
+    assert "no visible foreground" in hidden_checks[0]["detail"]
+
+    # P1 #18: flat Save button with parentRef attaches to canonical retained embedded row
+    row_embedded = {"ref": "row-1", "role": "row", "name": "Row 1", "children": []}
+    panel_node = {"ref": "panel-1", "role": "group", "children": [row_embedded]}
+    row_dup = {"ref": "row-1", "parentRef": "panel-1", "role": "row", "name": "Row 1"}
+    save_btn = {"ref": "btn-save", "parentRef": "row-1", "role": "button", "name": "Save"}
+    tree = semantic_tree.normalize_semantic_tree([panel_node, row_dup, save_btn], platform="macos")
+    rows = tree["children"][0]["children"]
+    assert len(rows) == 1
+    assert [c["name"] for c in rows[0]["children"]] == ["Save"]
+
+    # P1 #19: explicit role="switch" preserved on <input type="checkbox">
+    sw_doc = semantic_tree.normalize_semantic_tree(
+        [{"tag": "input", "type": "checkbox", "role": "switch", "name": "Dark Mode"}],
+        platform="web",
+    )
+    assert sw_doc["children"][0]["role"] == "switch"
+
+    # P1 #20: svg_is_plated ignores fill-opacity="0" and opacity="0", NOT stroke-opacity="0"
+    assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill-opacity="0"/></svg>') is False
+    assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" opacity="0"/></svg>') is False
+    assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#123456" stroke-opacity="0"/></svg>') is True
+

@@ -206,12 +206,19 @@ def svg_is_plated(text: str) -> bool:
         canvas = float(sized.group(1)) if sized else 100.0
     for match in re.finditer(r"<rect\b([^>]*)>", visible_svg, re.IGNORECASE):
         attrs = match.group(1)
-        # Skip transparent/unfilled rects (`fill="none"`, `fill-opacity="0"`, `opacity="0"`).
-        fill_m = re.search(r'\bfill=["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+        # Skip transparent/unfilled rects (`fill="none"`, `fill-opacity="0"`, standalone `opacity="0"` — never `stroke-opacity`).
+        fill_m = re.search(r'(?<![A-Za-z0-9_-])fill=["\']([^"\']+)["\']', attrs, re.IGNORECASE)
         if fill_m and fill_m.group(1).strip().lower() in ("none", "transparent"):
             continue
-        op_m = re.search(r'\b(?:fill-)?opacity=["\']([\d.]+)["\']', attrs, re.IGNORECASE)
-        if op_m and float(op_m.group(1)) == 0.0:
+        is_transparent_rect = False
+        for op_m in re.finditer(r'(?<![A-Za-z0-9_-])(?:fill-opacity|opacity)=["\']([\d.]+)["\']', attrs, re.IGNORECASE):
+            try:
+                if float(op_m.group(1)) == 0.0:
+                    is_transparent_rect = True
+                    break
+            except ValueError:
+                continue
+        if is_transparent_rect:
             continue
 
         def number(name: str) -> float:
@@ -775,8 +782,7 @@ def _resolve_icon_bundle_foreground(
     for group in groups:
         if not isinstance(group, dict):
             continue
-        if group.get("hidden") is True:
-            continue
+        group_hidden = group.get("hidden") is True
         group_name = str(group.get("name", ""))
         group_is_bg = _is_background_name(group_name)
         layers = group.get("layers")
@@ -785,12 +791,13 @@ def _resolve_icon_bundle_foreground(
         for layer in layers:
             if not isinstance(layer, dict):
                 continue
-            if layer.get("hidden") is True:
-                continue
-            layer_name = str(layer.get("name", ""))
             image_name = layer.get("image-name")
             if not isinstance(image_name, str) or not image_name.strip():
                 continue
+            if group_hidden or layer.get("hidden") is True:
+                excluded_bg_names.add(Path(image_name).name.lower())
+                continue
+            layer_name = str(layer.get("name", ""))
             kind = evaluate("asset-layer", bool(group_is_bg), bool(_is_background_name(layer_name)),
                             bool(_is_background_name(image_name)), "bezel" in image_name.lower())
             if kind == 1:
