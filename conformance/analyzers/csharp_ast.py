@@ -54,7 +54,7 @@ IME_GUARD_RE = re.compile(
 
 
 IME_KEY_HANDLER_RE = re.compile(
-    r"\b(?:OnKeyDown|OnPreviewKeyDown|Composer_KeyDown|Input_KeyDown|KeyDown\s*\+=)\b"
+    r"(?<![.\w])(?:OnKeyDown|OnPreviewKeyDown|Composer_KeyDown|Input_KeyDown)\b|\bKeyDown\s*\+="
 )
 
 CSHARP_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.")

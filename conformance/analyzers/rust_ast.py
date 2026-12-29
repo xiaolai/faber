@@ -131,7 +131,7 @@ _LAYOUT_CONST_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _NON_LAYOUT_CONST_NAME_RE = re.compile(
-    r"(?:RETR|TIMEOUT|PORT|VERSION|LIMIT|COUNT|CAPACITY|TTL|BUFFER|BACKOFF|DELAY_MS|MAX_ATTEMPTS|MAGIC)",
+    r"(?:RETR|TIMEOUT|(?:^|_)PORT(?:$|_)|VERSION|LIMIT|COUNT|CAPACITY|TTL|BUFFER|BACKOFF|DELAY_MS|MAX_ATTEMPTS|MAGIC)",
     re.IGNORECASE,
 )
 
@@ -376,7 +376,7 @@ def _mask_literals(
     *,
     extra_token_prefixes: Sequence[str] = (),
 ) -> str:
-    raw = source.splitlines()
+    raw = comment_only_lines(source, ext=path.suffix or ".rs") if "faber-allow:" in source else []
 
     def mask(match: re.Match) -> str:
         value = match["raw"] if match["raw"] is not None else match["text"]

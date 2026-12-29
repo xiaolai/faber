@@ -141,7 +141,28 @@ def analyze_xaml(
         return findings
 
     exempt_tok002 = is_token_definition_file(path, source)
+    source_lines = source.splitlines()
     raw_lines = comment_only_lines(source, ext=path.suffix or ".xaml")
+
+    def _has_xaml_allow(line_no: int, tag: str) -> bool:
+        # Trailing inline comment on line L applies ONLY to line L, never line L+1.
+        # Only a standalone preceding comment line (no XML element text on L-1) applies to line L.
+        if has_allow_comment(raw_lines, line_no, tag, allow_prev_line=False):
+            return True
+        prev_idx = line_no - 2
+        if 0 <= prev_idx < len(source_lines):
+            prev_non_comment = re.sub(r"<!--[\s\S]*?-->", "", source_lines[prev_idx]).strip()
+            # Also reject lines carrying an opening element tag before an unclosed multiline comment.
+            if prev_non_comment == "" or (
+                "<!--" in source_lines[prev_idx]
+                and source_lines[prev_idx].split("<!--", 1)[0].strip() == ""
+                and "-->" not in source_lines[prev_idx]
+            ):
+                if "<!--" in source_lines[prev_idx] and source_lines[prev_idx].split("<!--", 1)[0].strip() != "":
+                    return False
+                if has_allow_comment(raw_lines, line_no - 1, tag, allow_prev_line=False):
+                    return True
+        return False
 
     try:
         root, elem_loc, raw_bytes = _parse_xaml_with_lines(source)
@@ -157,6 +178,45 @@ def analyze_xaml(
         )
         return findings
 
+    parent_map = {child: parent for parent in root.iter() for child in parent}
+
+    def _is_in_secondary_pane(node: ET.Element) -> bool:
+        cur: ET.Element | None = node
+        chain: List[ET.Element] = []
+        while cur is not None:
+            chain.append(cur)
+            cur = parent_map.get(cur)
+        for idx, anc in enumerate(chain):
+            atag = _local_tag(anc.tag)
+            if atag == "SplitView.Pane":
+                split_parent = parent_map.get(anc)
+                if split_parent is not None and _local_tag(split_parent.tag) == "SplitView":
+                    has_native_content = any(
+                        _local_tag(ch.tag) == "SplitView.Content"
+                        and not any(_local_tag(d.tag) == "WebView2" for d in ch.iter())
+                        for ch in split_parent
+                    )
+                    if has_native_content:
+                        return True
+            if atag == "NavigationView":
+                has_nav_chrome = any(
+                    _local_tag(d.tag) in {"NavigationView.MenuItems", "NavigationViewItem"}
+                    for d in anc.iter()
+                )
+                # Direct sole child `<NavigationView><WebView2/></NavigationView>` is still primary surface;
+                # allow only when nested inside a secondary pane alongside native sibling controls.
+                if has_nav_chrome and idx >= 2:
+                    container = chain[idx - 1]
+                    direct_children = [ch for ch in container]
+                    has_native_sibling = any(
+                        _local_tag(ch.tag) != "WebView2"
+                        and not any(_local_tag(d.tag) == "WebView2" for d in ch.iter())
+                        for ch in direct_children
+                    )
+                    if has_native_sibling:
+                        return True
+        return False
+
     root_line, _ = elem_loc.get(id(root), (1, 0))
     root_tag = _local_tag(root.tag)
     if root_tag == "Window":
@@ -167,7 +227,7 @@ def analyze_xaml(
         window = evaluate(
             "xaml-window",
             has_native_backdrop,
-            has_allow_comment(raw_lines, root_line, "custom-backdrop"),
+            _has_xaml_allow(root_line, "custom-backdrop"),
             False,
             False,
         )
@@ -181,21 +241,23 @@ def analyze_xaml(
                     snippet="<Window>",
                 )
             )
-        # Reject every unwaived descendant <WebView2> inside <Window> (never let a waived first hide a second).
+        # Reject every unwaived primary-surface <WebView2> inside <Window>
+        # (allow secondary panes like SplitView.Pane alongside native SplitView.Content or NavigationView chrome).
         for wv_node in root.iter():
             if _local_tag(wv_node.tag) != "WebView2":
                 continue
             wv_line = elem_loc.get(id(wv_node), (root_line, 0))[0]
-            if not has_allow_comment(raw_lines, wv_line, "sidecar-webview"):
-                findings.append(
-                    make_finding(
-                        "SDK-004",
-                        "<WebView2> cannot be used inside a <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
-                        path=file_str,
-                        line=wv_line,
-                        snippet="<WebView2>",
-                    )
+            if _is_in_secondary_pane(wv_node) or _has_xaml_allow(wv_line, "sidecar-webview"):
+                continue
+            findings.append(
+                make_finding(
+                    "SDK-004",
+                    "<WebView2> cannot be used inside a <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
+                    path=file_str,
+                    line=wv_line,
+                    snippet="<WebView2>",
                 )
+            )
 
     for elem in root.iter():
         tag = _local_tag(elem.tag)
@@ -203,7 +265,7 @@ def analyze_xaml(
 
         # TOK-002: Raw <Color>#RRGGBB</Color> outside generated token dictionaries
         color, separator = evaluate("xaml-tag", quote(tag), bool(HEX_COLOR_RE.search((elem.text or "").strip())),
-                                    exempt_tok002, has_allow_comment(raw_lines, elem_line, "semantic-separator"))
+                                    exempt_tok002, _has_xaml_allow(elem_line, "semantic-separator"))
         if color:
             findings.append(
                 make_finding(

@@ -676,27 +676,33 @@ def _consume_lang_string(source: str, start: int, language: Optional[str]) -> Op
         end = source.find('"""', start + 3)
         return n if end == -1 else end + 3
     if ch in ('"', "'", "`"):
+        stop_at_newline = ch in ("'", '"') and lang in {"js", "ts", "tsx", "jsx", "mjs", "cjs"}
         i = start + 1
         while i < n:
-            q_pos = source.find(ch, i)
-            bs_pos = source.find("\\", i)
-            if q_pos == -1:
-                return n
-            if bs_pos != -1 and bs_pos < q_pos:
-                i = bs_pos + 2
+            c = source[i]
+            if c == "\\" and i + 1 < n:
+                i += 2
                 continue
-            return q_pos + 1
-        return n
+            if stop_at_newline and c == "\n":
+                # In JS/TS/JSX/TSX, single/double-quoted strings cannot span raw newlines;
+                # stop so prose apostrophes like `<p>Don't panic</p>` never swallow later comments.
+                return None
+            if c == ch:
+                return i + 1
+            i += 1
+        return None if stop_at_newline else n
     return None
 
 
-def strip_c_comments(
+_HTML_SCRIPT_BLOCK_RE = re.compile(r"(<script\b[^>]*>)([\s\S]*?)(</script\s*>)", re.IGNORECASE)
+
+
+def _strip_c_comments_single_lang(
     source: str,
     *,
     nested_block: bool = False,
     language: Optional[str] = None,
 ) -> str:
-    """Strip // and /* ... */ comments while preserving exact newlines and language-aware string literals."""
     if "//" not in source and "/*" not in source:
         return source
     lang = (language or "").lower().strip()
@@ -729,7 +735,6 @@ def strip_c_comments(
                 break
             pos = nl
         elif tok == "/*":
-            # Block comment /* ... */
             depth = 1
             i = start + 2
             if nested_block:
@@ -778,6 +783,32 @@ def strip_c_comments(
     return "".join(out)
 
 
+def strip_c_comments(
+    source: str,
+    *,
+    nested_block: bool = False,
+    language: Optional[str] = None,
+) -> str:
+    """Strip // and /* ... */ comments while preserving exact newlines and language-aware string literals."""
+    if "//" not in source and "/*" not in source:
+        return source
+    lang = (language or "").lower().strip()
+    if lang in ("html", "htm", "vue", "svelte") and "<script" in source.lower():
+        out: List[str] = []
+        pos = 0
+        for sm in _HTML_SCRIPT_BLOCK_RE.finditer(source):
+            if sm.start() > pos:
+                out.append(_strip_c_comments_single_lang(source[pos : sm.start()], nested_block=nested_block, language="html"))
+            out.append(sm.group(1))
+            out.append(_strip_c_comments_single_lang(sm.group(2), nested_block=nested_block, language="js"))
+            out.append(sm.group(3))
+            pos = sm.end()
+        if pos < len(source):
+            out.append(_strip_c_comments_single_lang(source[pos:], nested_block=nested_block, language="html"))
+        return "".join(out)
+    return _strip_c_comments_single_lang(source, nested_block=nested_block, language=language)
+
+
 _ALLOW_COMMENT_PREFIX_RE = re.compile(r"(?:^|[\s;{}()\[\],])(?://|#|/\*|<!--)[^\n]*$")
 
 
@@ -792,6 +823,47 @@ def _prefix_comment_continuation(comment_text: str, marker: str) -> str:
             out.append(f"{marker} {ln}")
         else:
             out.append(ln)
+    return "".join(out)
+
+
+def _comment_only_segment(source: str, *, lang: Optional[str], allow_hash: bool = False) -> str:
+    out: List[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            nl = source.find("\n", i + 2)
+            end = n if nl == -1 else nl
+            out.append(source[i:end])
+            i = end
+            continue
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            close = source.find("*/", i + 2)
+            end = n if close == -1 else close + 2
+            out.append(_prefix_comment_continuation(source[i:end], "/*"))
+            i = end
+            continue
+        if ch == "<" and source.startswith("<!--", i):
+            close = source.find("-->", i + 4)
+            end = n if close == -1 else close + 3
+            out.append(_prefix_comment_continuation(source[i:end], "<!--"))
+            i = end
+            continue
+        if allow_hash and ch == "#":
+            nl = source.find("\n", i + 1)
+            end = n if nl == -1 else nl
+            out.append(source[i:end])
+            i = end
+            continue
+        if ch in ('"', "'", "`", "#", "r", "b", "c"):
+            lit_end = _consume_lang_string(source, i, lang)
+            if lit_end is not None and lit_end > i:
+                out.append("".join("\n" if c == "\n" else " " for c in source[i:lit_end]))
+                i = lit_end
+                continue
+        out.append("\n" if ch == "\n" else " ")
+        i += 1
     return "".join(out)
 
 
@@ -815,6 +887,20 @@ def comment_only_lines(source: str, *, ext: str = "") -> List[str]:
         out.append("".join("\n" if c == "\n" else " " for c in tail))
         return "".join(out).splitlines()
 
+    if low_ext in {".html", ".htm", ".vue", ".svelte"} and "<script" in source.lower():
+        parts: List[str] = []
+        pos = 0
+        for sm in _HTML_SCRIPT_BLOCK_RE.finditer(source):
+            if sm.start() > pos:
+                parts.append(_comment_only_segment(source[pos : sm.start()], lang="html"))
+            parts.append("".join("\n" if c == "\n" else " " for c in sm.group(1)))
+            parts.append(_comment_only_segment(sm.group(2), lang="js"))
+            parts.append("".join("\n" if c == "\n" else " " for c in sm.group(3)))
+            pos = sm.end()
+        if pos < len(source):
+            parts.append(_comment_only_segment(source[pos:], lang="html"))
+        return "".join(parts).splitlines()
+
     lang_map = {
         ".swift": "swift",
         ".rs": "rust",
@@ -823,46 +909,16 @@ def comment_only_lines(source: str, *, ext: str = "") -> List[str]:
         ".vue": "html",
         ".svelte": "html",
         ".cs": "c_sharp",
+        ".js": "js",
+        ".mjs": "js",
+        ".cjs": "js",
+        ".ts": "ts",
+        ".tsx": "tsx",
+        ".jsx": "jsx",
     }
     lang = lang_map.get(low_ext)
-    out = []
-    i = 0
-    n = len(source)
-    while i < n:
-        ch = source[i]
-        if ch == "/" and i + 1 < n and source[i + 1] == "/":
-            nl = source.find("\n", i + 2)
-            end = n if nl == -1 else nl
-            out.append(source[i:end])
-            i = end
-            continue
-        if ch == "/" and i + 1 < n and source[i + 1] == "*":
-            close = source.find("*/", i + 2)
-            end = n if close == -1 else close + 2
-            out.append(_prefix_comment_continuation(source[i:end], "/*"))
-            i = end
-            continue
-        if ch == "<" and source.startswith("<!--", i):
-            close = source.find("-->", i + 4)
-            end = n if close == -1 else close + 3
-            out.append(_prefix_comment_continuation(source[i:end], "<!--"))
-            i = end
-            continue
-        if ch == "#" and low_ext in {".py", ".sh", ".yaml", ".yml"}:
-            nl = source.find("\n", i + 1)
-            end = n if nl == -1 else nl
-            out.append(source[i:end])
-            i = end
-            continue
-        if ch in ('"', "'", "`", "#", "r", "b", "c"):
-            lit_end = _consume_lang_string(source, i, lang)
-            if lit_end is not None and lit_end > i:
-                out.append("".join("\n" if c == "\n" else " " for c in source[i:lit_end]))
-                i = lit_end
-                continue
-        out.append("\n" if ch == "\n" else " ")
-        i += 1
-    return "".join(out).splitlines()
+    allow_hash = low_ext in {".py", ".sh", ".yaml", ".yml"}
+    return _comment_only_segment(source, lang=lang, allow_hash=allow_hash).splitlines()
 
 
 def extract_allow_reason(
@@ -870,10 +926,13 @@ def extract_allow_reason(
     line_no: int,
     tag: str,
     aliases: Sequence[str] = (),
+    *,
+    allow_prev_line: bool = True,
 ) -> Optional[str]:
     """Return justification reason if `faber-allow: <tag>` (or alias) appears inside a real comment on `line_no` or the preceding line."""
     candidates = [tag, *aliases]
-    for idx in (line_no - 1, line_no - 2):
+    indices = (line_no - 1, line_no - 2) if allow_prev_line else (line_no - 1,)
+    for idx in indices:
         if 0 <= idx < len(raw_lines):
             line = raw_lines[idx]
             if "faber-allow:" not in line:
@@ -901,9 +960,11 @@ def has_allow_comment(
     line_no: int,
     tag: str,
     aliases: Sequence[str] = (),
+    *,
+    allow_prev_line: bool = True,
 ) -> bool:
-    """Check if `faber-allow: <tag>` appears on `line_no` or the immediately preceding line."""
-    return extract_allow_reason(raw_lines, line_no, tag, aliases=aliases) is not None
+    """Check if `faber-allow: <tag>` appears inside a real comment on `line_no` or (optionally) the immediately preceding line."""
+    return extract_allow_reason(raw_lines, line_no, tag, aliases=aliases, allow_prev_line=allow_prev_line) is not None
 
 
 def line_at_offset(text: str, offset: int) -> int:

@@ -676,8 +676,8 @@ def test_codex_r1_all_24_regressions(tmp_path: Path) -> None:
     assert "https://cdn.example.com/logo.png" in common.strip_c_comments(html_url, language="html")
     assert "drop" not in common.strip_c_comments("<p>Don't break</p> // drop\n<div/>", language="html")
 
-    # P1 #12: self-closing JSX <button ... /> never steals sibling's <svg />
-    jsx_self_close = '<button aria-label="Go" />\n<span><svg /></span></button>\n'
+    # P1 #12: self-closing JSX <button /> never steals sibling's <svg />
+    jsx_self_close = "<button />\n<span><svg /></span></button>\n"
     assert not any(f.rule_id == "TOK-004" for f in web_ast.analyze_ts_html(Path("SelfClose.tsx"), jsx_self_close))
 
     # P1 #13: CaptureService.cs Win32 bitflags produce 0 windows.color.semantic findings
@@ -703,6 +703,14 @@ def test_codex_r1_all_24_regressions(tmp_path: Path) -> None:
         "}\n"
     )
     assert not any(f.rule_id == "XPL-002" for f in kotlin_ast.analyze_kotlin(Path("Dock.kt"), kt_expr))
+    # Negative control: unpadded expression-bodied Kotlin dock MUST emit XPL-002
+    kt_expr_unpadded = (
+        "@Composable\n"
+        "fun ChatDock() = Row {\n"
+        '    Text("Send")\n'
+        "}\n"
+    )
+    assert any(f.rule_id == "XPL-002" for f in kotlin_ast.analyze_kotlin(Path("DockUnpadded.kt"), kt_expr_unpadded))
 
     # P1 #16: audit.py --critique --json without author-family emits structured JSON receipt with exit 2 (no traceback)
     env_clean = {k: v for k, v in __import__("os").environ.items() if k != "FABER_AUTHOR_FAMILY"}
@@ -754,4 +762,221 @@ def test_codex_r1_all_24_regressions(tmp_path: Path) -> None:
     assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill-opacity="0"/></svg>') is False
     assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" opacity="0"/></svg>') is False
     assert asset_gate.svg_is_plated('<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#123456" stroke-opacity="0"/></svg>') is True
+
+
+def test_wave_c_codex_r2_fixes() -> None:
+    # R2 #1: Swift multiline numeric initializer folds while masked string initializer cannot cross newline
+    swift_multiline_num = (
+        "import SwiftUI\n"
+        "struct MultiLine: View {\n"
+        "    let gap =\n"
+        "        14\n"
+        "    var body: some View { Text(\"Hi\").padding(gap) }\n"
+        "}\n"
+    )
+    f_ml = swift_ast.analyze_swift(Path("MultiLine.swift"), swift_multiline_num, platform="macos")
+    assert any(f.rule_id == "TOK-001" and "gap" in f.snippet for f in f_ml)
+
+    swift_masked_str = (
+        "import SwiftUI\n"
+        "struct MaskedStr: View {\n"
+        '    let title = "     "\n'
+        "    let gap = 12\n"
+        "    var body: some View { Text(title).padding(gap) }\n"
+        "}\n"
+    )
+    f_ms = swift_ast.analyze_swift(Path("MaskedStr.swift"), swift_masked_str, platform="macos")
+    assert any(f.rule_id == "TOK-001" and "gap" in f.snippet for f in f_ms)
+
+    # R2 #2: Swift fake traffic lights ignore symbolic colors inside string literals, keep hex literal checks
+    swift_id_strings = (
+        "import SwiftUI\n"
+        "struct StatusDots: View {\n"
+        "    var body: some View {\n"
+        "        HStack {\n"
+        '            Circle().accessibilityIdentifier("status.red")\n'
+        '            Circle().accessibilityIdentifier("status.yellow")\n'
+        '            Circle().accessibilityIdentifier("status.green")\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert not any(f.rule_id == "SDK-001" for f in swift_ast.analyze_swift(Path("StatusDots.swift"), swift_id_strings, platform="macos"))
+
+    swift_hex_lights = (
+        "import SwiftUI\n"
+        "struct HexDots: View {\n"
+        "    var body: some View {\n"
+        "        HStack {\n"
+        '            Circle().fill(Color(hex: "#FF5F56"))\n'
+        '            Circle().fill(Color(hex: "#FFBD2E"))\n'
+        '            Circle().fill(Color(hex: "#27C93F"))\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert any(f.rule_id == "SDK-001" for f in swift_ast.analyze_swift(Path("HexDots.swift"), swift_hex_lights, platform="macos"))
+
+    # R2 #3: HTML/Vue/Svelte <script> scanned in JS mode (no fake waiver in strings, no // URL truncation)
+    html_script_bypass = "<script>console.log('// faber-allow: TOK-003');</script>\n<hr />\n"
+    c_lines = common.comment_only_lines(html_script_bypass, ext=".html")
+    assert common.has_allow_comment(c_lines, 2, "TOK-003") is False
+    assert any(f.rule_id == "TOK-003" for f in web_ast.analyze_ts_html(Path("Bypass.html"), html_script_bypass))
+    assert any(f.rule_id == "TOK-003" for f in web_ast.analyze_ts_html(Path("Bypass.vue"), html_script_bypass))
+    assert any(f.rule_id == "TOK-003" for f in web_ast.analyze_ts_html(Path("Bypass.svelte"), html_script_bypass))
+
+    html_script_url = "<script>fetch('https://cdn.example.com/a')</script>\n"
+    assert "https://cdn.example.com/a" in common.strip_c_comments(html_script_url, language="html")
+    assert "https://cdn.example.com/a" in common.strip_c_comments(html_script_url, language="vue")
+
+    # R2 #4: TSX/JSX prose apostrophe cannot swallow subsequent // faber-allow comment
+    tsx_apostrophe = "<p>Don't panic</p>\n// faber-allow: TOK-003 intentional divider\n<hr />\n"
+    tsx_comments = common.comment_only_lines(tsx_apostrophe, ext=".tsx")
+    assert common.has_allow_comment(tsx_comments, 3, "TOK-003") is True
+    assert not any(f.rule_id == "TOK-003" for f in web_ast.analyze_ts_html(Path("Apostrophe.tsx"), tsx_apostrophe))
+
+    # R2 #5: XAML trailing inline waiver applies ONLY to line L, never line L+1
+    xaml_inline_waive = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        "<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n"
+        "<Grid>\n"
+        "<WebView2/> <!-- faber-allow: sidecar-webview preview -->\n"
+        "<WebView2/>\n"
+        "</Grid>\n"
+        "</Window>\n"
+    )
+    wv_inline_hits = [f for f in xaml_ast.analyze_xaml(Path("Inline.xaml"), xaml_inline_waive) if f.rule_id == "SDK-004"]
+    assert len(wv_inline_hits) == 1 and wv_inline_hits[0].line == 5
+
+    # R2 #6: XAML secondary pane WebView2 allowed; sole primary surface WebView2 rejected
+    xaml_split_pane = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        "<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n"
+        "<SplitView>\n"
+        "<SplitView.Pane><WebView2/></SplitView.Pane>\n"
+        "<SplitView.Content><TextBlock Text=\"Native\"/></SplitView.Content>\n"
+        "</SplitView>\n"
+        "</Window>\n"
+    )
+    assert not any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("Split.xaml"), xaml_split_pane))
+
+    xaml_nav_secondary = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        "<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n"
+        "<NavigationView>\n"
+        '<NavigationView.MenuItems><NavigationViewItem Content="Home"/></NavigationView.MenuItems>\n'
+        "<Grid>\n"
+        '<TextBlock Text="Native List"/>\n'
+        "<WebView2/>\n"
+        "</Grid>\n"
+        "</NavigationView>\n"
+        "</Window>\n"
+    )
+    assert not any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("NavSecondary.xaml"), xaml_nav_secondary))
+
+    xaml_nav_primary = (
+        '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">\n'
+        "<Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>\n"
+        "<NavigationView>\n"
+        "<WebView2/>\n"
+        "</NavigationView>\n"
+        "</Window>\n"
+    )
+    assert any(f.rule_id == "SDK-004" for f in xaml_ast.analyze_xaml(Path("NavPrimary.xaml"), xaml_nav_primary))
+
+    # R2 #7: C# dot-prefixed method calls (base./this.) are not KeyDown handler declarations
+    cs_calls = (
+        "class Child : Base {\n"
+        "  void Forward(KeyRoutedEventArgs e) {\n"
+        "    base.OnKeyDown(e);\n"
+        "    this.OnKeyDown(e);\n"
+        "  }\n"
+        "}\n"
+    )
+    assert not any(f.rule_id == "STA-001" for f in csharp_ast.analyze_csharp(Path("Child.cs"), cs_calls))
+    cs_decl = "class Child { void OnKeyDown(object s, KeyRoutedEventArgs e) { Submit(); } }\n"
+    assert any(f.rule_id == "STA-001" for f in csharp_ast.analyze_csharp(Path("Decl.cs"), cs_decl))
+
+    # R2 #8: Rust VIEWPORT_WIDTH not excluded by PORT substring; MAX_RETRIES and API_PORT stay excluded
+    rust_viewport = (
+        "mod layout {\n"
+        "    pub const VIEWPORT_WIDTH: i32 = 800;\n"
+        "}\n"
+    )
+    assert any(
+        f.rule_id == "TOK-001" and "mod layout" in f.snippet
+        for f in rust_ast.analyze_rust(Path("layout.rs"), rust_viewport)
+    )
+    rust_non_layout = (
+        "mod layout {\n"
+        "    pub const MAX_RETRIES: i32 = 5;\n"
+        "    pub const API_PORT: i32 = 8080;\n"
+        "    pub const PORT_SIZE: i32 = 8080;\n"
+        "}\n"
+    )
+    assert not any(f.rule_id == "TOK-001" for f in rust_ast.analyze_rust(Path("layout_ok.rs"), rust_non_layout))
+
+    # R2 #9: Rust _mask_literals ignores faber-allow inside string literals for color checks
+    rust_fake_allow = (
+        "fn draw() {\n"
+        '    let note = "// faber-allow: linux.tokens.named-colors fake";\n'
+        '    let c = "#112233";\n'
+        "}\n"
+    )
+    assert any(f.rule_id == "linux.tokens.named-colors" for f in rust_ast.analyze_rust(Path("color.rs"), rust_fake_allow))
+    rust_real_allow = (
+        "fn draw() {\n"
+        "    // faber-allow: linux.tokens.named-colors brand swatch\n"
+        '    let c = "#112233";\n'
+        "}\n"
+    )
+    assert not any(f.rule_id == "linux.tokens.named-colors" for f in rust_ast.analyze_rust(Path("color_ok.rs"), rust_real_allow))
+
+    # R2 #10 & #11: semantic_tree discards phantom children of duplicate flat row AND keeps distinct @e2/@e4 sharing nativeId
+    row_emb = {"ref": "row-1", "role": "row", "name": "Row 1", "children": []}
+    panel_emb = {"ref": "panel-1", "role": "group", "children": [row_emb]}
+    row_dup_phantom = {
+        "ref": "row-1",
+        "parentRef": "panel-1",
+        "role": "row",
+        "name": "Row 1",
+        "children": [{"ref": "phantom-1", "role": "button", "name": "Phantom"}],
+    }
+    child_under_phantom = {"ref": "ghost-1", "parentRef": "phantom-1", "role": "text", "name": "Ghost"}
+    save_under_row = {"ref": "save-1", "parentRef": "row-1", "role": "button", "name": "Save"}
+    tree_phantom = semantic_tree.normalize_semantic_tree(
+        [panel_emb, row_dup_phantom, child_under_phantom, save_under_row],
+        platform="macos",
+    )
+
+    def _walk(nodes):
+        for n in nodes:
+            yield n
+            yield from _walk(n.get("children") or [])
+
+    all_names = [n.get("name") for n in _walk(tree_phantom["children"])]
+    assert "Phantom" not in all_names
+    # Ghost has no registered parent because phantom-1 was never added from discarded duplicate;
+    # Save attaches to the canonical retained row-1.
+    canonical_rows = tree_phantom["children"][0]["children"]
+    assert len(canonical_rows) == 1
+    assert [c.get("name") for c in canonical_rows[0]["children"]] == ["Save"]
+    assert all(n.get("id") != "phantom-1" for n in _walk(tree_phantom["children"]))
+
+    # Distinct refs @e2 and @e4 sharing nativeId="delete" (both across rows and under same parent) must BOTH be retained
+    row_a = {"ref": "row-a", "role": "row", "children": [{"ref": "@e2", "nativeId": "delete", "role": "button", "name": "Delete A"}]}
+    row_b = {"ref": "row-b", "role": "row", "children": [{"ref": "@e4", "nativeId": "delete", "role": "button", "name": "Delete B"}]}
+    flat_b_dup = {"ref": "@e4", "parentRef": "row-b", "nativeId": "delete", "role": "button", "name": "Delete B"}
+    panel_rows = {"ref": "tbl", "role": "table", "children": [row_a, row_b]}
+    tree_refs = semantic_tree.normalize_semantic_tree([panel_rows, flat_b_dup], platform="macos")
+    all_btn_names = [n.get("name") for n in _walk(tree_refs["children"]) if n.get("role") == "button"]
+    assert all_btn_names == ["Delete A", "Delete B"]
+
+    # Even under the SAME parent, flat @e4 sharing nativeId="delete" with embedded @e2 is retained
+    same_parent = {"ref": "row-same", "role": "row", "children": [{"ref": "@e2", "nativeId": "delete", "role": "button", "name": "Delete 1"}]}
+    flat_same_parent_other_ref = {"ref": "@e4", "parentRef": "row-same", "nativeId": "delete", "role": "button", "name": "Delete 2"}
+    tree_same = semantic_tree.normalize_semantic_tree([same_parent, flat_same_parent_other_ref], platform="macos")
+    same_btn_names = [n.get("name") for n in _walk(tree_same["children"]) if n.get("role") == "button"]
+    assert same_btn_names == ["Delete 1", "Delete 2"]
+
 

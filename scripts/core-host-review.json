@@ -2220,14 +2220,14 @@
     "sha256": "e701481ec39a50dde123884f92d14328619c9471797c5ab5a254831ee3fd2859"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Adds comment_only_lines() (incl. multiline block/XML continuation markers), hardens extract_allow_reason() to require real comment tokens outside quotes, and preserves single-quoted HTML attribute URLs (Wave C R1, #3620).",
+    "reason": "Scans HTML/Vue/Svelte <script> blocks in JS mode, caps JS/TS/JSX/TSX single/double-quoted string scans at newlines so prose apostrophes do not swallow comments, and adds allow_prev_line option to allow helpers (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "46623cc8b5304683f6f5ef266d848ecaa3d50e5019fcee16055576847becf645"
+    "sha256": "02c278cdae3148f2e5912953a60b45e09f647dc8c17a912f7f21dcfd434d2654"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Uses comment-only allow lines, restricts 0x hex checks to color contexts (no Win32 bitflag FPs), and evaluates IME 229 guards per handler body (Wave C R1, #3620).",
+    "reason": "Excludes dot-prefixed method call invocations (base./this.) from KeyDown handler declaration matching (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "6043d46892408e2c1ac1f31d88b584ffe4987d7db571034896a7573a07f6d878"
+    "sha256": "4269938e98230e4a62e93d3dbff0b9d3a7cb588ce04ad5c978c0bd5be97374d4"
   },
   "conformance/analyzers/kotlin_ast.py": {
     "reason": "Uses comment-only allow lines and handles expression-bodied @Composable fun ...Dock() = Row(...) { ... } in XPL-002 (Wave C R1, #3620).",
@@ -2235,14 +2235,14 @@
     "sha256": "fff2ced2c5f2b8a7041d25fb18aa050cfc16beb888ff1ae0e50053e47a221b29"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Uses comment-only allow lines for inline waivers (Wave C R1, #3620).",
+    "reason": "Anchors the PORT exclusion on segment boundaries so VIEWPORT_WIDTH is checked, and uses comment_only_lines() inside _mask_literals for color waiver checks (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "880c1fa79f5e7865cd16342b6c368611829cba53df8f5c25e3ed8b608f72c0c3"
+    "sha256": "0263b57479423a9cb0922a12b18a59fe3a69e71de5a5960e376491709f79f823"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Uses comment-only allow lines, stops _PROP_DECL_RE from crossing newlines, checks unmasked hex in _check_fake_traffic_lights, blanks sibling .sheet/.popover closures for .glassEffect, and checks only top-level sheet root .frame(...) modifiers (Wave C R1, #3620).",
+    "reason": "Allows multiline numeric initializers without letting masked string initializers cross declarations, and restricts unmasked scanning in _check_fake_traffic_lights strictly to hex color literals (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "2d4bd22b399747d174dbdb1e714a7b920ed9fe20a6bb85da88eb5d0ff2b74746"
+    "sha256": "31cb3e67c7e53a9979e642fce34c7f020e4ba3eeb39fa3842c6cfeba3157425f"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2255,9 +2255,9 @@
     "sha256": "c1204c5a3079759565512ceed55038cb0fc9578266dde1fe8578eb0e18221267"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Uses XML comment-only lines for waivers (never attribute text) and checks every descendant <WebView2> independently (Wave C R1, #3620).",
+    "reason": "Applies trailing inline XAML waivers strictly to the current line (never L+1) while allowing standalone preceding comment waivers, and permits WebView2 inside secondary SplitView/NavigationView panes alongside native chrome (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "3a8d84c662966ce6b578a90d6598405cd69c02c667797e0907cb582fd6d946f8"
+    "sha256": "fbdfb96c16bb0eafdad9c3d2ba937a83df613e9431973b16287574649eb7b76d"
   },
   "conformance/asset_gate.py": {
     "reason": "Excludes hidden group/layer image names from _first_png fallback and checks standalone opacity / fill-opacity without matching stroke-opacity (Wave C R1, #3620).",
@@ -2440,9 +2440,9 @@
     "sha256": "84af437a17f10f1dd1320fe89f0fcbccd362731cb04fa9a5760a21f562f75d85"
   },
   "conformance/semantic_tree.py": {
-    "reason": "Preserves explicit semantic roles over input[type] inference and clones/indexes embedded children first so flat descendants attach to canonical retained nodes (Wave C R1, #3620).",
+    "reason": "Deduplicates flat entries strictly against retained canonical embedded nodes scoped by parent and primary ref so discarded duplicates drop phantom children and distinct refs sharing nativeId remain intact (Wave C R2, #3620).",
     "role": "adapter",
-    "sha256": "dd6b725ca1a2d2f783ce3ba282f533f328993e9f38e735697a0e96a91aa53a57"
+    "sha256": "6d4f857f13446a45b942afced8eec9a516e6d64c5086746437dfac37c78d8bf7"
   },
   "conformance/stale_citation.py": {
     "reason": "Collects citation facts, calls shared SDK and staleness policy, and formats diagnostics.",

@@ -732,7 +732,7 @@ def _extract_constants_from_decl_pairs(decl_pairs: List[Tuple[str, str]]) -> Dic
 
 
 _PROP_DECL_RE = re.compile(
-    r"\b(?:private[ \t]+|fileprivate[ \t]+|internal[ \t]+|static[ \t]+)*(?:let|var)[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*:[ \t]*[A-Za-z0-9_.<>?]+)?[ \t]*=[ \t]*([^\n;]+)"
+    r"\b(?:private[ \t]+|fileprivate[ \t]+|internal[ \t]+|static[ \t]+)*(?:let|var)[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*:[ \t]*[A-Za-z0-9_.<>?]+)?[ \t]*=(?:[ \t]*([^\n;]+)|[ \t]*\n[ \t]*((?:[-+(]|\d|\.\d)[^\n;]*))"
 )
 
 
@@ -752,7 +752,7 @@ def _extract_local_constants(
                 top_chars[i] = " "
     top_code = "".join(top_chars)
     for m in _PROP_DECL_RE.finditer(top_code):
-        decl_pairs.append((m.group(1), m.group(2).strip()))
+        decl_pairs.append((m.group(1), (m.group(2) or m.group(3) or "").strip()))
     return _extract_constants_from_decl_pairs(decl_pairs)
 
 
@@ -768,7 +768,7 @@ def _extract_scoped_constants(
         open_idx = m.end() - 1
         body, close_idx = extract_brace_block(code, open_idx)
         merged = dict(file_consts)
-        decl_pairs = [(pm.group(1), pm.group(2).strip()) for pm in _PROP_DECL_RE.finditer(body)]
+        decl_pairs = [(pm.group(1), (pm.group(2) or pm.group(3) or "").strip()) for pm in _PROP_DECL_RE.finditer(body)]
         for _ in range(3):
             for name, rhs in decl_pairs:
                 val = try_fold_numeric_expr(rhs, merged)
@@ -861,18 +861,35 @@ def _check_fake_traffic_lights(
     *,
     unmasked_code: Optional[str] = None,
 ) -> None:
-    """Detect hand-drawn macOS traffic-light dots (3 Circles with red/yellow/green, incl. quoted Color(hex:))."""
-    color_source = unmasked_code if unmasked_code is not None else code
+    """Detect hand-drawn macOS traffic-light dots (3 Circles with red/yellow/green).
+
+    Scan unmasked source ONLY for hex color literals (`#FF5F56`, etc.), and masked source
+    ONLY for symbolic colors (`.red`, `Color.red`, etc.) so strings like
+    `.accessibilityIdentifier("status.red")` never trigger false `SDK-001`.
+    """
+    hex_source = unmasked_code if unmasked_code is not None else code
     for m in re.finditer(r"\bHStack\b[^{]*\{", code):
         body, close_idx = extract_brace_block(code, m.end() - 1)
-        color_body = color_source[m.end() : close_idx]
+        hex_body = hex_source[m.end() : close_idx]
         circles = re.findall(r"\bCircle\s*\(\s*\)", body)
         line_no = line_at_offset(code, m.start())
+        has_red = bool(
+            re.search(r"\.red\b|Color\.red", body)
+            or re.search(r"#FF5F56|#FF5F57|0xFF5F56", hex_body, re.IGNORECASE)
+        )
+        has_yellow = bool(
+            re.search(r"\.yellow\b|Color\.yellow", body)
+            or re.search(r"#FFBD2E|0xFFBD2E", hex_body, re.IGNORECASE)
+        )
+        has_green = bool(
+            re.search(r"\.green\b|Color\.green", body)
+            or re.search(r"#27C93F|#28C840|0x27C93F", hex_body, re.IGNORECASE)
+        )
         if evaluate(
             "chrome-dots", len(circles),
-            bool(re.search(r"\.red\b|Color\.red|#FF5F56|#FF5F57|0xFF5F56", color_body, re.IGNORECASE)),
-            bool(re.search(r"\.yellow\b|Color\.yellow|#FFBD2E|0xFFBD2E", color_body, re.IGNORECASE)),
-            bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", color_body, re.IGNORECASE)),
+            has_red,
+            has_yellow,
+            has_green,
             has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES),
         ):
             findings.append(

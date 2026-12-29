@@ -426,60 +426,81 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
     if not has_parent_ref:
         return dicts
 
-    # Index embedded children FIRST so duplicate flat records resolve to the canonical retained object,
-    # ensuring flat descendants referencing an embedded row attach to the retained row instead of a discarded duplicate.
-    copies: List[Dict[str, Any]] = []
-    by_key: Dict[str, Dict[str, Any]] = {}
-    embedded_by_key: Dict[str, Dict[str, Any]] = {}
-    embedded_ids: set[int] = set()
+    # Deduplicate flat entries against embedded children ONLY from retained canonical nodes,
+    # scoped strictly by (parent_key, node_ref_or_identity) so distinct instances sharing
+    # `nativeId` (e.g. `@e2` and `@e4` Delete buttons in separate rows) are BOTH retained.
+    def _node_keys(node: Dict[str, Any]) -> Tuple[str, ...]:
+        return tuple(
+            val
+            for id_key in ("ref", "id", "element_id", "identifier", "nativeId")
+            if (val := _normalize_id(node.get(id_key)))
+        )
 
-    def _register_node_keys(target: Dict[str, Any], mapping: Dict[str, Dict[str, Any]]) -> None:
-        for id_key in ("ref", "id", "element_id", "identifier", "nativeId"):
-            val = _normalize_id(target.get(id_key))
-            if val and val not in mapping:
-                mapping[val] = target
+    def _primary_ref(node: Dict[str, Any]) -> str:
+        return _normalize_id(node.get("ref"))
 
-    def _clone_embedded_tree(children: Sequence[Any]) -> List[Dict[str, Any]]:
-        cloned: List[Dict[str, Any]] = []
-        for ch in children:
-            if not isinstance(ch, dict):
-                continue
-            ch_copy = dict(ch)
-            if isinstance(ch.get("children"), list):
-                ch_copy["children"] = _clone_embedded_tree(ch["children"])
-            else:
-                ch_copy["children"] = []
-            embedded_ids.add(id(ch_copy))
-            _register_node_keys(ch_copy, embedded_by_key)
-            _register_node_keys(ch_copy, by_key)
-            cloned.append(ch_copy)
-        return cloned
+    def _parent_ref(node: Dict[str, Any]) -> str:
+        return _normalize_id(node.get("parentRef") or node.get("parent_ref") or node.get("parentId"))
 
-    for item in dicts:
+    def _same_node_identity(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        ra, rb = _primary_ref(a), _primary_ref(b)
+        if ra or rb:
+            return bool(ra and rb and ra == rb)
+        ka, kb = set(_node_keys(a)), set(_node_keys(b))
+        return bool(ka and kb and (ka & kb))
+
+    def _clone_tree(item: Dict[str, Any]) -> Dict[str, Any]:
         copied = dict(item)
-        if isinstance(item.get("children"), list):
-            copied["children"] = _clone_embedded_tree(item["children"])
+        raw_ch = item.get("children")
+        if isinstance(raw_ch, list):
+            copied["children"] = [_clone_tree(ch) for ch in raw_ch if isinstance(ch, dict)]
         else:
             copied["children"] = []
-        copies.append(copied)
+        return copied
 
-    # Deduplicate flat entries whose key already belongs to a retained embedded child.
-    canonical_copies: List[Dict[str, Any]] = []
-    for copied in copies:
-        item_keys = [
-            _normalize_id(copied.get(k))
-            for k in ("ref", "id", "element_id", "identifier", "nativeId")
-            if _normalize_id(copied.get(k))
-        ]
-        if item_keys and any(k in embedded_by_key for k in item_keys):
+    def _collect_retained_embedded(
+        node: Dict[str, Any],
+        out: List[Tuple[Set[str], Dict[str, Any]]],
+    ) -> None:
+        parent_keys = set(_node_keys(node))
+        for ch in node.get("children") or []:
+            out.append((parent_keys, ch))
+            _collect_retained_embedded(ch, out)
+
+    def _register_node_keys(target: Dict[str, Any], mapping: Dict[str, Dict[str, Any]]) -> None:
+        for val in _node_keys(target):
+            if val not in mapping:
+                mapping[val] = target
+
+    # First keep only top-level copies that are NOT duplicates of an already-retained embedded child.
+    # Cloned embedded subtrees are collected strictly from retained canonical nodes.
+    retained_copies: List[Dict[str, Any]] = []
+    retained_embedded: List[Tuple[Set[str], Dict[str, Any]]] = []
+    for item in dicts:
+        item_pref = _parent_ref(item)
+        is_dup = False
+        for emb_parent_keys, emb_node in retained_embedded:
+            parent_matches = (item_pref in emb_parent_keys) if item_pref else (not _parent_ref(emb_node))
+            if parent_matches and _same_node_identity(item, emb_node):
+                is_dup = True
+                break
+        if is_dup:
             continue
-        _register_node_keys(copied, by_key)
-        canonical_copies.append(copied)
+        cloned = _clone_tree(item)
+        retained_copies.append(cloned)
+        _collect_retained_embedded(cloned, retained_embedded)
+
+    by_key: Dict[str, Dict[str, Any]] = {}
+    # Register retained canonical nodes and their embedded descendants only (never discarded duplicates).
+    for _, emb_node in retained_embedded:
+        _register_node_keys(emb_node, by_key)
+    for node in retained_copies:
+        _register_node_keys(node, by_key)
 
     roots: List[Dict[str, Any]] = []
     attached: set[int] = set()
-    for node in canonical_copies:
-        pref = _normalize_id(node.get("parentRef") or node.get("parent_ref") or node.get("parentId"))
+    for node in retained_copies:
+        pref = _parent_ref(node)
         parent = by_key.get(pref) if pref else None
         if parent is None or parent is node:
             roots.append(node)
@@ -493,7 +514,7 @@ def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str
                 creates_cycle = True
                 break
             seen.add(id(cur))
-            up_ref = _normalize_id(cur.get("parentRef") or cur.get("parent_ref") or cur.get("parentId"))
+            up_ref = _parent_ref(cur)
             cur = by_key.get(up_ref) if up_ref else None
         if creates_cycle:
             roots.append(node)
