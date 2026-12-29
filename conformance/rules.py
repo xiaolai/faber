@@ -351,6 +351,27 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "Zero Gallery-Only Sign-Off",
         "Rejects Gallery/Storybook/Preview-only receipts lacking a real app bundle identifier.",
     ),
+    # Category 8: Cross-Struct SwiftUI Layout & Accessibility Rules (Mochie Countermeasures)
+    "SWIFT-SHEET-FRAME": RuleSpec(
+        "SWIFT-SHEET-FRAME", "Layout", "tier1", "error",
+        "macOS Sheet Must Declare Explicit Min/Ideal Height",
+        "macOS .sheet content (including 1-hop child View structs) wrapping ScrollView or omitting minHeight/idealHeight risks collapsing to a single row.",
+    ),
+    "SWIFT-NESTED-SCROLL-FORM": RuleSpec(
+        "SWIFT-NESTED-SCROLL-FORM", "Layout", "tier1", "error",
+        "No ScrollView Wrapping Grouped Form",
+        "Forbids ScrollView wrapping Form { ... }.formStyle(.grouped) directly or via 1-hop local property/helper.",
+    ),
+    "SWIFT-SEGMENTED-CONDITIONAL": RuleSpec(
+        "SWIFT-SEGMENTED-CONDITIONAL", "Layout", "tier1", "error",
+        "Segmented Picker Must Not Conditionally Collapse Below 2 Segments",
+        "Forbids unguarded conditional `if` branches inside Picker(...).pickerStyle(.segmented) that can collapse below 2 segments.",
+    ),
+    "SWIFT-ICON-BUTTON-HELP": RuleSpec(
+        "SWIFT-ICON-BUTTON-HELP", "Accessibility", "tier1", "warning",
+        "macOS Icon-Only Button Missing Tooltip (.help)",
+        "macOS icon-only SwiftUI Buttons should attach .help(...) for pointer users (warning; fails under --strict).",
+    ),
 }
 
 

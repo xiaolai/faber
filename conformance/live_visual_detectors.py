@@ -33,11 +33,29 @@ ICON_ROLES = frozenset({
     "image", "img", "icon", "thumbnail", "aximage", "graphics-symbol", "graphicssymbol",
 })
 LABEL_ROLES = frozenset({
-    "button", "axbutton", "link", "axlink", "heading", "axheading",
+    "button", "axbutton", "link", "axlink", "a", "heading", "axheading",
+    "h1", "h2", "h3", "h4", "h5", "h6",
     "menuitem", "axmenuitem", "tab", "axtab", "text", "statictext",
-    "axstatictext", "label", "title", "toolbar", "navigation", "nav",
+    "axstatictext", "span", "label", "title", "toolbar", "navigation", "nav",
     "status", "alert", "option", "checkbox", "axcheckbox", "radio",
-    "axradiobutton", "switch", "paragraph", "listitem",
+    "axradiobutton", "switch", "paragraph", "p", "listitem", "li",
+    "td", "th", "dt", "dd", "figcaption", "summary", "legend", "caption",
+})
+
+SIDEBAR_CONTAINER_ROLES = frozenset({
+    "sidebar", "navigation", "nav", "list", "tree", "outline", "complementary",
+    "aside", "pane", "region", "axoutline", "axlist", "axscrollarea", "axgroup",
+})
+
+EMPTY_STATE_KEYWORDS = (
+    "no items", "no results", "nothing here", "nothing selected",
+    "no selection", "no tracks", "no files", "no notes", "no matches",
+    "暂无", "无内容", "未选择", "没有内容", "没有结果", "为空",
+)
+
+DISMISS_PRIMARY_LABELS = frozenset({
+    "done", "close", "cancel", "finish", "ok", "save", "apply",
+    "完成", "关闭", "取消", "保存", "应用",
 })
 
 DEFAULT_BRAND_ALLOWLIST = frozenset({
@@ -210,37 +228,107 @@ def _is_icon_element(item: Dict[str, Any]) -> bool:
     return False
 
 
-def _collect_icon_groups(payload: Dict[str, Any]) -> Tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]]]:
-    groups: Dict[str, List[Dict[str, Any]]] = {}
-    all_icons: List[Dict[str, Any]] = []
+def _node_key(item: Dict[str, Any], fallback: str) -> str:
+    return str(
+        item.get("ref") or item.get("id") or item.get("element_id")
+        or item.get("identifier") or item.get("nativeId") or fallback
+    )
 
-    def _walk(items: Sequence[Any], parent_key: str) -> None:
-        for idx, item in enumerate(items):
-            if not isinstance(item, dict):
-                continue
-            item_id = str(item.get("ref") or item.get("id") or item.get("element_id") or item.get("identifier") or f"{parent_key}/{idx}")
-            explicit_parent = str(item.get("parentRef") or item.get("parent_ref") or item.get("parentId") or item.get("containerId") or item.get("rowGroup") or item.get("row_group") or "").strip()
-            group_key = explicit_parent or parent_key
-            if _is_icon_element(item):
-                rect = _norm_rect(item.get("rect") or item.get("frame") or item.get("bounds") or item)
-                if rect is not None:
-                    entry = {
-                        "id": item_id,
-                        "rect": rect,
-                        "naturalWidth": item.get("naturalWidth") or item.get("natural_width"),
-                        "naturalHeight": item.get("naturalHeight") or item.get("natural_height"),
-                    }
-                    groups.setdefault(group_key, []).append(entry)
-                    all_icons.append(entry)
-            children = item.get("children")
-            if isinstance(children, list) and children:
-                _walk(children, item_id)
 
+def _filter_visible_nodes(
+    payload: Dict[str, Any],
+    *,
+    hidden_ids: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Return a flattened list of visible node dicts excluding descendants of hidden containers."""
+    hidden = set(hidden_ids or ())
     raw_nodes = payload.get("nodes")
     if raw_nodes is None:
         raw_nodes = payload.get("elements") or []
-    if isinstance(raw_nodes, list):
-        _walk(raw_nodes, "__root__")
+    if not isinstance(raw_nodes, list):
+        return []
+
+    # Build flat visibility map first for parentRef-linked InspectObservation graphs.
+    all_items: List[Tuple[Dict[str, Any], str, str]] = []
+
+    def _collect(items: Sequence[Any], parent_id: str, parent_hidden: bool) -> None:
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            item_id = _node_key(item, f"{parent_id}/{idx}")
+            explicit_parent = str(
+                item.get("parentRef") or item.get("parent_ref")
+                or item.get("parentId") or item.get("containerId")
+                or item.get("rowGroup") or item.get("row_group") or ""
+            ).strip()
+            resolved_parent = explicit_parent or parent_id
+            is_hidden = (
+                parent_hidden
+                or item.get("visible") is False
+                or item.get("hidden") is True
+                or item_id in hidden
+            )
+            all_items.append((item, item_id, resolved_parent if not is_hidden else "__hidden__"))
+            if is_hidden:
+                hidden.add(item_id)
+            children = item.get("children")
+            if isinstance(children, list) and children:
+                _collect(children, item_id, is_hidden)
+
+    _collect(raw_nodes, "__root__", False)
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for item, item_id, _ in all_items:
+        by_id.setdefault(item_id, item)
+
+    # Propagate hidden status across flat parentRef links independent of order.
+    for item, item_id, _ in all_items:
+        cur_pref = str(item.get("parentRef") or item.get("parent_ref") or item.get("parentId") or "").strip()
+        seen = {item_id}
+        while cur_pref and cur_pref not in seen:
+            seen.add(cur_pref)
+            parent = by_id.get(cur_pref)
+            if cur_pref in hidden or (parent and (parent.get("visible") is False or parent.get("hidden") is True)):
+                hidden.add(item_id)
+                break
+            cur_pref = str(
+                (parent or {}).get("parentRef")
+                or (parent or {}).get("parent_ref")
+                or (parent or {}).get("parentId")
+                or ""
+            ).strip()
+
+    visible: List[Dict[str, Any]] = []
+    for item, item_id, resolved_parent in all_items:
+        if item_id in hidden or resolved_parent == "__hidden__":
+            continue
+        copied = dict(item)
+        copied["_faber_id"] = item_id
+        copied["_faber_parent"] = resolved_parent
+        copied.pop("children", None)
+        visible.append(copied)
+    return visible
+
+
+def _collect_icon_groups(
+    payload: Dict[str, Any],
+    *,
+    hidden_ids: Optional[Set[str]] = None,
+) -> Tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]]]:
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    all_icons: List[Dict[str, Any]] = []
+    for item in _filter_visible_nodes(payload, hidden_ids=hidden_ids):
+        if _is_icon_element(item):
+            rect = _norm_rect(item.get("rect") or item.get("frame") or item.get("bounds") or item)
+            if rect is not None:
+                entry = {
+                    "id": item["_faber_id"],
+                    "rect": rect,
+                    "naturalWidth": item.get("naturalWidth") or item.get("natural_width"),
+                    "naturalHeight": item.get("naturalHeight") or item.get("natural_height"),
+                }
+                groups.setdefault(item["_faber_parent"], []).append(entry)
+                all_icons.append(entry)
     return groups, all_icons
 
 
@@ -250,17 +338,20 @@ def detect_icon_geometry(
     cell_id: str = "",
     max_ratio_spread: float = 1.5,
     max_box_size_spread: float = 0.35,
+    hidden_ids: Optional[Set[str]] = None,
 ) -> Tuple[List[GraderFinding], Dict[str, Any]]:
     """Detect aspect-ratio distortion or mismatched sibling bounding-box sizes across icon/thumbnail elements."""
-    groups, all_icons = _collect_icon_groups(payload)
+    groups, all_icons = _collect_icon_groups(payload, hidden_ids=hidden_ids)
     findings: List[GraderFinding] = []
     group_reports: List[Dict[str, Any]] = []
+    intrinsic_checked = 0
 
     # Intrinsic natural-vs-rendered aspect ratio distortion
     for icon in all_icons:
         nw, nh = icon.get("naturalWidth"), icon.get("naturalHeight")
         try:
             if nw is not None and nh is not None and float(nw) > 0 and float(nh) > 0:
+                intrinsic_checked += 1
                 nat_ratio = float(nw) / float(nh)
                 ren_ratio = icon["rect"].width / icon["rect"].height
                 distortion = max(nat_ratio / ren_ratio, ren_ratio / nat_ratio)
@@ -330,15 +421,244 @@ def detect_icon_geometry(
                 confidence="measured",
             ))
 
+    if findings:
+        status = "FAIL"
+    elif not all_icons:
+        status = "SKIPPED"
+    elif not group_reports and intrinsic_checked == 0:
+        status = "UNMEASURED"
+    else:
+        status = "PASS"
+
     return findings, {
-        "status": "FAIL" if findings else ("PASS" if all_icons else "SKIPPED"),
+        "status": status,
         "iconsInspected": len(all_icons),
+        "intrinsicChecked": intrinsic_checked,
         "groupsChecked": len(group_reports),
         "groups": group_reports,
     }
 
 
-def _collect_visible_labels(payload: Dict[str, Any], semantic_tree: Optional[Dict[str, Any]] = None) -> List[Tuple[str, str]]:
+def detect_floating_sidebar(
+    payload: Dict[str, Any],
+    *,
+    cell_id: str = "",
+    min_height: float = 400.0,
+    gap_ratio: float = 0.20,
+    hidden_ids: Optional[Set[str]] = None,
+) -> Tuple[List[GraderFinding], Dict[str, Any]]:
+    """Flag tall vertical sidebar/list/pane containers whose children float centered leaving >20% top & bottom gaps."""
+    visible = _filter_visible_nodes(payload, hidden_ids=hidden_ids)
+    children_by_parent: Dict[str, List[Dict[str, Any]]] = {}
+    for node in visible:
+        children_by_parent.setdefault(node["_faber_parent"], []).append(node)
+
+    findings: List[GraderFinding] = []
+    checked = 0
+    for node in visible:
+        role = str(node.get("role") or node.get("tag") or "").strip().lower()
+        nid = node["_faber_id"]
+        is_sidebar_like = (
+            role in SIDEBAR_CONTAINER_ROLES
+            or any(tok in nid.lower() for tok in ("sidebar", "pane", "workspace"))
+        )
+        if not is_sidebar_like:
+            continue
+        crect = _norm_rect(node.get("rect") or node.get("frame") or node.get("bounds") or node)
+        if crect is None or crect.height < min_height:
+            continue
+        direct_rects = [
+            _norm_rect(ch.get("rect") or ch.get("frame") or ch.get("bounds") or ch)
+            for ch in children_by_parent.get(nid, [])
+        ]
+        bounded = [r for r in direct_rects if r is not None]
+        if not bounded:
+            continue
+        checked += 1
+        top_edge = min(r.y for r in bounded)
+        bottom_edge = max(r.bottom for r in bounded)
+        top_gap = (top_edge - crect.y) / crect.height
+        bottom_gap = (crect.bottom - bottom_edge) / crect.height
+        if top_gap > gap_ratio and bottom_gap > gap_ratio:
+            findings.append(GraderFinding(
+                layer=1,
+                code="VIS-FLOATING-SIDEBAR",
+                severity="FAIL",
+                cell_id=cell_id,
+                element_id=nid,
+                message=(
+                    f"Tall container {nid!r} (h={crect.height:.0f}) has floating centered children "
+                    f"(topGap={top_gap * 100:.1f}%, bottomGap={bottom_gap * 100:.1f}% > {gap_ratio * 100:.0f}%)."
+                ),
+                metrics={
+                    "containerHeight": round(crect.height, 1),
+                    "topGapRatio": round(top_gap, 3),
+                    "bottomGapRatio": round(bottom_gap, 3),
+                    "childCount": len(bounded),
+                },
+                confidence="measured",
+            ))
+
+    return findings, {
+        "status": "FAIL" if findings else ("PASS" if checked else "SKIPPED"),
+        "containersChecked": checked,
+    }
+
+
+def _is_empty_state_node(node: Dict[str, Any]) -> bool:
+    role = str(node.get("role") or node.get("tag") or "").strip().lower()
+    nid = str(node.get("_faber_id") or "").lower()
+    if any(tok in nid for tok in ("empty-state", "emptystate", "contentunavailable", ".empty")):
+        return True
+    if role in ("contentunavailableview", "empty-state"):
+        return True
+    combined = " ".join(
+        str(node.get(k) or "") for k in ("name", "title", "label", "text", "description")
+    ).strip().lower()
+    if not combined:
+        return False
+    return any(kw in combined for kw in EMPTY_STATE_KEYWORDS)
+
+
+def detect_duplicate_empty_state(
+    payload: Dict[str, Any],
+    *,
+    cell_id: str = "",
+    hidden_ids: Optional[Set[str]] = None,
+) -> Tuple[List[GraderFinding], Dict[str, Any]]:
+    """Flag two visible sibling panes simultaneously displaying empty-state views side-by-side."""
+    visible = _filter_visible_nodes(payload, hidden_ids=hidden_ids)
+    by_id = {n["_faber_id"]: n for n in visible}
+
+    def _pane_ancestor(node: Dict[str, Any]) -> str:
+        cur = node
+        seen: Set[str] = set()
+        pane_id = node["_faber_id"]
+        while cur and cur["_faber_id"] not in seen:
+            seen.add(cur["_faber_id"])
+            pref = cur["_faber_parent"]
+            if pref in ("__root__", "") or pref not in by_id:
+                return pane_id
+            parent = by_id[pref]
+            prole = str(parent.get("role") or parent.get("tag") or "").lower()
+            if prole in ("window", "axwindow", "axsplitgroup", "splitview", "application", "main", "body", "document"):
+                return cur["_faber_id"]
+            pane_id = parent["_faber_id"]
+            cur = parent
+        return pane_id
+
+    empty_by_pane: Dict[str, List[Dict[str, Any]]] = {}
+    for node in visible:
+        if _is_empty_state_node(node):
+            empty_by_pane.setdefault(_pane_ancestor(node), []).append(node)
+
+    findings: List[GraderFinding] = []
+    if len(empty_by_pane) >= 2:
+        pane_ids = sorted(empty_by_pane.keys())
+        findings.append(GraderFinding(
+            layer=1,
+            code="VIS-DUPLICATE-EMPTY-STATE",
+            severity="FAIL",
+            cell_id=cell_id,
+            element_id=",".join(pane_ids[:2]),
+            message=(
+                f"Duplicate empty-state views rendered simultaneously across {len(pane_ids)} panes: "
+                f"{', '.join(pane_ids[:4])}."
+            ),
+            metrics={"paneIds": pane_ids, "count": len(pane_ids)},
+            confidence="measured",
+        ))
+
+    return findings, {
+        "status": "FAIL" if findings else ("PASS" if visible else "SKIPPED"),
+        "emptyPaneCount": len(empty_by_pane),
+        "emptyPaneIds": sorted(empty_by_pane.keys()),
+    }
+
+
+def _collect_dismiss_actions(payload: Dict[str, Any], viewport_width: float) -> Dict[str, Tuple[str, float]]:
+    actions: Dict[str, Tuple[str, float]] = {}
+    if viewport_width <= 0:
+        return actions
+    for node in _filter_visible_nodes(payload):
+        role = str(node.get("role") or node.get("tag") or "").strip().lower()
+        if role not in ("button", "axbutton", "link", "axlink"):
+            continue
+        label = str(
+            node.get("name") or node.get("ariaLabel") or node.get("accessibilityLabel")
+            or node.get("title") or node.get("label") or node.get("text") or ""
+        ).strip().lower()
+        if label not in DISMISS_PRIMARY_LABELS:
+            continue
+        rect = _norm_rect(node.get("rect") or node.get("frame") or node.get("bounds") or node)
+        if rect is None:
+            continue
+        norm_x = rect.mid_x / viewport_width
+        actions[label] = (node["_faber_id"], norm_x)
+    return actions
+
+
+def detect_jumping_action(
+    empty_payload: Dict[str, Any],
+    populated_payload: Dict[str, Any],
+    *,
+    cell_id: str = "",
+    left_threshold: float = 0.35,
+    right_threshold: float = 0.65,
+) -> Tuple[List[GraderFinding], Dict[str, Any]]:
+    """Flag dismiss/primary action buttons teleporting between opposite horizontal regions (empty vs populated)."""
+    def _vp_width(doc: Dict[str, Any]) -> float:
+        vp = doc.get("viewport") or (doc.get("frame") or {}).get("viewport")
+        if isinstance(vp, dict):
+            return float(vp.get("width", vp.get("w", 0.0)) or 0.0)
+        return 0.0
+
+    empty_w = _vp_width(empty_payload)
+    pop_w = _vp_width(populated_payload)
+    if empty_w <= 0 or pop_w <= 0:
+        return [], {"status": "UNMEASURED", "reason": "VIEWPORT_MISSING", "actionsChecked": 0}
+
+    empty_actions = _collect_dismiss_actions(empty_payload, empty_w)
+    pop_actions = _collect_dismiss_actions(populated_payload, pop_w)
+    shared = sorted(set(empty_actions) & set(pop_actions))
+    findings: List[GraderFinding] = []
+    for label in shared:
+        empty_id, ex = empty_actions[label]
+        pop_id, px = pop_actions[label]
+        jumped = (ex < left_threshold and px > right_threshold) or (ex > right_threshold and px < left_threshold)
+        if jumped:
+            findings.append(GraderFinding(
+                layer=1,
+                code="VIS-JUMPING-ACTION",
+                severity="FAIL",
+                cell_id=cell_id,
+                element_id=pop_id or empty_id,
+                message=(
+                    f"Primary/dismiss action {label!r} jumped horizontally between empty (x={ex:.2f}) "
+                    f"and populated (x={px:.2f}) states."
+                ),
+                metrics={
+                    "label": label,
+                    "emptyNormX": round(ex, 3),
+                    "populatedNormX": round(px, 3),
+                    "emptyElementId": empty_id,
+                    "populatedElementId": pop_id,
+                },
+                confidence="measured",
+            ))
+
+    return findings, {
+        "status": "FAIL" if findings else ("PASS" if shared else "SKIPPED"),
+        "actionsChecked": len(shared),
+    }
+
+
+def _collect_visible_labels(
+    payload: Dict[str, Any],
+    semantic_tree: Optional[Dict[str, Any]] = None,
+    *,
+    hidden_ids: Optional[Set[str]] = None,
+) -> List[Tuple[str, str]]:
     labels: List[Tuple[str, str]] = []
     seen: Set[Tuple[str, str]] = set()
 
@@ -351,31 +671,31 @@ def _collect_visible_labels(payload: Dict[str, Any], semantic_tree: Optional[Dic
             seen.add(key)
             labels.append(key)
 
-    def _walk_raw(items: Sequence[Any], prefix: str) -> None:
+    for item in _filter_visible_nodes(payload, hidden_ids=hidden_ids):
+        role = str(item.get("role") or item.get("tag") or "").strip().lower()
+        elem_id = item["_faber_id"]
+        if role in LABEL_ROLES or not role:
+            for field in ("name", "ariaLabel", "aria_label", "accessibilityLabel", "title", "label", "text"):
+                val = item.get(field)
+                if isinstance(val, str) and val.strip():
+                    _add(elem_id, val)
+
+    def _walk_tree(items: Sequence[Any], prefix: str) -> None:
         for idx, item in enumerate(items):
             if not isinstance(item, dict):
                 continue
-            if item.get("visible") is False or item.get("hidden") is True:
-                continue
-            role = str(item.get("role") or item.get("tag") or "").strip().lower()
-            elem_id = str(item.get("ref") or item.get("id") or item.get("identifier") or item.get("element_id") or f"{prefix}[{idx}]/{role}")
+            role = str(item.get("role") or "").strip().lower()
+            elem_id = str(item.get("id") or f"{prefix}[{idx}]/{role}")
             if role in LABEL_ROLES or not role:
-                for field in ("name", "ariaLabel", "aria_label", "accessibilityLabel", "title", "label", "text"):
-                    val = item.get(field)
-                    if isinstance(val, str) and val.strip():
-                        _add(elem_id, val)
+                val = item.get("name")
+                if isinstance(val, str) and val.strip():
+                    _add(elem_id, val)
             children = item.get("children")
             if isinstance(children, list):
-                _walk_raw(children, elem_id)
-
-    raw_nodes = payload.get("nodes")
-    if raw_nodes is None:
-        raw_nodes = payload.get("elements") or []
-    if isinstance(raw_nodes, list):
-        _walk_raw(raw_nodes, "node")
+                _walk_tree(children, elem_id)
 
     if isinstance(semantic_tree, dict):
-        _walk_raw(semantic_tree.get("children") or [], "tree")
+        _walk_tree(semantic_tree.get("children") or [], "tree")
 
     return labels
 
@@ -416,6 +736,7 @@ def detect_untranslated_zh(
     semantic_tree: Optional[Dict[str, Any]] = None,
     cell_id: str = "",
     allowlist: Optional[Sequence[str]] = None,
+    hidden_ids: Optional[Set[str]] = None,
 ) -> Tuple[List[GraderFinding], Dict[str, Any]]:
     """Flag raw untranslated English UI strings when captured under `zh*` locale."""
     effective_locale = str(locale or payload.get("locale") or payload.get("lang") or "").strip()
@@ -429,7 +750,7 @@ def detect_untranslated_zh(
     if isinstance(extra, list):
         allowed.update(w.strip().lower() for w in extra if isinstance(w, str) and w.strip())
 
-    labels = _collect_visible_labels(payload, semantic_tree=semantic_tree)
+    labels = _collect_visible_labels(payload, semantic_tree=semantic_tree, hidden_ids=hidden_ids)
     findings: List[GraderFinding] = []
     flagged_texts: Set[str] = set()
 
@@ -468,8 +789,9 @@ def run_live_visual_detectors(
     cell_id: str = "",
     locale: Optional[str] = None,
     fixture_state: Optional[str] = None,
+    hidden_ids: Optional[Set[str]] = None,
 ) -> Tuple[List[GraderFinding], Dict[str, Any]]:
-    """Run VIS-BLANK-TILE, VIS-ICON-GEOMETRY, and I18N-UNTRANSLATED-ZH deterministically."""
+    """Run VIS-BLANK-TILE, VIS-ICON-GEOMETRY, I18N-UNTRANSLATED-ZH, VIS-FLOATING-SIDEBAR, and VIS-DUPLICATE-EMPTY-STATE."""
     frame = payload.get("frame") if isinstance(payload.get("frame"), dict) else {}
     resolved_fixture = fixture_state or payload.get("fixtureState") or payload.get("fixture") or frame.get("fixtureState") or frame.get("fixture")
     resolved_locale = locale or payload.get("locale") or payload.get("lang") or frame.get("locale") or frame.get("lang")
@@ -484,19 +806,24 @@ def run_live_visual_detectors(
         to_px=to_px,
         cell_id=cell_id,
     )
-    icon_findings, icon_meta = detect_icon_geometry(payload, cell_id=cell_id)
+    icon_findings, icon_meta = detect_icon_geometry(payload, cell_id=cell_id, hidden_ids=hidden_ids)
     i18n_findings, i18n_meta = detect_untranslated_zh(
         payload,
         locale=str(resolved_locale) if resolved_locale is not None else None,
         semantic_tree=semantic_tree,
         cell_id=cell_id,
+        hidden_ids=hidden_ids,
     )
+    sidebar_findings, sidebar_meta = detect_floating_sidebar(payload, cell_id=cell_id, hidden_ids=hidden_ids)
+    dup_empty_findings, dup_empty_meta = detect_duplicate_empty_state(payload, cell_id=cell_id, hidden_ids=hidden_ids)
 
     return (
-        blank_findings + icon_findings + i18n_findings,
+        blank_findings + icon_findings + i18n_findings + sidebar_findings + dup_empty_findings,
         {
             "blankTile": blank_meta,
             "iconGeometry": icon_meta,
             "i18nZh": i18n_meta,
+            "floatingSidebar": sidebar_meta,
+            "duplicateEmptyState": dup_empty_meta,
         },
     )

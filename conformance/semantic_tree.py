@@ -138,6 +138,13 @@ def _normalize_id(raw: Any) -> str:
     return str(raw).strip()
 
 
+VOLATILE_REF_RE = re.compile(r"^@?(?:e|ref|ax)[-_]?\d+$", re.IGNORECASE)
+
+
+def _is_volatile_ref(raw: str) -> bool:
+    return bool(VOLATILE_REF_RE.fullmatch(raw.strip()))
+
+
 def _extract_state(node: Dict[str, Any]) -> List[str]:
     states: set[str] = set()
     raw_state = node.get("state")
@@ -158,6 +165,9 @@ def _extract_state(node: Dict[str, Any]) -> List[str]:
     if node.get("expanded") is True or str(node.get("aria-expanded") or "").lower() == "true":
         states.add("expanded")
     if node.get("checked") is True or str(node.get("aria-checked") or "").lower() == "true":
+        states.add("checked")
+    toggle_val = str(node.get("toggleState") if node.get("toggleState") is not None else node.get("toggle_state") or "").strip().lower()
+    if toggle_val in ("on", "true", "1", "mixed"):
         states.add("checked")
 
     return [s for s in CANONICAL_STATES if s in states]
@@ -294,19 +304,12 @@ def _normalize_single_node(
         or raw.get("text")
         or ""
     )
-    node_id = _normalize_id(
-        raw.get("id")
-        or raw.get("identifier")
-        or raw.get("accessibilityIdentifier")
-        or raw.get("testId")
-        or raw.get("dataTestId")
-        or raw.get("ref")
-        or raw.get("nativeId")
-        or ""
-    )
-    # Strip volatile auto-generated element refs like "e12" or "ax-99"
-    if re.fullmatch(r"(?:e|ref|ax)[-_]?\d+", node_id):
-        node_id = ""
+    node_id = ""
+    for id_key in ("id", "identifier", "accessibilityIdentifier", "testId", "dataTestId", "nativeId", "ref"):
+        cand = _normalize_id(raw.get(id_key))
+        if cand and not _is_volatile_ref(cand):
+            node_id = cand
+            break
 
     states = _extract_state(raw)
     bounds_bucket = (
@@ -344,6 +347,63 @@ def _normalize_single_node(
     return result
 
 
+def _reconstruct_parent_ref_hierarchy(raw_nodes: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Rebuild nested `children` trees from flat `InspectObservation` arrays carrying `parentRef`."""
+    dicts = [item for item in raw_nodes if isinstance(item, dict)]
+    if not dicts:
+        return []
+    has_parent_ref = any(
+        isinstance(d.get("parentRef") or d.get("parent_ref") or d.get("parentId"), str)
+        and str(d.get("parentRef") or d.get("parent_ref") or d.get("parentId")).strip()
+        for d in dicts
+    )
+    if not has_parent_ref:
+        return dicts
+
+    # Only reconstruct if no item already embeds non-empty nested children for those refs
+    copies: List[Dict[str, Any]] = []
+    by_key: Dict[str, Dict[str, Any]] = {}
+    for item in dicts:
+        copied = dict(item)
+        if isinstance(item.get("children"), list):
+            copied["children"] = list(item["children"])
+        else:
+            copied["children"] = []
+        copies.append(copied)
+        for id_key in ("ref", "id", "element_id", "identifier", "nativeId"):
+            val = _normalize_id(copied.get(id_key))
+            if val and val not in by_key:
+                by_key[val] = copied
+
+    roots: List[Dict[str, Any]] = []
+    attached: set[int] = set()
+    for node in copies:
+        pref = _normalize_id(node.get("parentRef") or node.get("parent_ref") or node.get("parentId"))
+        parent = by_key.get(pref) if pref else None
+        if parent is None or parent is node:
+            roots.append(node)
+            continue
+        # Cycle guard: walk ancestor chain from parent
+        cur: Optional[Dict[str, Any]] = parent
+        creates_cycle = False
+        seen: set[int] = {id(node)}
+        while cur is not None:
+            if id(cur) in seen:
+                creates_cycle = True
+                break
+            seen.add(id(cur))
+            up_ref = _normalize_id(cur.get("parentRef") or cur.get("parent_ref") or cur.get("parentId"))
+            cur = by_key.get(up_ref) if up_ref else None
+        if creates_cycle:
+            roots.append(node)
+            continue
+        if id(node) not in attached:
+            parent["children"].append(node)
+            attached.add(id(node))
+
+    return roots
+
+
 def normalize_semantic_tree(
     source: Any,
     *,
@@ -357,20 +417,20 @@ def normalize_semantic_tree(
     if isinstance(source, str):
         raw_roots = parse_aria_snapshot(source)
     elif isinstance(source, list):
-        raw_roots = source
+        raw_roots = _reconstruct_parent_ref_hierarchy(source)
     elif isinstance(source, dict):
         if isinstance(source.get("ariaSnapshot"), str):
             raw_roots = parse_aria_snapshot(source["ariaSnapshot"])
         elif isinstance(source.get("children"), list) and "role" in source:
             raw_roots = [source]
         elif isinstance(source.get("tree"), list):
-            raw_roots = source["tree"]
+            raw_roots = _reconstruct_parent_ref_hierarchy(source["tree"])
         elif isinstance(source.get("tree"), dict):
             raw_roots = [source["tree"]]
         elif isinstance(source.get("nodes"), list):
-            raw_roots = source["nodes"]
+            raw_roots = _reconstruct_parent_ref_hierarchy(source["nodes"])
         elif isinstance(source.get("elements"), list):
-            raw_roots = source["elements"]
+            raw_roots = _reconstruct_parent_ref_hierarchy(source["elements"])
         else:
             raw_roots = []
     else:

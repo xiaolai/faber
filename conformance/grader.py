@@ -227,8 +227,9 @@ def grade_inspect_payload(
         if isinstance(clean, dict) and clean.get("px") and clean["px"] != l2_metrics["imagePx"]:
             return _infra_report("IMAGE_SIZE_MISMATCH", platform)
 
+    hidden_ids = {n.element_id for n in nodes if not n.visible}
     detector_findings, detector_metrics = run_live_visual_detectors(
-        payload, image_path=image_path, to_px=transform, cell_id=cell_id,
+        payload, image_path=image_path, to_px=transform, cell_id=cell_id, hidden_ids=hidden_ids,
     )
     l2_metrics["liveDetectors"] = detector_metrics
 

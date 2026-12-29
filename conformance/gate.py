@@ -48,7 +48,7 @@ if __package__ in (None, ""):
         walk_files,
     )
     from conformance.analyzers.rust_ast import analyze_gtk_css  # type: ignore[import-not-found]
-    from conformance.analyzers.swift_ast import is_swift_file_for_platform  # type: ignore[import-not-found]
+    from conformance.analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform  # type: ignore[import-not-found]
     from conformance.analyzers.ts_backend import get_backend_name  # type: ignore[import-not-found]
     from conformance.guidelines import PLATFORMS, platform_key  # type: ignore[import-not-found]
     from conformance.provenance import verify_provenance  # type: ignore[import-not-found]
@@ -80,7 +80,7 @@ else:
         walk_files,
     )
     from .analyzers.rust_ast import analyze_gtk_css
-    from .analyzers.swift_ast import is_swift_file_for_platform
+    from .analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from .analyzers.ts_backend import get_backend_name
     from .guidelines import PLATFORMS, platform_key
     from .provenance import verify_provenance
@@ -582,15 +582,32 @@ def run_gate(
     used_backends: Set[str] = set()
     scanned_count = 0
 
+    swift_module_views: Dict[str, str] = {}
+    cached_swift: Dict[Path, str] = {}
     for fpath in files:
-        ext = fpath.suffix.lower()
+        if fpath.suffix.lower() != ".swift":
+            continue
         try:
             src = fpath.read_text(encoding="utf-8")
-        except Exception as exc:
-            tier1_findings.append(
-                make_finding("TOK-001", f"Fail-closed: unable to read source file: {exc}", path=str(fpath))
-            )
+        except Exception:
             continue
+        if norm_platform is not None and not is_swift_file_for_platform(fpath, src, norm_platform, root=root):
+            continue
+        cached_swift[fpath] = src
+        swift_module_views.update(extract_swift_view_structs(src))
+
+    for fpath in files:
+        ext = fpath.suffix.lower()
+        if ext == ".swift" and fpath in cached_swift:
+            src = cached_swift[fpath]
+        else:
+            try:
+                src = fpath.read_text(encoding="utf-8")
+            except Exception as exc:
+                tier1_findings.append(
+                    make_finding("TOK-001", f"Fail-closed: unable to read source file: {exc}", path=str(fpath))
+                )
+                continue
 
         if ext == ".swift" and norm_platform is not None and not is_swift_file_for_platform(fpath, src, norm_platform, root=root):
             continue
@@ -603,6 +620,7 @@ def run_gate(
                 platform=norm_platform,
                 mask_platform_branches=True,
                 extra_token_prefixes=extra_token_prefixes,
+                module_views=swift_module_views,
             )
             b_name = str(meta.get("parser_backend", "fallback"))
             observed_backends["swift"] = b_name

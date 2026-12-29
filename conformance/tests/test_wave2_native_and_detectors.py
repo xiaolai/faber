@@ -330,3 +330,441 @@ fn build() {
 """
     findings_ok = analyze_rust(tmp_path / "exact.rs", src_exact, extra_token_prefixes=("metrics::",))
     assert not any(f.rule_id == "TOK-001" for f in findings_ok)
+
+
+def test_semantic_tree_toggle_state_native_id_and_parent_ref_hierarchy() -> None:
+    payload = {
+        "platform": "macos",
+        "nodes": [
+            {"ref": "@e1", "nativeId": "win.main", "role": "AXWindow", "title": "Main"},
+            {
+                "ref": "@e2",
+                "nativeId": "btn.pin",
+                "parentRef": "@e1",
+                "role": "AXCheckBox",
+                "label": "Pin",
+                "toggleState": "on",
+            },
+            {
+                "ref": "@e3",
+                "parentRef": "@e1",
+                "role": "AXCheckBox",
+                "label": "Mute",
+                "toggleState": "off",
+            },
+            {
+                "ref": "@e4",
+                "parentRef": "@e5",
+                "role": "AXButton",
+                "label": "CycleA",
+            },
+            {
+                "ref": "@e5",
+                "parentRef": "@e4",
+                "role": "AXButton",
+                "label": "CycleB",
+            },
+        ],
+    }
+    tree = semantic_tree.normalize_semantic_tree(payload, platform="macos")
+    # win.main is root with 2 children; cycle nodes stay safe as roots instead of recursing infinitely
+    win_nodes = [n for n in tree["children"] if n.get("id") == "win.main"]
+    assert len(win_nodes) == 1
+    children = win_nodes[0]["children"]
+    assert len(children) == 2
+    assert children[0]["id"] == "btn.pin"
+    assert children[0]["state"] == ["checked"]
+    assert "id" not in children[1]  # volatile @e3 stripped
+    assert "state" not in children[1]  # toggleState off omitted
+
+
+def test_grader_excludes_hidden_container_descendants_from_live_detectors() -> None:
+    payload = {
+        "platform": "web",
+        "locale": "zh-Hans",
+        "viewport": {"x": 0, "y": 0, "width": 800, "height": 600},
+        "elements": [
+            {
+                "id": "hidden-drawer",
+                "role": "group",
+                "visible": False,
+                "rect": {"x": 0, "y": 0, "width": 200, "height": 600},
+                "children": [
+                    {"id": "hidden-btn", "role": "button", "name": "Settings", "rect": {"x": 10, "y": 10, "width": 80, "height": 32}},
+                    {"id": "hidden-ico-1", "role": "image", "rect": {"x": 10, "y": 50, "width": 20, "height": 20}},
+                    {"id": "hidden-ico-2", "role": "image", "rect": {"x": 10, "y": 80, "width": 60, "height": 15}},
+                ],
+            },
+            {"id": "visible-ok", "role": "button", "name": "保存", "rect": {"x": 220, "y": 10, "width": 80, "height": 32}},
+        ],
+    }
+    report = grader.grade_inspect_payload(payload)
+    codes = {f["code"] for f in report["findings"]}
+    assert "I18N-UNTRANSLATED-ZH" not in codes
+    assert "VIS-ICON-GEOMETRY" not in codes
+
+
+def test_i18n_dom_tags_and_icon_geometry_unmeasured() -> None:
+    dom_payload = {
+        "locale": "zh-Hans",
+        "elements": [
+            {"id": "p1", "role": "p", "name": "Delete item"},
+            {"id": "h1", "role": "h1", "name": "Settings"},
+            {"id": "a1", "role": "a", "name": "Workspace"},
+            {"id": "s1", "role": "span", "name": "Ready"},
+            {"id": "li1", "role": "li", "name": "架构简报"},
+        ],
+    }
+    i18n_findings, _ = live_visual_detectors.detect_untranslated_zh(dom_payload)
+    flagged = {f.metrics["text"] for f in i18n_findings}
+    assert flagged == {"Delete item", "Settings", "Workspace", "Ready"}
+
+    single_icon = {
+        "elements": [
+            {"id": "solo-ico", "role": "image", "rect": {"x": 0, "y": 0, "width": 24, "height": 24}},
+        ]
+    }
+    icon_findings, icon_meta = live_visual_detectors.detect_icon_geometry(single_icon)
+    assert icon_findings == []
+    assert icon_meta["status"] == "UNMEASURED"
+
+
+def test_native_web_audit_target_resolution_aria_failure_http_404_and_blank_unmeasured(tmp_path: Path) -> None:
+    # 1. Target lookup by platform == "web" under custom target ID "portal"
+    web_dir = tmp_path / "dist-web"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<html><body><main>ok</main></body></html>", encoding="utf-8")
+    (tmp_path / "faber.yaml").write_text(
+        """
+version: 1
+targets:
+  portal:
+    platform: web
+    serve:
+      argv: ["__faber_static__", "dist-web"]
+routes:
+  dashboard:
+    web:
+      open: "/?faber_route=dashboard"
+      ready: "[data-testid='ready']"
+""",
+        encoding="utf-8",
+    )
+    cfg = native_web_audit._load_web_config(tmp_path)
+    assert cfg["webDir"] == web_dir.resolve()
+    assert cfg["routes"] == ["dashboard"]
+    assert cfg["readySelectors"]["dashboard"] == "[data-testid='ready']"
+
+    def _fake_node_write(raw_cells: list[dict[str, object]]):
+        def _fake_run(cmd, env=None, capture_output=True, text=True, timeout=120, check=False):
+            cfg_obj = json.loads(Path(cmd[2]).read_text(encoding="utf-8"))
+            Path(cfg_obj["resultPath"]).write_text(json.dumps({"cells": raw_cells}), encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        return _fake_run
+
+    ready_caps = {
+        "nodeAvailable": True,
+        "playwrightModule": "playwright",
+        "chromiumExecutable": "/fake/chromium",
+        "axeMode": "axe-core",
+        "axePath": "/fake/axe.min.js",
+        "status": "READY",
+        "reason": None,
+        "remediation": None,
+    }
+
+    # 2. ariaSnapshot() failure -> INFRA_ERROR (ARIA_CAPTURE_FAILED) and MUST NOT write/overwrite baseline
+    snap_file = semantic_tree.snapshot_path(tmp_path, "web", "dashboard", "populated-light-en")
+    snap_file.parent.mkdir(parents=True, exist_ok=True)
+    snap_file.write_text("schemaVersion: \"1.0\"\nplatform: web\nchildren:\n  - role: main\n", encoding="utf-8")
+    original_yaml = snap_file.read_text(encoding="utf-8")
+    aria_fail_cells = [{
+        "cellId": "dashboard-populated-light-en",
+        "route": "dashboard",
+        "fixture": "populated",
+        "theme": "light",
+        "locale": "en",
+        "url": "http://127.0.0.1:1/dashboard",
+        "navHttpStatus": 200,
+        "ariaSnapshot": None,
+        "ariaError": "locator.ariaSnapshot timed out",
+        "screenshotPath": str(_make_textured_png(tmp_path / "ok.png")),
+        "dom": {"elements": [], "contentRegions": [], "viewport": {"x": 0, "y": 0, "width": 800, "height": 600}, "devicePixelRatio": 1},
+        "axeStatus": "MEASURED",
+        "axeViolations": [],
+        "pageErrors": [],
+    }]
+    with mock.patch.object(native_web_audit, "probe_node_playwright_capabilities", return_value=ready_caps), \
+         mock.patch.object(native_web_audit.subprocess, "run", side_effect=_fake_node_write(aria_fail_cells)):
+        res = native_web_audit.run_web_native_audit(tmp_path, fixtures=["populated"], themes=["light"], locales=["en"], update_snapshots=True)
+    assert res["status"] == "INFRA_ERROR"
+    assert res["reason"] == "ARIA_CAPTURE_FAILED"
+    assert snap_file.read_text(encoding="utf-8") == original_yaml
+
+    # 3. HTTP 404 navigation rejection -> FAIL (WEB-NAV-HTTP-ERROR) without snapshotting
+    http_404_cells = [{
+        "cellId": "dashboard-populated-light-en",
+        "route": "dashboard",
+        "fixture": "populated",
+        "theme": "light",
+        "locale": "en",
+        "url": "http://127.0.0.1:1/missing",
+        "navHttpStatus": 404,
+        "navError": "HTTP 404",
+        "ariaSnapshot": None,
+        "ariaError": None,
+        "screenshotPath": None,
+        "dom": None,
+        "axeStatus": "UNMEASURED",
+        "axeViolations": [],
+        "pageErrors": [],
+    }]
+    with mock.patch.object(native_web_audit, "probe_node_playwright_capabilities", return_value=ready_caps), \
+         mock.patch.object(native_web_audit.subprocess, "run", side_effect=_fake_node_write(http_404_cells)):
+        res404 = native_web_audit.run_web_native_audit(tmp_path, fixtures=["populated"], themes=["light"], locales=["en"])
+    assert res404["status"] == "FAIL"
+    assert any(f["ruleId"] == "WEB-NAV-HTTP-ERROR" for f in res404["findings"])
+    assert res404["snapshots"] == []
+
+    # 4. detect_blank_tile UNMEASURED (IMAGE_DECODER_MISSING) prevents overall PASS
+    valid_cells = [{
+        "cellId": "dashboard-populated-light-en",
+        "route": "dashboard",
+        "fixture": "populated",
+        "theme": "light",
+        "locale": "en",
+        "url": "http://127.0.0.1:1/dashboard",
+        "navHttpStatus": 200,
+        "ariaSnapshot": "- main:\n  - heading \"Ready\"",
+        "ariaError": None,
+        "screenshotPath": str(tmp_path / "ok.png"),
+        "dom": {"elements": [], "contentRegions": [], "viewport": {"x": 0, "y": 0, "width": 800, "height": 600}, "devicePixelRatio": 1},
+        "axeStatus": "MEASURED",
+        "axeViolations": [],
+        "pageErrors": [],
+    }]
+    with mock.patch.object(native_web_audit, "probe_node_playwright_capabilities", return_value=ready_caps), \
+         mock.patch.object(native_web_audit.subprocess, "run", side_effect=_fake_node_write(valid_cells)), \
+         mock.patch.object(live_visual_detectors, "Image", None):
+        res_unm = native_web_audit.run_web_native_audit(tmp_path, fixtures=["populated"], themes=["light"], locales=["en"], update_snapshots=True)
+    assert res_unm["status"] == "UNMEASURED"
+    assert res_unm["detectorsStatus"] == "UNMEASURED"
+    assert res_unm["reason"] == "IMAGE_DECODER_MISSING"
+
+
+def test_mochie_live_layout_detectors() -> None:
+    # 1. VIS-FLOATING-SIDEBAR
+    floating_payload = {
+        "elements": [
+            {
+                "id": "groups-sidebar",
+                "role": "sidebar",
+                "rect": {"x": 0, "y": 0, "width": 260, "height": 800},
+                "children": [
+                    {"id": "grp-1", "role": "listitem", "rect": {"x": 12, "y": 320, "width": 236, "height": 36}},
+                    {"id": "grp-2", "role": "listitem", "rect": {"x": 12, "y": 364, "width": 236, "height": 36}},
+                ],
+            }
+        ]
+    }
+    f_bad, m_bad = live_visual_detectors.detect_floating_sidebar(floating_payload)
+    assert m_bad["status"] == "FAIL"
+    assert f_bad[0].code == "VIS-FLOATING-SIDEBAR"
+
+    anchored_payload = {
+        "elements": [
+            {
+                "id": "groups-sidebar",
+                "role": "sidebar",
+                "rect": {"x": 0, "y": 0, "width": 260, "height": 800},
+                "children": [
+                    {"id": "grp-1", "role": "listitem", "rect": {"x": 12, "y": 24, "width": 236, "height": 36}},
+                    {"id": "grp-2", "role": "listitem", "rect": {"x": 12, "y": 68, "width": 236, "height": 36}},
+                ],
+            }
+        ]
+    }
+    f_ok, m_ok = live_visual_detectors.detect_floating_sidebar(anchored_payload)
+    assert m_ok["status"] == "PASS"
+    assert f_ok == []
+
+    # 2. VIS-DUPLICATE-EMPTY-STATE
+    dup_empty_payload = {
+        "elements": [
+            {
+                "id": "split-window",
+                "role": "AXWindow",
+                "rect": {"x": 0, "y": 0, "width": 1000, "height": 700},
+                "children": [
+                    {
+                        "id": "left-pane",
+                        "role": "group",
+                        "children": [{"id": "left-empty", "role": "text", "name": "No items yet"}],
+                    },
+                    {
+                        "id": "right-pane",
+                        "role": "group",
+                        "children": [{"id": "right-empty", "role": "text", "name": "Nothing selected"}],
+                    },
+                ],
+            }
+        ]
+    }
+    d_bad, dm_bad = live_visual_detectors.detect_duplicate_empty_state(dup_empty_payload)
+    assert dm_bad["status"] == "FAIL"
+    assert d_bad[0].code == "VIS-DUPLICATE-EMPTY-STATE"
+
+    single_empty_payload = {
+        "elements": [
+            {
+                "id": "split-window",
+                "role": "AXWindow",
+                "children": [
+                    {"id": "left-pane", "role": "group", "children": [{"id": "row-1", "role": "row", "name": "Alpha"}]},
+                    {"id": "right-pane", "role": "group", "children": [{"id": "right-empty", "role": "text", "name": "Nothing selected"}]},
+                ],
+            }
+        ]
+    }
+    d_ok, dm_ok = live_visual_detectors.detect_duplicate_empty_state(single_empty_payload)
+    assert dm_ok["status"] == "PASS"
+    assert d_ok == []
+
+    # 3. VIS-JUMPING-ACTION
+    empty_doc = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [{"id": "done-btn", "role": "button", "name": "Done", "rect": {"x": 40, "y": 20, "width": 80, "height": 32}}],
+    }
+    pop_doc_jumped = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [{"id": "done-btn", "role": "button", "name": "Done", "rect": {"x": 860, "y": 20, "width": 80, "height": 32}}],
+    }
+    pop_doc_stable = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [{"id": "done-btn", "role": "button", "name": "Done", "rect": {"x": 860, "y": 20, "width": 80, "height": 32}}],
+    }
+    empty_doc_right = {
+        "viewport": {"x": 0, "y": 0, "width": 1000, "height": 700},
+        "elements": [{"id": "done-btn", "role": "button", "name": "Done", "rect": {"x": 850, "y": 20, "width": 80, "height": 32}}],
+    }
+    j_bad, jm_bad = live_visual_detectors.detect_jumping_action(empty_doc, pop_doc_jumped)
+    assert jm_bad["status"] == "FAIL"
+    assert j_bad[0].code == "VIS-JUMPING-ACTION"
+
+    j_ok, jm_ok = live_visual_detectors.detect_jumping_action(empty_doc_right, pop_doc_stable)
+    assert jm_ok["status"] == "PASS"
+    assert j_ok == []
+
+
+def test_mochie_cross_struct_swiftui_ast_rules(tmp_path: Path) -> None:
+    from conformance.analyzers.swift_ast import analyze_swift, extract_swift_view_structs
+
+    child_src = """
+import SwiftUI
+struct PreferencesSheet: View {
+    var body: some View {
+        ScrollView {
+            Text("Prefs")
+        }
+    }
+}
+struct GoodSheet: View {
+    var body: some View {
+        ScrollView {
+            Text("Good")
+        }
+        .frame(minWidth: DS.sheetMinWidth, minHeight: DS.sheetMinHeight)
+    }
+}
+"""
+    module_views = extract_swift_view_structs(child_src)
+
+    parent_src = """
+import SwiftUI
+struct HostView: View {
+    @State var showBad = false
+    @State var showGood = false
+    @State var mode = 0
+    @State var hasExtra = false
+    @State var items: [String] = []
+
+    var body: some View {
+        VStack {
+            ScrollView {
+                groupedForm
+            }
+            Picker("Mode", selection: $mode) {
+                Text("One").tag(0)
+                if hasExtra {
+                    Text("Two").tag(1)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if items.count >= 2 {
+                Picker("Safe", selection: $mode) {
+                    Text("A").tag(0)
+                    if hasExtra {
+                        Text("B").tag(1)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Button {
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel("Add")
+
+            Button {
+            } label: {
+                Image(systemName: "minus")
+            }
+            .accessibilityLabel("Remove")
+            .help("Remove item")
+        }
+        .sheet(isPresented: $showBad) {
+            PreferencesSheet()
+        }
+        .sheet(isPresented: $showGood) {
+            GoodSheet()
+        }
+    }
+
+    var groupedForm: some View {
+        Form {
+            Text("Row")
+        }
+        .formStyle(.grouped)
+    }
+}
+"""
+    findings = analyze_swift(
+        tmp_path / "HostView.swift",
+        parent_src,
+        platform="macos",
+        mask_platform_branches=True,
+        module_views=module_views,
+    )
+    by_rule = [f for f in findings]
+    sheet_findings = [f for f in by_rule if f.rule_id == "SWIFT-SHEET-FRAME"]
+    assert len(sheet_findings) == 1
+    assert "PreferencesSheet" in sheet_findings[0].message
+
+    assert sum(1 for f in by_rule if f.rule_id == "SWIFT-NESTED-SCROLL-FORM") == 1
+    assert sum(1 for f in by_rule if f.rule_id == "SWIFT-SEGMENTED-CONDITIONAL") == 1
+    help_findings = [f for f in by_rule if f.rule_id == "SWIFT-ICON-BUTTON-HELP"]
+    assert len(help_findings) == 1
+    assert help_findings[0].severity == "warning"
+
+    # iOS skips macOS-only sheet frame & help rules
+    ios_findings = analyze_swift(
+        tmp_path / "HostView.swift",
+        parent_src,
+        platform="ios",
+        mask_platform_branches=True,
+        module_views=module_views,
+    )
+    assert not any(f.rule_id == "SWIFT-SHEET-FRAME" for f in ios_findings)
+    assert not any(f.rule_id == "SWIFT-ICON-BUTTON-HELP" for f in ios_findings)

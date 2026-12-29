@@ -58,7 +58,7 @@ if __package__ in (None, ""):
         resolve_token_prefixes,
     )
     from conformance.analyzers.rust_ast import analyze_gtk_css
-    from conformance.analyzers.swift_ast import is_swift_file_for_platform
+    from conformance.analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from conformance.rubric import build_rubric, MAX_SCREENS
     from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
     from conformance.core_adapter import evaluate
@@ -94,7 +94,7 @@ else:
     )
     from .analyzers.common import is_token_definition_file, load_faber_yaml_config, resolve_token_prefixes
     from .analyzers.rust_ast import analyze_gtk_css
-    from .analyzers.swift_ast import is_swift_file_for_platform
+    from .analyzers.swift_ast import extract_swift_view_structs, is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
     from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
     from .core_adapter import evaluate
@@ -477,11 +477,25 @@ def run_unified_audit(
         extra_token_prefixes = resolve_token_prefixes(faber_cfg, platform)
         inline = {}
         files_scanned = 0
+        swift_module_views: Dict[str, str] = {}
+        cached_sources: Dict[Path, str] = {}
         for fpath in files:
-            src = fpath.read_text(encoding="utf-8")
-            ext = fpath.suffix.lower()
-            if ext == ".swift" and not is_swift_file_for_platform(fpath, src, platform, root=root):
+            if fpath.suffix.lower() != ".swift":
                 continue
+            src = fpath.read_text(encoding="utf-8")
+            if not is_swift_file_for_platform(fpath, src, platform, root=root):
+                continue
+            cached_sources[fpath] = src
+            swift_module_views.update(extract_swift_view_structs(src))
+
+        for fpath in files:
+            ext = fpath.suffix.lower()
+            if ext == ".swift":
+                if fpath not in cached_sources:
+                    continue
+                src = cached_sources[fpath]
+            else:
+                src = fpath.read_text(encoding="utf-8")
             files_scanned += 1
             for item in _scan_inline_allows(fpath, root):
                 if item["ruleId"] not in excluded:
@@ -494,6 +508,7 @@ def run_unified_audit(
                     platform=platform,
                     mask_platform_branches=True,
                     extra_token_prefixes=extra_token_prefixes,
+                    module_views=swift_module_views,
                 )
             elif platform == "linux" and ext == ".css":
                 file_findings = analyze_gtk_css(fpath, src, extra_token_prefixes=extra_token_prefixes)

@@ -31,11 +31,11 @@ if __package__ in (None, ""):
     _CONFORMANCE_DIR = str(Path(__file__).resolve().parent)
     if _CONFORMANCE_DIR not in sys.path:
         sys.path.insert(0, _CONFORMANCE_DIR)
-    from live_visual_detectors import run_live_visual_detectors  # type: ignore[import-not-found]
+    from live_visual_detectors import detect_jumping_action, run_live_visual_detectors  # type: ignore[import-not-found]
     from semantic_tree import compare_or_update_snapshot, diff_to_findings, normalize_semantic_tree  # type: ignore[import-not-found]
     from yaml_compat import loads_yaml  # type: ignore[import-not-found]
 else:
-    from .live_visual_detectors import run_live_visual_detectors
+    from .live_visual_detectors import detect_jumping_action, run_live_visual_detectors
     from .semantic_tree import compare_or_update_snapshot, diff_to_findings, normalize_semantic_tree
     from .yaml_compat import loads_yaml
 
@@ -251,6 +251,7 @@ console.log(JSON.stringify({ pwMod, chromiumPath, axeMode, axePath }));
 def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]] = None) -> Dict[str, Any]:
     web_dir = project_root / "web"
     route_paths: Dict[str, str] = {}
+    ready_selectors: Dict[str, str] = {}
     routes: List[str] = []
     manifest_path = project_root / "faber.yaml"
     if manifest_path.is_file():
@@ -260,7 +261,17 @@ def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]]
             doc = {}
         if isinstance(doc, dict):
             targets = doc.get("targets") or {}
-            web_target = targets.get("web") if isinstance(targets, dict) else None
+            web_target: Optional[Dict[str, Any]] = None
+            if isinstance(targets, dict):
+                for tkey, tval in targets.items():
+                    if not isinstance(tval, dict):
+                        continue
+                    tplat = str(tval.get("platform") or "").strip().lower()
+                    if tplat == "web":
+                        web_target = tval
+                        break
+                if web_target is None and isinstance(targets.get("web"), dict):
+                    web_target = targets["web"]
             if isinstance(web_target, dict):
                 serve = web_target.get("serve") or {}
                 argv = serve.get("argv") if isinstance(serve, dict) else None
@@ -274,15 +285,18 @@ def _load_web_config(project_root: Path, *, explicit_routes: Optional[List[str]]
                     if not isinstance(rval, dict):
                         continue
                     web_cfg = rval.get("web")
-                    if isinstance(web_cfg, dict) and web_cfg.get("open"):
-                        route_paths[str(rname)] = str(web_cfg["open"])
+                    if isinstance(web_cfg, dict):
+                        if web_cfg.get("open"):
+                            route_paths[str(rname)] = str(web_cfg["open"])
+                        if web_cfg.get("ready"):
+                            ready_selectors[str(rname)] = str(web_cfg["ready"])
                     routes.append(str(rname))
 
     if explicit_routes:
         routes = [r for r in explicit_routes if r]
     if not routes:
         routes = ["home"]
-    return {"webDir": web_dir, "routes": routes, "routePaths": route_paths}
+    return {"webDir": web_dir, "routes": routes, "routePaths": route_paths, "readySelectors": ready_selectors}
 
 
 def _merge_query_url(base_url: str, route_open: Optional[str], route: str, fixture: str, theme: str, locale: str) -> str:
@@ -334,14 +348,52 @@ async function main() {
       page.on("pageerror", err => pageErrors.push(String(err)));
       page.on("console", msg => { if (msg.type() === "error") consoleErrors.push(msg.text()); });
 
-      await page.goto(cell.url, { waitUntil: "networkidle", timeout: 15000 });
+      const resp = await page.goto(cell.url, { waitUntil: "networkidle", timeout: 15000 });
+      const navHttpStatus = resp ? resp.status() : null;
+      if (navHttpStatus !== null && navHttpStatus >= 400) {
+        cells.push({
+          cellId: cell.cellId,
+          route: cell.route,
+          fixture: cell.fixture,
+          theme: cell.theme,
+          locale: cell.locale,
+          url: cell.url,
+          navHttpStatus,
+          navError: `HTTP ${navHttpStatus}`,
+          readyError: null,
+          ariaSnapshot: null,
+          ariaError: null,
+          screenshotPath: null,
+          dom: null,
+          axeStatus: "UNMEASURED",
+          axeViolations: [],
+          axeError: null,
+          pageErrors,
+          consoleErrors,
+        });
+        await context.close();
+        continue;
+      }
+
+      let readyError = null;
+      if (cell.readySelector) {
+        try {
+          await page.locator(cell.readySelector).first().waitFor({ state: "visible", timeout: 10000 });
+        } catch (e) {
+          readyError = String(e);
+        }
+      }
       await page.waitForTimeout(80);
 
-      let ariaSnapshot = "";
+      let ariaSnapshot = null;
+      let ariaError = null;
       try {
         ariaSnapshot = await page.locator("body").ariaSnapshot();
+        if (typeof ariaSnapshot !== "string" || !ariaSnapshot.trim()) {
+          ariaError = "ariaSnapshot() returned empty output";
+        }
       } catch (e) {
-        ariaSnapshot = "";
+        ariaError = String(e);
       }
 
       const dom = await page.evaluate(() => {
@@ -427,8 +479,12 @@ async function main() {
         theme: cell.theme,
         locale: cell.locale,
         url: cell.url,
+        navHttpStatus,
+        navError: null,
+        readyError,
         screenshotPath,
         ariaSnapshot,
+        ariaError,
         dom,
         axeStatus,
         axeViolations,
@@ -524,6 +580,7 @@ def run_web_native_audit(
         plan_cells = []
         for route in matrix_routes:
             route_open = cfg["routePaths"].get(route)
+            ready_selector = cfg["readySelectors"].get(route)
             for fixture in matrix_fixtures:
                 for theme in matrix_themes:
                     for locale in matrix_locales:
@@ -538,6 +595,7 @@ def run_web_native_audit(
                             "locale": locale,
                             "stateSlug": state_slug,
                             "url": cell_url,
+                            "readySelector": ready_selector,
                         })
 
         script_path = work_dir / "run_playwright_audit.js"
@@ -590,6 +648,10 @@ def run_web_native_audit(
         any_snapshot_missing = False
         any_snapshot_updated = False
         any_axe_infra = False
+        any_aria_infra = False
+        any_detector_unmeasured = False
+        det_unmeasured_reasons: List[str] = []
+        dom_by_key: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
 
         for cell in raw.get("cells") or []:
             cell_id = str(cell["cellId"])
@@ -598,41 +660,124 @@ def run_web_native_audit(
             theme = str(cell["theme"])
             locale = str(cell["locale"])
             state_slug = f"{fixture}-{theme}-{locale}"
-            png_path = Path(cell["screenshotPath"])
+
+            # 0. Reject failed HTTP navigations before snapshotting or counting measured
+            nav_http_status = cell.get("navHttpStatus")
+            if cell.get("navError") or (isinstance(nav_http_status, int) and nav_http_status >= 400):
+                findings.append({
+                    "ruleId": "WEB-NAV-HTTP-ERROR",
+                    "source": "native-web",
+                    "tier": "runtime",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "cellId": cell_id,
+                    "path": "",
+                    "line": 0,
+                    "snippet": str(nav_http_status or cell.get("navError")),
+                    "elementId": "document",
+                    "message": f"Navigation to {cell.get('url')} returned HTTP {nav_http_status}.",
+                    "metrics": {"httpStatus": nav_http_status},
+                })
+                cell_summaries.append({
+                    "cellId": cell_id,
+                    "route": route,
+                    "fixture": fixture,
+                    "theme": theme,
+                    "locale": locale,
+                    "axeStatus": "UNMEASURED",
+                    "axeViolationCount": 0,
+                    "snapshotStatus": "INFRA_ERROR",
+                    "navHttpStatus": nav_http_status,
+                    "detectors": {"status": "UNMEASURED", "reason": "NAV_HTTP_ERROR"},
+                    "pageErrorCount": len(cell.get("pageErrors") or []),
+                })
+                continue
+
+            if cell.get("readyError"):
+                findings.append({
+                    "ruleId": "WEB-READY-SELECTOR-TIMEOUT",
+                    "source": "native-web",
+                    "tier": "runtime",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "cellId": cell_id,
+                    "path": "",
+                    "line": 0,
+                    "snippet": str(cell.get("readyError"))[:120],
+                    "elementId": route,
+                    "message": f"Ready selector did not become visible for {cell_id}: {cell.get('readyError')}",
+                    "metrics": {},
+                })
+
+            png_path = Path(cell["screenshotPath"]) if cell.get("screenshotPath") else None
             dom = cell.get("dom") or {}
             dpr = float(dom.get("devicePixelRatio") or 1.0)
             to_px = [dpr, 0.0, 0.0, dpr, 0.0, 0.0]
 
-            # 1. Semantic tree snapshot comparison/update
-            sem_tree = normalize_semantic_tree(
-                cell.get("ariaSnapshot") or "",
-                platform="web",
-                route=route,
-                state=state_slug,
-                include_bounds=False,
-            )
-            snap_res = compare_or_update_snapshot(
-                project_root,
-                "web",
-                route,
-                state_slug,
-                sem_tree,
-                update_snapshots=update_snapshots,
-                ignore_bounds=True,
-            )
-            if snap_res["updated"]:
-                any_snapshot_updated = True
-            if snap_res["status"] == "MISSING_BASELINE":
-                any_snapshot_missing = True
-            elif snap_res["status"] == "FAIL" and snap_res.get("diff"):
-                findings.extend(
-                    diff_to_findings(
-                        snap_res["diff"],
-                        cell_id=cell_id,
-                        snapshot_file=Path(snap_res["path"]),
-                        source="native-web",
-                    )
+            # 1. Semantic tree snapshot comparison/update (never overwrite or emit empty tree on capture failure or ready timeout)
+            aria_error = cell.get("ariaError")
+            aria_text = cell.get("ariaSnapshot")
+            if cell.get("readyError"):
+                snap_res = {
+                    "status": "INFRA_ERROR",
+                    "updated": False,
+                    "path": "",
+                    "diff": None,
+                }
+                sem_tree = None
+            elif aria_error or not isinstance(aria_text, str) or not aria_text.strip():
+                any_aria_infra = True
+                snap_res = {
+                    "status": "INFRA_ERROR",
+                    "updated": False,
+                    "path": "",
+                    "diff": None,
+                }
+                sem_tree = None
+                findings.append({
+                    "ruleId": "ARIA_CAPTURE_FAILED",
+                    "source": "native-web",
+                    "tier": "runtime",
+                    "severity": "error",
+                    "confidence": "measured",
+                    "cellId": cell_id,
+                    "path": "",
+                    "line": 0,
+                    "snippet": str(aria_error or "empty ariaSnapshot")[:120],
+                    "elementId": "body",
+                    "message": f"ariaSnapshot() capture failed for {cell_id}: {aria_error or 'empty snapshot'}",
+                    "metrics": {},
+                })
+            else:
+                sem_tree = normalize_semantic_tree(
+                    aria_text,
+                    platform="web",
+                    route=route,
+                    state=state_slug,
+                    include_bounds=False,
                 )
+                snap_res = compare_or_update_snapshot(
+                    project_root,
+                    "web",
+                    route,
+                    state_slug,
+                    sem_tree,
+                    update_snapshots=update_snapshots,
+                    ignore_bounds=True,
+                )
+                if snap_res["updated"]:
+                    any_snapshot_updated = True
+                if snap_res["status"] == "MISSING_BASELINE":
+                    any_snapshot_missing = True
+                elif snap_res["status"] == "FAIL" and snap_res.get("diff"):
+                    findings.extend(
+                        diff_to_findings(
+                            snap_res["diff"],
+                            cell_id=cell_id,
+                            snapshot_file=Path(snap_res["path"]),
+                            source="native-web",
+                        )
+                    )
             snapshot_records.append({
                 "cellId": cell_id,
                 "route": route,
@@ -647,9 +792,11 @@ def run_web_native_audit(
                 "platform": "web",
                 "elements": dom.get("elements") or [],
                 "contentRegions": dom.get("contentRegions") or [],
+                "viewport": dom.get("viewport"),
                 "locale": locale,
                 "fixtureState": fixture,
             }
+            dom_by_key[(route, theme, locale, fixture)] = det_payload
             det_findings, det_meta = run_live_visual_detectors(
                 det_payload,
                 image_path=png_path,
@@ -659,6 +806,12 @@ def run_web_native_audit(
                 locale=locale,
                 fixture_state=fixture,
             )
+            blank_meta = det_meta.get("blankTile") or {}
+            if blank_meta.get("status") == "UNMEASURED":
+                any_detector_unmeasured = True
+                r = str(blank_meta.get("reason") or "BLANK_TILE_UNMEASURED")
+                if r not in det_unmeasured_reasons:
+                    det_unmeasured_reasons.append(r)
             for df in det_findings:
                 findings.append({
                     "ruleId": df.code,
@@ -739,18 +892,56 @@ def run_web_native_audit(
                 "pageErrorCount": len(cell.get("pageErrors") or []),
             })
 
+        # 5. Cross-state VIS-JUMPING-ACTION detector (empty vs populated per route/theme/locale)
+        seen_pairs: set[Tuple[str, str, str]] = set()
+        for (route, theme, locale, fixture) in sorted(dom_by_key.keys()):
+            pair_key = (route, theme, locale)
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
+            empty_doc = dom_by_key.get((route, theme, locale, "empty"))
+            pop_doc = dom_by_key.get((route, theme, locale, "populated"))
+            if empty_doc and pop_doc:
+                jump_findings, _ = detect_jumping_action(
+                    empty_doc, pop_doc, cell_id=f"{route}-{theme}-{locale}"
+                )
+                for jf in jump_findings:
+                    findings.append({
+                        "ruleId": jf.code,
+                        "source": "native-web",
+                        "tier": "runtime",
+                        "severity": "error" if jf.severity == "FAIL" else "warning",
+                        "confidence": "measured",
+                        "cellId": jf.cell_id,
+                        "path": "",
+                        "line": 0,
+                        "snippet": jf.element_id,
+                        "elementId": jf.element_id,
+                        "message": jf.message,
+                        "metrics": jf.metrics,
+                    })
+
         overall_axe = (
             "INFRA_ERROR" if any_axe_infra
             else ("UNMEASURED" if (any_axe_unmeasured or not any_axe_measured) else "MEASURED")
         )
+        detectors_status = "UNMEASURED" if any_detector_unmeasured else "MEASURED"
         has_errors = any(f["severity"] == "error" for f in findings)
         remediation_parts: List[str] = []
         if overall_axe == "UNMEASURED":
             remediation_parts.append(caps["remediation"] or "Install axe-core for runtime WCAG auditing.")
+        if any_detector_unmeasured:
+            remediation_parts.append(
+                f"Live visual detector(s) UNMEASURED ({', '.join(det_unmeasured_reasons)}); ensure Pillow is installed."
+            )
         if any_snapshot_missing:
             remediation_parts.append("Run with --update-snapshots to record initial .faber/snapshots/web/**/*.tree.yaml baselines.")
 
-        if has_errors:
+        if any_aria_infra:
+            status = "INFRA_ERROR"
+            reason = "ARIA_CAPTURE_FAILED"
+            exit_code = EXIT_INFRA
+        elif has_errors:
             status = "FAIL"
             reason = "FINDINGS"
             exit_code = EXIT_FAIL
@@ -761,6 +952,10 @@ def run_web_native_audit(
         elif overall_axe == "UNMEASURED":
             status = "UNMEASURED"
             reason = "AXE_MISSING"
+            exit_code = EXIT_PASS
+        elif any_detector_unmeasured:
+            status = "UNMEASURED"
+            reason = det_unmeasured_reasons[0]
             exit_code = EXIT_PASS
         elif any_snapshot_missing:
             status = "UNMEASURED"
@@ -777,6 +972,7 @@ def run_web_native_audit(
             "reason": reason,
             "exitCode": exit_code,
             "axeStatus": overall_axe,
+            "detectorsStatus": detectors_status,
             "axeMode": caps.get("axeMode"),
             "snapshotUpdated": any_snapshot_updated,
             "snapshots": snapshot_records,
@@ -785,6 +981,7 @@ def run_web_native_audit(
             "detail": (
                 f"Audited {len(cell_summaries)} web cell(s) via {caps['playwrightModule']}"
                 + (f" + {caps['axeMode']}" if caps.get("axeMode") else " (axe UNMEASURED)")
+                + (f" (detectors UNMEASURED: {','.join(det_unmeasured_reasons)})" if any_detector_unmeasured else "")
                 + f"; findings={len(findings)}, snapshotsUpdated={any_snapshot_updated}."
             ),
             "remediation": " ".join(remediation_parts) if remediation_parts else "",

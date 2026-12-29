@@ -1457,6 +1457,303 @@ def _mask_inactive_platform_branches(source: str, platform: str) -> str:
     return "".join(out_lines)
 
 
+_SWIFT_VIEW_STRUCT_RE = re.compile(
+    r"\bstruct\s+([A-Z][A-Za-z0-9_]*)\s*:[^{]*\bView\b[^{]*\{"
+)
+_SWIFT_LOCAL_VIEW_MEMBER_RE = re.compile(
+    r"(?:\bvar\s+([a-z_][A-Za-z0-9_]*)\s*:\s*(?:some\s+View|AnyView)\s*\{|\bfunc\s+([a-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*->\s*(?:some\s+View|AnyView)\s*\{)"
+)
+_SWIFT_HEIGHT_FRAME_RE = re.compile(r"\.frame\s*\([^)]*\b(?:minHeight|idealHeight)\s*:")
+_SWIFT_FIXED_HEIGHT_FRAME_RE = re.compile(r"\.frame\s*\([^)]*\bheight\s*:")
+_SWIFT_GROUPED_FORM_RE = re.compile(r"\bForm\s*\{[\s\S]*?\.formStyle\s*\(\s*\.grouped\s*\)")
+_SWIFT_COND_IF_RE = re.compile(r"(?<!#)\bif\s+")
+_SWIFT_SEGMENT_GUARD_RE = re.compile(r"\.count\s*(?:>=\s*[2-9]|>\s*1)\b")
+_SWIFT_NON_VIEW_CTORS = frozenset({
+    "Text", "Image", "Button", "Label", "ScrollView", "Form", "List", "Group",
+    "VStack", "HStack", "ZStack", "LazyVStack", "LazyHStack", "Grid", "Section",
+    "NavigationStack", "NavigationSplitView", "GeometryReader", "ForEach",
+    "Spacer", "Divider", "Color", "Rectangle", "RoundedRectangle", "Circle",
+    "Capsule", "Picker", "Toggle", "Slider", "TextField", "TextEditor",
+    "ProgressView", "EmptyView", "AnyView", "ToolbarItem", "Menu", "Link",
+    "ContentUnavailableView", "ViewThatFits", "TimelineView",
+})
+
+
+def extract_swift_view_structs(source: str) -> Dict[str, str]:
+    """Return `{StructName: bodyText}` for `View`-conforming structs in a Swift file."""
+    cleaned = strip_c_comments(source, nested_block=True)
+    views: Dict[str, str] = {}
+    for m in _SWIFT_VIEW_STRUCT_RE.finditer(cleaned):
+        body, _ = extract_brace_block(cleaned, m.end() - 1)
+        if body:
+            views[m.group(1)] = body
+    return views
+
+
+def _extract_swift_local_view_members(code: str) -> Dict[str, str]:
+    members: Dict[str, str] = {}
+    for m in _SWIFT_LOCAL_VIEW_MEMBER_RE.finditer(code):
+        name = m.group(1) or m.group(2)
+        body, _ = extract_brace_block(code, m.end() - 1)
+        if name and body:
+            members[name] = body
+    return members
+
+
+def _extract_paren_block(text: str, open_idx: int) -> Tuple[str, int]:
+    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "(":
+        return "", open_idx
+    depth = 0
+    in_str = False
+    esc = False
+    for idx in range(open_idx, len(text)):
+        ch = text[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : idx], idx
+    return "", open_idx
+
+
+def _extract_modifier_tail(code: str, start_idx: int, max_chars: int = 360) -> str:
+    """Capture chained `.modifier(...)` calls immediately following a view closing brace."""
+    pos = start_idx
+    n = len(code)
+    collected: List[str] = []
+    while pos < n and len("".join(collected)) < max_chars:
+        ws_end = pos
+        while ws_end < n and code[ws_end] in " \t\r\n":
+            ws_end += 1
+        if ws_end < n and code[ws_end] == ".":
+            m = re.match(r"\.[A-Za-z_][A-Za-z0-9_]*", code[ws_end:])
+            if not m:
+                break
+            after = ws_end + len(m.group(0))
+            if after < n and code[after] == "(":
+                _, close_idx = _extract_paren_block(code, after)
+                if close_idx <= after:
+                    break
+                end_pos = close_idx + 1
+                # Optional trailing closure on modifier
+                chk = end_pos
+                while chk < n and code[chk] in " \t":
+                    chk += 1
+                if chk < n and code[chk] == "{":
+                    _, b_end = extract_brace_block(code, chk)
+                    end_pos = b_end + 1
+                collected.append(code[pos:end_pos])
+                pos = end_pos
+                continue
+            collected.append(code[pos:after])
+            pos = after
+            continue
+        break
+    return "".join(collected)
+
+
+def _check_mochie_swiftui_rules(
+    code: str,
+    raw_lines: List[str],
+    file_str: str,
+    platform: str,
+    findings: List[Finding],
+    *,
+    module_views: Optional[Dict[str, str]] = None,
+) -> None:
+    """Cross-struct SwiftUI AST rules preventing collapsed sheets, nested scroll forms, dynamic segmented pickers, and missing .help tooltips."""
+    local_views = extract_swift_view_structs(code)
+    all_views: Dict[str, str] = {}
+    if module_views:
+        all_views.update(module_views)
+    all_views.update(local_views)
+    local_members = _extract_swift_local_view_members(code)
+
+    # 1. SWIFT-SHEET-FRAME (macOS only)
+    if platform == "macos":
+        for m in re.finditer(r"\.sheet\s*\(", code):
+            line_no = line_at_offset(code, m.start())
+            if has_allow_comment(raw_lines, line_no, "SWIFT-SHEET-FRAME"):
+                continue
+            open_paren = m.end() - 1
+            args_text, close_paren = _extract_paren_block(code, open_paren)
+            sheet_body = ""
+            end_after_closure = close_paren + 1
+            chk = close_paren + 1
+            while chk < len(code) and code[chk] in " \t\r\n":
+                chk += 1
+            if chk < len(code) and code[chk] == "{":
+                sheet_body, b_end = extract_brace_block(code, chk)
+                end_after_closure = b_end + 1
+            else:
+                cm = re.search(r"\bcontent\s*:\s*\{", args_text)
+                if cm:
+                    sheet_body, _ = extract_brace_block(args_text, cm.end() - 1)
+            if not sheet_body:
+                continue
+            mod_tail = _extract_modifier_tail(code, end_after_closure)
+            combined_direct = sheet_body + mod_tail
+            has_height_direct = bool(
+                _SWIFT_HEIGHT_FRAME_RE.search(combined_direct)
+                or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(combined_direct)
+            )
+            child_bodies: List[str] = []
+            child_names: List[str] = []
+            for cm in re.finditer(r"\b([A-Z][A-Za-z0-9_]*)\s*\(", sheet_body):
+                cname = cm.group(1)
+                if cname in _SWIFT_NON_VIEW_CTORS:
+                    continue
+                cbody = all_views.get(cname)
+                if cbody:
+                    child_bodies.append(cbody)
+                    child_names.append(cname)
+            has_height_child = any(
+                _SWIFT_HEIGHT_FRAME_RE.search(cb) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(cb)
+                for cb in child_bodies
+            )
+            has_scroll = bool(
+                re.search(r"\bScrollView\b", sheet_body)
+                or any(re.search(r"\bScrollView\b", cb) for cb in child_bodies)
+            )
+            if not has_height_direct and not has_height_child:
+                via = f" (via {', '.join(child_names[:2])})" if child_names else ""
+                scroll_note = " wrapping ScrollView" if has_scroll else ""
+                findings.append(
+                    make_finding(
+                        "SWIFT-SHEET-FRAME",
+                        f"macOS .sheet{scroll_note}{via} lacks explicit minHeight/idealHeight in .frame(...) and risks collapsing.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0) + (child_names[0] if child_names else ""),
+                    )
+                )
+
+    # 2. SWIFT-NESTED-SCROLL-FORM
+    for m in re.finditer(r"\bScrollView\b(?:\s*\([^)]*\))?\s*\{", code):
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "SWIFT-NESTED-SCROLL-FORM"):
+            continue
+        scroll_body, _ = extract_brace_block(code, m.end() - 1)
+        if not scroll_body:
+            continue
+        nested = bool(_SWIFT_GROUPED_FORM_RE.search(scroll_body))
+        via = ""
+        if not nested:
+            for ident in re.findall(r"\b([a-z_][A-Za-z0-9_]*)\b", scroll_body):
+                mbody = local_members.get(ident)
+                if mbody and _SWIFT_GROUPED_FORM_RE.search(mbody):
+                    nested = True
+                    via = f" via '{ident}'"
+                    break
+        if nested:
+            findings.append(
+                make_finding(
+                    "SWIFT-NESTED-SCROLL-FORM",
+                    f"ScrollView wraps a grouped Form{via}; remove outer ScrollView because Form(.grouped) already scrolls.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # 3. SWIFT-SEGMENTED-CONDITIONAL
+    for m in re.finditer(r"\bPicker\s*\(", code):
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "SWIFT-SEGMENTED-CONDITIONAL"):
+            continue
+        open_paren = m.end() - 1
+        _, close_paren = _extract_paren_block(code, open_paren)
+        chk = close_paren + 1
+        while chk < len(code) and code[chk] in " \t\r\n":
+            chk += 1
+        if chk >= len(code) or code[chk] != "{":
+            continue
+        picker_body, b_end = extract_brace_block(code, chk)
+        mod_tail = _extract_modifier_tail(code, b_end + 1)
+        if not re.search(r"\.pickerStyle\s*\(\s*\.segmented\s*\)", mod_tail):
+            continue
+        if not _SWIFT_COND_IF_RE.search(picker_body):
+            continue
+        context_before = code[max(0, m.start() - 160) : m.start()]
+        if _SWIFT_SEGMENT_GUARD_RE.search(context_before):
+            continue
+        findings.append(
+            make_finding(
+                "SWIFT-SEGMENTED-CONDITIONAL",
+                "Segmented Picker contains conditional `if` branches without an outer count >= 2 guard.",
+                path=file_str,
+                line=line_no,
+                snippet=picker_body.strip().splitlines()[0][:80] if picker_body.strip() else "Picker(.segmented)",
+            )
+        )
+
+    # 4. SWIFT-ICON-BUTTON-HELP (macOS only, warning)
+    if platform == "macos":
+        for m in re.finditer(r"\bButton\s*(?:\(|\{)", code):
+            line_no = line_at_offset(code, m.start())
+            if has_allow_comment(raw_lines, line_no, "SWIFT-ICON-BUTTON-HELP"):
+                continue
+            label_body = ""
+            end_after = m.end()
+            if code[m.end() - 1] == "(":
+                _, close_paren = _extract_paren_block(code, m.end() - 1)
+                chk = close_paren + 1
+                while chk < len(code) and code[chk] in " \t\r\n":
+                    chk += 1
+                if chk < len(code) and code[chk] == "{":
+                    label_body, b_end = extract_brace_block(code, chk)
+                    end_after = b_end + 1
+                else:
+                    continue
+            else:
+                _, act_end = extract_brace_block(code, m.end() - 1)
+                rest = code[act_end + 1 :]
+                lm = re.match(r"\s*label\s*:\s*\{", rest)
+                if not lm:
+                    continue
+                lstart = act_end + 1 + lm.end() - 1
+                label_body, b_end = extract_brace_block(code, lstart)
+                end_after = b_end + 1
+            if not label_body:
+                continue
+            mod_tail = _extract_modifier_tail(code, end_after)
+            has_sf_symbol = bool(re.search(r"\bImage\s*\(\s*systemName\s*:", label_body))
+            is_icon_only_style = bool(re.search(r"\.labelStyle\s*\(\s*\.iconOnly\s*\)", mod_tail))
+            has_text = bool(
+                re.search(r"\b(?:Text|locText)\s*\(", label_body)
+                or (re.search(r"\bLabel\s*\{", label_body) and not is_icon_only_style)
+            )
+            has_icon_only_label = bool(
+                (re.search(r"\bLabel\s*\([^)]*systemImage\s*:", label_body) or re.search(r"\bLabel\s*\{", label_body))
+                and is_icon_only_style
+            )
+            if not ((has_sf_symbol and not has_text) or has_icon_only_label):
+                continue
+            if re.search(r"\.help\s*\(", mod_tail):
+                continue
+            findings.append(
+                make_finding(
+                    "SWIFT-ICON-BUTTON-HELP",
+                    "macOS icon-only Button lacks `.help(...)` tooltip.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=label_body.strip().splitlines()[0][:80],
+                    severity="warning",
+                )
+            )
+
+
 def analyze_swift_with_meta(
     path: Path,
     source: str,
@@ -1464,6 +1761,7 @@ def analyze_swift_with_meta(
     platform: str = "macos",
     mask_platform_branches: bool = False,
     extra_token_prefixes: Sequence[str] = (),
+    module_views: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
@@ -1776,6 +2074,11 @@ def analyze_swift_with_meta(
     # STA-001 & STA-002
     _check_ime_and_tray_state(code, file_str, findings)
 
+    # Cross-struct SwiftUI layout & accessibility rules (Mochie countermeasures)
+    _check_mochie_swiftui_rules(
+        code, raw_lines, file_str, platform.lower(), findings, module_views=module_views
+    )
+
     return findings, {"parser_backend": backend}
 
 
@@ -1786,6 +2089,7 @@ def analyze_swift(
     platform: str = "macos",
     mask_platform_branches: bool = False,
     extra_token_prefixes: Sequence[str] = (),
+    module_views: Optional[Dict[str, str]] = None,
 ) -> List[Finding]:
     """Analyze a Swift source file for Tier 1 scar rules."""
     findings, _ = analyze_swift_with_meta(
@@ -1794,5 +2098,6 @@ def analyze_swift(
         platform=platform,
         mask_platform_branches=mask_platform_branches,
         extra_token_prefixes=extra_token_prefixes,
+        module_views=module_views,
     )
     return findings

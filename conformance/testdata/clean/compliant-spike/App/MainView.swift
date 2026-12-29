@@ -13,10 +13,12 @@ struct MainView: View {
                         Image(systemName: "plus").fontWeight(.regular)
                     }
                     .accessibilityLabel("Add Icon")
+                    .help("Add Icon")
                     Button(action: {}) {
                         Image(systemName: "square.and.arrow.up").fontWeight(.regular)
                     }
                     .accessibilityLabel("Export Icon")
+                    .help("Export Icon")
                 }
                 // faber-allow: semantic-separator
                 Divider()
