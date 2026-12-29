@@ -723,7 +723,7 @@ extension MCPServer {
             let write = (try MCPTransport.strictBoolArg(arguments["write"], name: "write")) == true
             let repair = (try MCPTransport.strictBoolArg(arguments["repair"], name: "repair")) == true
             let explicitDryRun = try MCPTransport.strictBoolArg(arguments["dryRun"], name: "dryRun")
-            let effectiveDryRun = explicitDryRun ?? ((archetype != nil || withShell) ? !write : true)
+            let effectiveDryRun = explicitDryRun ?? true
             var projectPlatforms: [FaberPlatform] = []
             if let platform {
                 projectPlatforms.append(platform)

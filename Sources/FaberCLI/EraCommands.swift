@@ -27,8 +27,8 @@ enum EraCommands {
         guard plan.wroteFiles else { return plan }
         _ = try lock(project: plan.repoPath, json: true)
         var files = plan.files
-        if !files.contains("faber.lock.json") {
-            files.append("faber.lock.json")
+        if !files.contains(GoldenShellScaffolder.lockfileRelativePath) {
+            files.append(GoldenShellScaffolder.lockfileRelativePath)
             files.sort()
         }
         return GoldenShellPlan(

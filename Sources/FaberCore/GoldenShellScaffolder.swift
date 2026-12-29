@@ -1,3 +1,4 @@
+import Darwin
 import FaberProtocol
 import Foundation
 
@@ -72,6 +73,12 @@ public struct GoldenShellPlan: Codable, Equatable, Sendable {
 
 public enum GoldenShellScaffolder {
     public static let supportedPlatforms: Set<FaberPlatform> = [.macos, .web]
+    public static let lockfileRelativePath = "faber.lock.json"
+
+    private static func pathExistsOrIsSymlink(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0
+    }
 
     public static func resolvePlatforms(
         archetype: GoldenShellArchetype,
@@ -213,7 +220,11 @@ public enum GoldenShellScaffolder {
         let parsedManifest = try FaberManifest.parse(yaml: yamlFile.contents)
         _ = try parsedManifest.requirePlatformEras()
 
-        let sortedPaths = files.map(\.relativePath).sorted()
+        var sortedPaths = files.map(\.relativePath).sorted()
+        if !sortedPaths.contains(lockfileRelativePath) {
+            sortedPaths.append(lockfileRelativePath)
+            sortedPaths.sort()
+        }
         let faberYamlPath = repoURL.appendingPathComponent(FaberManifest.defaultRelativePath).path
 
         if write {
@@ -223,7 +234,7 @@ public enum GoldenShellScaffolder {
             let resolvedRoot = repoURL.resolvingSymlinksInPath()
             if !force {
                 let existing = sortedPaths.filter { rel in
-                    fm.fileExists(atPath: resolvedRoot.appendingPathComponent(rel).path)
+                    pathExistsOrIsSymlink(resolvedRoot.appendingPathComponent(rel).path)
                 }
                 if !existing.isEmpty {
                     throw RepoInitError.runtime(
@@ -615,14 +626,16 @@ public enum GoldenShellScaffolder {
     }
 
     private static func macOSBuildScript(appName: String, moduleName: String, bundleID: String) -> String {
-        """
+        let escapedDisplayName = xmlEscaped(appName)
+        let escapedBundleID = xmlEscaped(bundleID)
+        return """
         #!/usr/bin/env bash
         set -euo pipefail
 
         CONFIG="${CONFIG:-debug}"
         SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
         REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-        APP_DIR="${REPO_ROOT}/.build/app/\(appName).app"
+        APP_DIR="${REPO_ROOT}/.build/app/\(moduleName).app"
         CONTENTS_DIR="${APP_DIR}/Contents"
         MACOS_DIR="${CONTENTS_DIR}/MacOS"
         RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -636,13 +649,15 @@ public enum GoldenShellScaffolder {
         cp "${BIN_DIR}/\(moduleName)" "${MACOS_DIR}/\(moduleName)"
         chmod +x "${MACOS_DIR}/\(moduleName)"
 
+        shopt -s nullglob
         for bundle in "${BIN_DIR}"/*.bundle; do
             if [ -d "${bundle}" ]; then
                 cp -R "${bundle}" "${RESOURCES_DIR}/"
             fi
         done
+        shopt -u nullglob
 
-        cat > "${CONTENTS_DIR}/Info.plist" <<EOF
+        cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0">
@@ -652,9 +667,9 @@ public enum GoldenShellScaffolder {
             <key>CFBundleExecutable</key>
             <string>\(moduleName)</string>
             <key>CFBundleIdentifier</key>
-            <string>\(bundleID)</string>
+            <string>\(escapedBundleID)</string>
             <key>CFBundleName</key>
-            <string>\(appName)</string>
+            <string>\(escapedDisplayName)</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleShortVersionString</key>
@@ -744,8 +759,10 @@ public enum GoldenShellScaffolder {
                 ("nav.settings", "Preferences", "偏好设置"),
                 ("item.docOne", "Architecture Brief", "架构简报"),
                 ("item.docTwo", "Release Checklist", "发布清单"),
+                ("item.newEntry", "New Entry", "新条目"),
                 ("item.summaryOne", "Primary module layout and token definitions.", "核心模块结构与设计令牌定义。"),
                 ("item.summaryTwo", "Pre-flight verification notes and gate checks.", "发布前验证记录与门禁检查。"),
+                ("item.summaryNew", "User-created workspace entry.", "用户创建的工作区条目。"),
             ])
         }
 
@@ -859,7 +876,8 @@ public enum GoldenShellScaffolder {
     }
 
     private static func macOSAppSwift(moduleName: String, appName: String) -> String {
-        """
+        let escapedTitle = swiftStringLiteral(appName)
+        return """
         import SwiftUI
 
         @main
@@ -869,7 +887,7 @@ public enum GoldenShellScaffolder {
             #endif
 
             var body: some Scene {
-                WindowGroup("\(appName)") {
+                WindowGroup("\(escapedTitle)") {
                     #if DEBUG
                     ContentView(
                         initialRoute: harness.route,
@@ -895,11 +913,14 @@ public enum GoldenShellScaffolder {
         private struct SettingsView: View {
             var body: some View {
                 Form {
-                    LabeledContent("settings.title") {
-                        Text("settings.appearanceHint")
+                    LabeledContent {
+                        Text("settings.appearanceHint", bundle: .module)
                             .foregroundStyle(DS.secondaryText)
+                    } label: {
+                        Text("settings.title", bundle: .module)
                     }
                 }
+                .formStyle(.grouped)
                 .padding(DS.spaceLG)
                 .frame(width: DS.settingsWidth, height: DS.settingsHeight)
                 .accessibilityIdentifier("faber.settings.root")
@@ -917,7 +938,7 @@ public enum GoldenShellScaffolder {
             case settings
 
             var id: String { rawValue }
-            var titleKey: LocalizedStringKey {
+            var titleKey: String {
                 switch self {
                 case .home: "nav.home"
                 case .settings: "nav.settings"
@@ -933,8 +954,17 @@ public enum GoldenShellScaffolder {
 
         struct WorkspaceItem: Identifiable {
             let id: String
-            let titleKey: LocalizedStringKey
-            let summaryKey: LocalizedStringKey
+            let titleKey: String
+            let summaryKey: String
+            var ordinal: Int? = nil
+        }
+
+        private func locText(_ key: String) -> Text {
+            Text(LocalizedStringKey(key), bundle: .module)
+        }
+
+        private func locString(_ key: String) -> String {
+            String(localized: String.LocalizationValue(key), bundle: .module)
         }
 
         struct ContentView: View {
@@ -942,9 +972,10 @@ public enum GoldenShellScaffolder {
             @State private var selectedItemID: String?
             @State private var showInspector = true
             @State private var searchText = ""
+            @State private var extraItems: [WorkspaceItem] = []
 
             #if DEBUG
-            private let fixture: FaberFixtureMode
+            @State private var activeFixture: FaberFixtureMode
             private let toolbarMode: FaberToolbarMode?
 
             init(
@@ -955,7 +986,7 @@ public enum GoldenShellScaffolder {
                 let route = WorkspaceRoute(rawValue: initialRoute) ?? .home
                 _selectedRoute = State(initialValue: route)
                 _selectedItemID = State(initialValue: fixture == .populated ? "doc-one" : nil)
-                self.fixture = fixture
+                _activeFixture = State(initialValue: fixture)
                 self.toolbarMode = toolbarMode
             }
             #else
@@ -965,29 +996,60 @@ public enum GoldenShellScaffolder {
             }
             #endif
 
-            private var items: [WorkspaceItem] {
+            private var allItems: [WorkspaceItem] {
                 #if DEBUG
-                if fixture != .populated {
-                    return []
+                if activeFixture != .populated {
+                    return extraItems
                 }
                 #endif
                 let base: [WorkspaceItem] = [
                     WorkspaceItem(id: "doc-one", titleKey: "item.docOne", summaryKey: "item.summaryOne"),
                     WorkspaceItem(id: "doc-two", titleKey: "item.docTwo", summaryKey: "item.summaryTwo"),
                 ]
-                return base
+                return base + extraItems
+            }
+
+            private var filteredItems: [WorkspaceItem] {
+                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !query.isEmpty else { return allItems }
+                return allItems.filter { item in
+                    locString(item.titleKey).localizedCaseInsensitiveContains(query)
+                        || locString(item.summaryKey).localizedCaseInsensitiveContains(query)
+                }
             }
 
             private var selectedItem: WorkspaceItem? {
-                items.first { $0.id == selectedItemID }
+                allItems.first { $0.id == selectedItemID }
+            }
+
+            @ViewBuilder
+            private func toolbarLabel(_ key: String, systemImage: String) -> some View {
+                let label = Label {
+                    locText(key)
+                } icon: {
+                    Image(systemName: systemImage)
+                }
+                #if DEBUG
+                if toolbarMode == .iconOnly {
+                    label.labelStyle(.iconOnly)
+                } else {
+                    label
+                }
+                #else
+                label
+                #endif
             }
 
             var body: some View {
                 NavigationSplitView {
                     List(WorkspaceRoute.allCases, selection: $selectedRoute) { route in
-                        Label(route.titleKey, systemImage: route.symbolName)
-                            .tag(route)
-                            .accessibilityIdentifier("faber.nav.\\(route.rawValue)")
+                        Label {
+                            locText(route.titleKey)
+                        } icon: {
+                            Image(systemName: route.symbolName)
+                        }
+                        .tag(route)
+                        .accessibilityIdentifier("faber.nav.\\(route.rawValue)")
                     }
                     .listStyle(.sidebar)
                     .navigationSplitViewColumnWidth(min: DS.sidebarMin, ideal: DS.sidebarIdeal)
@@ -997,7 +1059,7 @@ public enum GoldenShellScaffolder {
                         .background(DS.surface)
                         .accessibilityIdentifier("faber.\\(selectedRoute.rawValue).root")
                 }
-                .searchable(text: $searchText, prompt: Text("action.search"))
+                .searchable(text: $searchText, prompt: locText("action.search"))
                 .inspector(isPresented: $showInspector) {
                     inspectorContent
                         .inspectorColumnWidth(
@@ -1009,9 +1071,23 @@ public enum GoldenShellScaffolder {
                 .toolbar(id: "\(bundleID).main.toolbar") {
                     ToolbarItem(id: "new-item", placement: .primaryAction) {
                         Button {
-                            selectedItemID = items.first?.id
+                            let nextIndex = extraItems.count + 1
+                            let entry = WorkspaceItem(
+                                id: "entry-\\(nextIndex)",
+                                titleKey: "item.newEntry",
+                                summaryKey: "item.summaryNew",
+                                ordinal: nextIndex
+                            )
+                            extraItems.append(entry)
+                            #if DEBUG
+                            if activeFixture != .populated {
+                                activeFixture = .populated
+                            }
+                            #endif
+                            selectedRoute = .home
+                            selectedItemID = entry.id
                         } label: {
-                            Label("action.newItem", systemImage: "plus")
+                            toolbarLabel("action.newItem", systemImage: "plus")
                         }
                         .accessibilityIdentifier("faber.home.new-item")
                     }
@@ -1020,7 +1096,7 @@ public enum GoldenShellScaffolder {
                         Button {
                             showInspector.toggle()
                         } label: {
-                            Label("action.inspector", systemImage: "sidebar.right")
+                            toolbarLabel("action.inspector", systemImage: "sidebar.right")
                         }
                         .accessibilityIdentifier("faber.home.toggle-inspector")
                     }
@@ -1029,26 +1105,53 @@ public enum GoldenShellScaffolder {
 
             @ViewBuilder
             private var detailContent: some View {
+                switch selectedRoute {
+                case .home:
+                    homeDetailContent
+                case .settings:
+                    Form {
+                        LabeledContent {
+                            locText("settings.appearanceHint")
+                                .foregroundStyle(DS.secondaryText)
+                        } label: {
+                            locText("settings.title")
+                        }
+                    }
+                    .formStyle(.grouped)
+                    .padding(DS.spaceLG)
+                    .accessibilityIdentifier("faber.settings.content")
+                }
+            }
+
+            @ViewBuilder
+            private var homeDetailContent: some View {
                 #if DEBUG
-                if fixture == .error {
+                if activeFixture == .error {
                     ContentUnavailableView {
-                        Label("error.title", systemImage: "exclamationmark.triangle")
+                        Label {
+                            locText("error.title")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle")
+                        }
                     } description: {
-                        Text("error.description")
+                        locText("error.description")
                     } actions: {
-                        Button("action.retry") {
-                            selectedItemID = items.first?.id
+                        Button {
+                            activeFixture = .populated
+                            selectedItemID = allItems.first?.id
+                        } label: {
+                            locText("action.retry")
                         }
                         .accessibilityIdentifier("faber.home.retry")
                     }
                     .accessibilityIdentifier("faber.home.error")
-                } else if items.isEmpty {
+                } else if filteredItems.isEmpty {
                     emptyState
                 } else {
                     populatedList
                 }
                 #else
-                if items.isEmpty {
+                if filteredItems.isEmpty {
                     emptyState
                 } else {
                     populatedList
@@ -1058,20 +1161,31 @@ public enum GoldenShellScaffolder {
 
             private var emptyState: some View {
                 ContentUnavailableView {
-                    Label("empty.title", systemImage: "tray")
+                    Label {
+                        locText("empty.title")
+                    } icon: {
+                        Image(systemName: "tray")
+                    }
                 } description: {
-                    Text("empty.description")
+                    locText("empty.description")
                 }
                 .accessibilityIdentifier("faber.home.empty")
             }
 
+            private func itemTitle(_ item: WorkspaceItem) -> Text {
+                if let ordinal = item.ordinal {
+                    return Text("\\(locString(item.titleKey)) #\\(ordinal)")
+                }
+                return locText(item.titleKey)
+            }
+
             private var populatedList: some View {
-                List(items, selection: $selectedItemID) { item in
+                List(filteredItems, selection: $selectedItemID) { item in
                     VStack(alignment: .leading, spacing: DS.spaceXS) {
-                        Text(item.titleKey)
+                        itemTitle(item)
                             .font(.headline)
                             .foregroundStyle(DS.primaryText)
-                        Text(item.summaryKey)
+                        locText(item.summaryKey)
                             .font(.subheadline)
                             .foregroundStyle(DS.secondaryText)
                     }
@@ -1084,15 +1198,15 @@ public enum GoldenShellScaffolder {
 
             private var inspectorContent: some View {
                 VStack(alignment: .leading, spacing: DS.spaceMD) {
-                    Text("inspector.summary")
+                    locText("inspector.summary")
                         .font(.headline)
                     if let selectedItem {
-                        Text(selectedItem.titleKey)
+                        itemTitle(selectedItem)
                             .font(.title3)
-                        Text(selectedItem.summaryKey)
+                        locText(selectedItem.summaryKey)
                             .foregroundStyle(DS.secondaryText)
                     } else {
-                        Text("inspector.empty")
+                        locText("inspector.empty")
                             .foregroundStyle(DS.secondaryText)
                     }
                     Spacer()
@@ -1114,7 +1228,7 @@ public enum GoldenShellScaffolder {
             case library
 
             var id: String { rawValue }
-            var titleKey: LocalizedStringKey {
+            var titleKey: String {
                 switch self {
                 case .player: "nav.player"
                 case .library: "nav.library"
@@ -1130,7 +1244,11 @@ public enum GoldenShellScaffolder {
 
         struct MediaTrack: Identifiable {
             let id: String
-            let titleKey: LocalizedStringKey
+            let titleKey: String
+        }
+
+        private func locText(_ key: String) -> Text {
+            Text(LocalizedStringKey(key), bundle: .module)
         }
 
         struct ContentView: View {
@@ -1140,7 +1258,7 @@ public enum GoldenShellScaffolder {
             @State private var showTranscript = true
 
             #if DEBUG
-            private let fixture: FaberFixtureMode
+            @State private var activeFixture: FaberFixtureMode
             private let toolbarMode: FaberToolbarMode?
 
             init(
@@ -1151,7 +1269,7 @@ public enum GoldenShellScaffolder {
                 let route = MediaRoute(rawValue: initialRoute) ?? .player
                 _selectedRoute = State(initialValue: route)
                 _selectedTrackID = State(initialValue: fixture == .populated ? "track-one" : nil)
-                self.fixture = fixture
+                _activeFixture = State(initialValue: fixture)
                 self.toolbarMode = toolbarMode
             }
             #else
@@ -1163,7 +1281,7 @@ public enum GoldenShellScaffolder {
 
             private var tracks: [MediaTrack] {
                 #if DEBUG
-                if fixture != .populated {
+                if activeFixture != .populated {
                     return []
                 }
                 #endif
@@ -1177,18 +1295,47 @@ public enum GoldenShellScaffolder {
                 tracks.first { $0.id == selectedTrackID }
             }
 
+            private func stepTrack(by delta: Int) {
+                guard !tracks.isEmpty else { return }
+                let currentIndex = tracks.firstIndex { $0.id == selectedTrackID } ?? 0
+                let nextIndex = (currentIndex + delta + tracks.count) % tracks.count
+                selectedTrackID = tracks[nextIndex].id
+            }
+
+            @ViewBuilder
+            private func toolbarLabel(_ key: String, systemImage: String) -> some View {
+                let label = Label {
+                    locText(key)
+                } icon: {
+                    Image(systemName: systemImage)
+                }
+                #if DEBUG
+                if toolbarMode == .iconOnly {
+                    label.labelStyle(.iconOnly)
+                } else {
+                    label
+                }
+                #else
+                label
+                #endif
+            }
+
             var body: some View {
                 NavigationSplitView {
                     List(MediaRoute.allCases, selection: $selectedRoute) { route in
-                        Label(route.titleKey, systemImage: route.symbolName)
-                            .tag(route)
-                            .accessibilityIdentifier("faber.nav.\\(route.rawValue)")
+                        Label {
+                            locText(route.titleKey)
+                        } icon: {
+                            Image(systemName: route.symbolName)
+                        }
+                        .tag(route)
+                        .accessibilityIdentifier("faber.nav.\\(route.rawValue)")
                     }
                     .listStyle(.sidebar)
                     .navigationSplitViewColumnWidth(min: DS.sidebarMin, ideal: DS.sidebarIdeal)
                 } detail: {
                     VStack(spacing: DS.spaceNone) {
-                        mediaStage
+                        detailRouteContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         playbackBar
                     }
@@ -1208,7 +1355,7 @@ public enum GoldenShellScaffolder {
                         Button {
                             showTranscript.toggle()
                         } label: {
-                            Label("player.transcript", systemImage: "text.bubble")
+                            toolbarLabel("player.transcript", systemImage: "text.bubble")
                         }
                         .accessibilityIdentifier("faber.player.toggle-transcript")
                     }
@@ -1216,16 +1363,51 @@ public enum GoldenShellScaffolder {
             }
 
             @ViewBuilder
+            private var detailRouteContent: some View {
+                switch selectedRoute {
+                case .player:
+                    mediaStage
+                case .library:
+                    libraryList
+                }
+            }
+
+            @ViewBuilder
+            private var libraryList: some View {
+                if tracks.isEmpty {
+                    emptyStage
+                } else {
+                    List(tracks, selection: $selectedTrackID) { track in
+                        Label {
+                            locText(track.titleKey)
+                        } icon: {
+                            Image(systemName: "waveform")
+                        }
+                        .tag(track.id)
+                        .accessibilityIdentifier("faber.library.item.\\(track.id)")
+                    }
+                    .accessibilityIdentifier("faber.library.content")
+                }
+            }
+
+            @ViewBuilder
             private var mediaStage: some View {
                 #if DEBUG
-                if fixture == .error {
+                if activeFixture == .error {
                     ContentUnavailableView {
-                        Label("error.title", systemImage: "exclamationmark.triangle")
+                        Label {
+                            locText("error.title")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle")
+                        }
                     } description: {
-                        Text("error.description")
+                        locText("error.description")
                     } actions: {
-                        Button("action.retry") {
+                        Button {
+                            activeFixture = .populated
                             selectedTrackID = tracks.first?.id
+                        } label: {
+                            locText("action.retry")
                         }
                         .accessibilityIdentifier("faber.player.retry")
                     }
@@ -1246,9 +1428,13 @@ public enum GoldenShellScaffolder {
 
             private var emptyStage: some View {
                 ContentUnavailableView {
-                    Label("empty.title", systemImage: "waveform")
+                    Label {
+                        locText("empty.title")
+                    } icon: {
+                        Image(systemName: "waveform")
+                    }
                 } description: {
-                    Text("empty.description")
+                    locText("empty.description")
                 }
                 .accessibilityIdentifier("faber.player.empty")
             }
@@ -1263,7 +1449,7 @@ public enum GoldenShellScaffolder {
                                 .font(.largeTitle)
                                 .foregroundStyle(DS.accent)
                         }
-                    Text(activeTrack?.titleKey ?? "player.stageReady")
+                    locText(activeTrack?.titleKey ?? "player.stageReady")
                         .font(.title2)
                         .foregroundStyle(DS.primaryText)
                 }
@@ -1275,24 +1461,39 @@ public enum GoldenShellScaffolder {
             private var playbackBar: some View {
                 HStack(spacing: DS.spaceLG) {
                     Button {
-                        selectedTrackID = tracks.first?.id
+                        stepTrack(by: -1)
                     } label: {
-                        Label("player.previous", systemImage: "backward.fill")
+                        Label {
+                            locText("player.previous")
+                        } icon: {
+                            Image(systemName: "backward.fill")
+                        }
                     }
+                    .disabled(tracks.isEmpty)
                     .accessibilityIdentifier("faber.player.previous")
 
                     Button {
                         isPlaying.toggle()
                     } label: {
-                        Label(isPlaying ? "player.pause" : "player.play", systemImage: isPlaying ? "pause.fill" : "play.fill")
+                        Label {
+                            locText(isPlaying ? "player.pause" : "player.play")
+                        } icon: {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        }
                     }
+                    .disabled(tracks.isEmpty)
                     .accessibilityIdentifier("faber.player.play-toggle")
 
                     Button {
-                        selectedTrackID = tracks.last?.id
+                        stepTrack(by: 1)
                     } label: {
-                        Label("player.next", systemImage: "forward.fill")
+                        Label {
+                            locText("player.next")
+                        } icon: {
+                            Image(systemName: "forward.fill")
+                        }
                     }
+                    .disabled(tracks.isEmpty)
                     .accessibilityIdentifier("faber.player.next")
                 }
                 .padding(DS.spaceMD)
@@ -1303,9 +1504,9 @@ public enum GoldenShellScaffolder {
 
             private var transcriptInspector: some View {
                 VStack(alignment: .leading, spacing: DS.spaceMD) {
-                    Text("player.transcript")
+                    locText("player.transcript")
                         .font(.headline)
-                    Text(activeTrack?.titleKey ?? "inspector.empty")
+                    locText(activeTrack?.titleKey ?? "inspector.empty")
                         .foregroundStyle(DS.secondaryText)
                     Spacer()
                 }
@@ -1319,6 +1520,8 @@ public enum GoldenShellScaffolder {
 
     private static func macOSAuditUITestsSwift(moduleName: String) -> String {
         """
+        // Xcode UI-test bundle template (requires an Xcode UI Testing target with XCUIApplication).
+        // Not executed by pure SwiftPM `swift test` alone.
         #if canImport(XCTest)
         import XCTest
 
@@ -1345,13 +1548,15 @@ public enum GoldenShellScaffolder {
         archetype: GoldenShellArchetype
     ) -> [GoldenShellFile] {
         let primaryRoute = archetype == .mediaPlayer ? "player" : "home"
+        let secondaryRoute = archetype == .mediaPlayer ? "library" : "settings"
         return [
             GoldenShellFile(relativePath: "web/tokens.css", contents: webTokensCSS()),
             GoldenShellFile(relativePath: "web/styles.css", contents: webStylesCSS()),
-            GoldenShellFile(relativePath: "web/index.html", contents: webIndexHTML(appName: appName, primaryRoute: primaryRoute)),
-            GoldenShellFile(relativePath: "web/faber-harness.ts", contents: webHarnessTS(primaryRoute: primaryRoute)),
-            GoldenShellFile(relativePath: "web/app.ts", contents: webAppTS(appName: appName, primaryRoute: primaryRoute)),
-            GoldenShellFile(relativePath: "web/tests/faber-audit.spec.ts", contents: webAuditSpecTS()),
+            GoldenShellFile(relativePath: "web/index.html", contents: webIndexHTML(appName: appName, primaryRoute: primaryRoute, secondaryRoute: secondaryRoute)),
+            GoldenShellFile(relativePath: "web/faber-harness.js", contents: webHarnessJS(primaryRoute: primaryRoute, secondaryRoute: secondaryRoute)),
+            GoldenShellFile(relativePath: "web/app.js", contents: webAppJS(appName: appName, primaryRoute: primaryRoute, secondaryRoute: secondaryRoute)),
+            GoldenShellFile(relativePath: "web/playwright.config.ts", contents: webPlaywrightConfigTS()),
+            GoldenShellFile(relativePath: "web/tests/faber-audit.spec.ts", contents: webAuditSpecTS(primaryRoute: primaryRoute)),
             GoldenShellFile(relativePath: "web/package.json", contents: webPackageJSON(projectID: projectID)),
         ]
     }
@@ -1359,6 +1564,7 @@ public enum GoldenShellScaffolder {
     private static func webTokensCSS() -> String {
         """
         :root {
+          color-scheme: light dark;
           --ds-bg: #f7f7f8;
           --ds-surface: #ffffff;
           --ds-text: #18181b;
@@ -1384,6 +1590,10 @@ public enum GoldenShellScaffolder {
           --ds-viewport-min: 100dvh;
         }
 
+        :root[data-theme="light"] {
+          color-scheme: light;
+        }
+
         @media (prefers-color-scheme: dark) {
           :root:not([data-theme="light"]) {
             --ds-bg: #111113;
@@ -1396,6 +1606,7 @@ public enum GoldenShellScaffolder {
         }
 
         :root[data-theme="dark"] {
+          color-scheme: dark;
           --ds-bg: #111113;
           --ds-surface: #1b1b1f;
           --ds-text: #f4f4f5;
@@ -1413,7 +1624,7 @@ public enum GoldenShellScaffolder {
         }
 
         body {
-          margin: var(--ds-space-xs);
+          margin: 0;
           font-family: var(--ds-font-body);
           font-size: var(--ds-text-base);
           color: var(--ds-text);
@@ -1427,6 +1638,10 @@ public enum GoldenShellScaffolder {
           gap: var(--ds-space-md);
           min-height: var(--ds-viewport-min);
           padding: var(--ds-space-md);
+        }
+
+        .ds-shell > * {
+          min-width: 0;
         }
 
         .ds-header {
@@ -1495,6 +1710,12 @@ public enum GoldenShellScaffolder {
           outline-offset: var(--ds-focus-offset);
         }
 
+        @media (max-width: 768px) {
+          .ds-shell {
+            grid-template-columns: 1fr;
+          }
+        }
+
         @media (prefers-reduced-motion: reduce) {
           .ds-nav-link {
             transition: none;
@@ -1503,7 +1724,7 @@ public enum GoldenShellScaffolder {
         """
     }
 
-    private static func webIndexHTML(appName: String, primaryRoute: String) -> String {
+    private static func webIndexHTML(appName: String, primaryRoute: String, secondaryRoute: String) -> String {
         let escapedName = htmlEscaped(appName)
         return """
         <!doctype html>
@@ -1516,79 +1737,66 @@ public enum GoldenShellScaffolder {
             <link rel="stylesheet" href="styles.css" />
           </head>
           <body>
-            <div class="ds-shell" data-testid="faber.\(primaryRoute).root">
-              <header class="ds-header" role="banner">
+            <div id="app-shell" class="ds-shell" data-testid="faber.\(primaryRoute).root">
+              <header class="ds-header">
                 <h1 id="app-title" data-testid="faber.\(primaryRoute).title">\(escapedName)</h1>
                 <button id="theme-toggle" type="button" data-testid="faber.\(primaryRoute).theme-toggle">Toggle theme</button>
               </header>
-              <nav class="ds-nav" aria-label="Primary navigation">
+              <nav id="primary-nav" class="ds-nav" aria-label="Primary navigation">
                 <ul class="ds-nav-list">
-                  <li><a class="ds-nav-link" href="#\(primaryRoute)" aria-current="page" data-testid="faber.nav.\(primaryRoute)">Workspace</a></li>
-                  <li><a class="ds-nav-link" href="#settings" data-testid="faber.nav.settings">Preferences</a></li>
+                  <li><a id="nav-primary" class="ds-nav-link" href="#\(primaryRoute)" aria-current="page" data-testid="faber.nav.\(primaryRoute)">Workspace</a></li>
+                  <li><a id="nav-secondary" class="ds-nav-link" href="#\(secondaryRoute)" data-testid="faber.nav.\(secondaryRoute)">Preferences</a></li>
                 </ul>
               </nav>
-              <main id="main-content" class="ds-main" role="main" data-testid="faber.\(primaryRoute).content"></main>
+              <main id="main-content" class="ds-main" data-testid="faber.\(primaryRoute).content"></main>
               <aside id="inspector-panel" class="ds-aside" aria-label="Selection inspector" data-testid="faber.\(primaryRoute).inspector"></aside>
-              <footer class="ds-footer" role="contentinfo">
+              <footer class="ds-footer">
                 <span id="status-line" class="ds-muted">Ready</span>
               </footer>
             </div>
-            <script type="module" src="app.ts"></script>
+            <script type="module" src="app.js"></script>
           </body>
         </html>
         """
     }
 
-    private static func webHarnessTS(primaryRoute: String) -> String {
+    private static func webHarnessJS(primaryRoute: String, secondaryRoute: String) -> String {
         """
-        export type FaberFixture = "empty" | "populated";
-        export type FaberTheme = "light" | "dark";
-        export type FaberLang = "en" | "zh-Hans";
-
-        export interface FaberHarnessParams {
-          route: string;
-          fixture: FaberFixture;
-          theme: FaberTheme | null;
-          lang: FaberLang;
-        }
-
-        export function parseFaberHarness(search: string = window.location.search): FaberHarnessParams {
+        export function parseFaberHarness(search = window.location.search, hash = window.location.hash) {
           const params = new URLSearchParams(search);
           const rawFixture = params.get("faber_fixture");
-          const fixture: FaberFixture = rawFixture === "empty" ? "empty" : "populated";
+          const fixture = rawFixture === "empty" ? "empty" : "populated";
           const rawTheme = params.get("faber_theme");
-          const theme: FaberTheme | null = rawTheme === "light" || rawTheme === "dark" ? rawTheme : null;
+          const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : null;
           const rawLang = params.get("faber_lang");
-          const lang: FaberLang = rawLang === "zh-Hans" ? "zh-Hans" : "en";
-          const route = params.get("faber_route") || "\(primaryRoute)";
+          const lang = rawLang === "zh-Hans" ? "zh-Hans" : "en";
+          const hashRoute = hash.replace(/^#/, "");
+          const requestedRoute = params.get("faber_route") || hashRoute || "\(primaryRoute)";
+          const route = requestedRoute === "\(secondaryRoute)" ? "\(secondaryRoute)" : "\(primaryRoute)";
           return { route, fixture, theme, lang };
         }
         """
     }
 
-    private static func webAppTS(appName: String, primaryRoute: String) -> String {
+    private static func webAppJS(appName: String, primaryRoute: String, secondaryRoute: String) -> String {
         let escaped = jsonString(appName)
         return """
-        import { parseFaberHarness, type FaberLang } from "./faber-harness";
+        import { parseFaberHarness } from "./faber-harness.js";
 
-        interface LocaleCopy {
-          navPrimary: string;
-          navSettings: string;
-          themeToggle: string;
-          emptyTitle: string;
-          emptyBody: string;
-          inspectorHeading: string;
-          statusReady: string;
-          items: Array<{ id: string; title: string; summary: string }>;
-        }
+        const PRIMARY_ROUTE = "\(primaryRoute)";
+        const SECONDARY_ROUTE = "\(secondaryRoute)";
 
-        const COPY: Record<FaberLang, LocaleCopy> = {
+        const COPY = {
           en: {
-            navPrimary: "Workspace",
-            navSettings: "Preferences",
+            navLabel: "Primary navigation",
+            inspectorLabel: "Selection inspector",
+            navPrimary: PRIMARY_ROUTE === "player" ? "Now Playing" : "Workspace",
+            navSecondary: SECONDARY_ROUTE === "library" ? "Library" : "Preferences",
             themeToggle: "Toggle theme",
             emptyTitle: "No items yet",
             emptyBody: "Add an entry to populate this view.",
+            secondaryTitle: SECONDARY_ROUTE === "library" ? "Library" : "Preferences",
+            secondaryBody: SECONDARY_ROUTE === "library" ? "Browse saved tracks." : "Appearance follows system settings.",
             inspectorHeading: "Selection details",
             statusReady: "Ready",
             items: [
@@ -1597,11 +1805,15 @@ public enum GoldenShellScaffolder {
             ],
           },
           "zh-Hans": {
-            navPrimary: "工作区",
-            navSettings: "偏好设置",
+            navLabel: "主导航",
+            inspectorLabel: "选中项检查器",
+            navPrimary: PRIMARY_ROUTE === "player" ? "正在播放" : "工作区",
+            navSecondary: SECONDARY_ROUTE === "library" ? "资料库" : "偏好设置",
             themeToggle: "切换主题",
             emptyTitle: "暂无内容",
             emptyBody: "添加条目以填充当前视图。",
+            secondaryTitle: SECONDARY_ROUTE === "library" ? "资料库" : "偏好设置",
+            secondaryBody: SECONDARY_ROUTE === "library" ? "浏览已保存的曲目。" : "外观跟随系统设置。",
             inspectorHeading: "选中项详情",
             statusReady: "就绪",
             items: [
@@ -1611,25 +1823,47 @@ public enum GoldenShellScaffolder {
           },
         };
 
-        export function bootstrapApp(): void {
-          const harness = parseFaberHarness();
-          const copy = COPY[harness.lang];
-          document.documentElement.lang = harness.lang;
-          if (harness.theme) {
-            document.documentElement.dataset.theme = harness.theme;
-          }
+        function renderState(route, fixture, lang) {
+          const copy = COPY[lang];
+          document.documentElement.lang = lang;
+          document.title = \(escaped);
 
+          const shellEl = document.getElementById("app-shell");
+          if (shellEl) {
+            shellEl.dataset.testid = `faber.${route}.root`;
+          }
           const titleEl = document.getElementById("app-title");
           if (titleEl) {
             titleEl.textContent = \(escaped);
+            titleEl.dataset.testid = `faber.${route}.title`;
           }
+          const navEl = document.getElementById("primary-nav");
+          if (navEl) {
+            navEl.setAttribute("aria-label", copy.navLabel);
+          }
+          const navPrimary = document.getElementById("nav-primary");
+          const navSecondary = document.getElementById("nav-secondary");
+          if (navPrimary) {
+            navPrimary.textContent = copy.navPrimary;
+            if (route === PRIMARY_ROUTE) {
+              navPrimary.setAttribute("aria-current", "page");
+            } else {
+              navPrimary.removeAttribute("aria-current");
+            }
+          }
+          if (navSecondary) {
+            navSecondary.textContent = copy.navSecondary;
+            if (route === SECONDARY_ROUTE) {
+              navSecondary.setAttribute("aria-current", "page");
+            } else {
+              navSecondary.removeAttribute("aria-current");
+            }
+          }
+
           const toggleEl = document.getElementById("theme-toggle");
           if (toggleEl) {
             toggleEl.textContent = copy.themeToggle;
-            toggleEl.addEventListener("click", () => {
-              const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-              document.documentElement.dataset.theme = next;
-            });
+            toggleEl.dataset.testid = `faber.${route}.theme-toggle`;
           }
 
           const mainEl = document.getElementById("main-content");
@@ -1641,8 +1875,16 @@ public enum GoldenShellScaffolder {
 
           if (mainEl) {
             mainEl.replaceChildren();
-            if (harness.fixture === "empty") {
-              mainEl.dataset.testid = "faber.\(primaryRoute).empty";
+            if (route === SECONDARY_ROUTE) {
+              mainEl.dataset.testid = `faber.${SECONDARY_ROUTE}.content`;
+              const heading = document.createElement("h2");
+              heading.textContent = copy.secondaryTitle;
+              const body = document.createElement("p");
+              body.className = "ds-muted";
+              body.textContent = copy.secondaryBody;
+              mainEl.append(heading, body);
+            } else if (fixture === "empty") {
+              mainEl.dataset.testid = `faber.${PRIMARY_ROUTE}.empty`;
               const heading = document.createElement("h2");
               heading.textContent = copy.emptyTitle;
               const body = document.createElement("p");
@@ -1650,11 +1892,11 @@ public enum GoldenShellScaffolder {
               body.textContent = copy.emptyBody;
               mainEl.append(heading, body);
             } else {
-              mainEl.dataset.testid = "faber.\(primaryRoute).content";
+              mainEl.dataset.testid = `faber.${PRIMARY_ROUTE}.content`;
               for (const item of copy.items) {
                 const card = document.createElement("article");
                 card.className = "ds-card";
-                card.dataset.testid = `faber.\(primaryRoute).item.${item.id}`;
+                card.dataset.testid = `faber.${PRIMARY_ROUTE}.item.${item.id}`;
                 const h = document.createElement("h2");
                 h.textContent = item.title;
                 const p = document.createElement("p");
@@ -1667,11 +1909,34 @@ public enum GoldenShellScaffolder {
           }
 
           if (inspectorEl) {
+            inspectorEl.setAttribute("aria-label", copy.inspectorLabel);
+            inspectorEl.dataset.testid = `faber.${route}.inspector`;
             inspectorEl.replaceChildren();
             const heading = document.createElement("h2");
             heading.textContent = copy.inspectorHeading;
             inspectorEl.append(heading);
           }
+        }
+
+        export function bootstrapApp() {
+          const harness = parseFaberHarness();
+          if (harness.theme) {
+            document.documentElement.dataset.theme = harness.theme;
+          }
+          renderState(harness.route, harness.fixture, harness.lang);
+
+          const toggleEl = document.getElementById("theme-toggle");
+          if (toggleEl) {
+            toggleEl.addEventListener("click", () => {
+              const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+              document.documentElement.dataset.theme = next;
+            });
+          }
+
+          window.addEventListener("hashchange", () => {
+            const updated = parseFaberHarness();
+            renderState(updated.route, updated.fixture, updated.lang);
+          });
         }
 
         if (typeof document !== "undefined") {
@@ -1680,18 +1945,46 @@ public enum GoldenShellScaffolder {
         """
     }
 
-    private static func webAuditSpecTS() -> String {
+    private static func webPlaywrightConfigTS() -> String {
         """
+        import { defineConfig } from "@playwright/test";
+
+        export default defineConfig({
+          testDir: "./tests",
+          use: {
+            baseURL: "http://127.0.0.1:4173",
+          },
+        });
+        """
+    }
+
+    private static func webAuditSpecTS(primaryRoute: String) -> String {
+        """
+        import AxeBuilder from "@axe-core/playwright";
         import { expect, test } from "@playwright/test";
 
-        test("golden shell landmark snapshot and accessibility check", async ({ page }) => {
+        test("golden shell landmark ARIA snapshot and axe audit (en light)", async ({ page }) => {
           await page.goto("/?faber_fixture=populated&faber_theme=light&faber_lang=en");
-          await expect(page.locator("main")).toMatchAriaSnapshot();
+          await expect(page.getByTestId("faber.\(primaryRoute).root")).toBeVisible();
+          await expect(page.locator("main")).toMatchAriaSnapshot(`
+            - main:
+              - article:
+                - heading "Architecture brief" [level=2]
+                - paragraph: Semantic tokens and landmark layout.
+              - article:
+                - heading "Release checklist" [level=2]
+                - paragraph: Automated accessibility and visual checks.
+          `);
+          const results = await new AxeBuilder({ page }).analyze();
+          expect(results.violations).toEqual([]);
         });
 
-        test("axe-core integration stub", async ({ page }) => {
+        test("golden shell localization and axe audit (zh-Hans dark)", async ({ page }) => {
           await page.goto("/?faber_fixture=populated&faber_theme=dark&faber_lang=zh-Hans");
-          await expect(page.locator("[role='main']")).toBeVisible();
+          await expect(page.getByTestId("faber.\(primaryRoute).content")).toBeVisible();
+          await expect(page.locator("main")).toContainText("架构简报");
+          const results = await new AxeBuilder({ page }).analyze();
+          expect(results.violations).toEqual([]);
         });
         """
     }
@@ -1704,6 +1997,10 @@ public enum GoldenShellScaffolder {
           "type": "module",
           "scripts": {
             "test:faber": "playwright test tests/faber-audit.spec.ts"
+          },
+          "devDependencies": {
+            "@axe-core/playwright": "^4.10.2",
+            "@playwright/test": "^1.52.0"
           }
         }
         """
@@ -1713,6 +2010,34 @@ public enum GoldenShellScaffolder {
 
     private static func jsonString(_ value: String) -> String {
         RepoInitAnalyzer.yamlQuoted(value)
+    }
+
+    private static func swiftStringLiteral(_ value: String) -> String {
+        var out = ""
+        out.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x09: out += "\\t"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x00...0x1F, 0x7F, 0x85, 0x2028, 0x2029:
+                out += String(format: "\\u{%X}", scalar.value)
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    private static func xmlEscaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
     }
 
     private static func htmlEscaped(_ value: String) -> String {

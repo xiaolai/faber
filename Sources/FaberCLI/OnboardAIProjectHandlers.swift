@@ -160,19 +160,24 @@ extension OrthogonalCommands {
             let summary = plan.wroteFiles
                 ? "Scaffolded \(plan.archetype) golden shell (\(plan.files.count) files) for \(plan.platforms.joined(separator: ", "))."
                 : "Planned \(plan.archetype) golden shell (\(plan.files.count) files) for \(plan.platforms.joined(separator: ", ")) (dry run)."
-            let nextAction = plan.wroteFiles
-                ? AgentNextAction(
+            let nextAction: AgentNextAction
+            if plan.wroteFiles {
+                nextAction = AgentNextAction(
                     id: "check-shell",
-                    command: "faber check \(plan.repoPath) --native --json",
+                    command: "faber check \(shellQuote(plan.repoPath)) --native --json",
                     safe: true,
                     estimatedSeconds: 5
                 )
-                : AgentNextAction(
+            } else {
+                let platformFlags = plan.platforms.map { "--platform \(shellQuote($0))" }.joined(separator: " ")
+                let platformPart = platformFlags.isEmpty ? "" : " \(platformFlags)"
+                nextAction = AgentNextAction(
                     id: "write-shell",
-                    command: "faber onboard project --dir \(plan.repoPath) --archetype \(plan.archetype) --with-shell --write --json",
+                    command: "faber onboard project --dir \(shellQuote(plan.repoPath)) --archetype \(shellQuote(plan.archetype))\(platformPart) --name \(shellQuote(plan.appName)) --with-shell --write --json",
                     safe: true,
                     estimatedSeconds: 2
                 )
+            }
             let envelope = AgentEnvelope(
                 ok: true,
                 readinessTier: tier,
@@ -328,5 +333,13 @@ extension OrthogonalCommands {
             lines.append("  \(file)")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:@=")
+        if !value.isEmpty && value.unicodeScalars.allSatisfy({ safe.contains($0) }) {
+            return value
+        }
+        return "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
     }
 }

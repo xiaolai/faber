@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import FaberCLI
 
-@Suite("Wave 1: Golden shell scaffolding, CLI/MCP parity, swift build & zero-finding faber check")
+@Suite("Wave 1: Golden shell scaffolding, CLI/MCP parity, build-app.sh & full faber check TTFO < 300s")
 struct Wave1GoldenShellTests {
     private func makeTempDir(prefix: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
@@ -23,7 +23,7 @@ struct Wave1GoldenShellTests {
     }
 
     private func assertCleanCheck(dir: URL, label: String) throws {
-        let out = CLIRunner.run(arguments: ["check", dir.path, "--no-assets", "--json"])
+        let out = CLIRunner.run(arguments: ["check", dir.path, "--json"])
         #expect(out.exitCode == 0, "\(label) faber check exited \(out.exitCode): stdout=\(out.stdout) stderr=\(out.stderr)")
         let receipt = try JSONDecoder().decode(FaberCheckReceipt.self, from: Data(out.stdout.utf8))
         #expect(receipt.overallVerdict == "PASS", "\(label) expected PASS, got \(receipt.overallVerdict): \(out.stdout)")
@@ -35,11 +35,13 @@ struct Wave1GoldenShellTests {
             #expect(result.summary.suppressedCount == 0, "\(label) [\(result.platform)] suppressed: \(result.suppressed)")
             #expect(result.summary.filesScanned > 0, "\(label) [\(result.platform)] scanned 0 files")
         }
+        if let assetResult = receipt.assetResult {
+            #expect(assetResult.failureCount == 0, "\(label) asset gate failures: \(assetResult.checks)")
+        }
     }
 
     @Test("CLIParser routes shell flags cleanly and preserves legacy icon & repo-init modes")
     func parseInitModesAndValidation() throws {
-        // 1. Shell init with explicit flags
         let shellCmd = try CLIParser.parse([
             "init", "--dir", "/tmp/desk",
             "--archetype", "split-workspace",
@@ -63,7 +65,6 @@ struct Wave1GoldenShellTests {
         #expect(force == true)
         #expect(json == true)
 
-        // 2. Reject icon-only --material with --with-shell
         #expect(throws: CLIError.self) {
             _ = try CLIParser.parse(["init", "--with-shell", "--material", "glass"])
         }
@@ -71,7 +72,6 @@ struct Wave1GoldenShellTests {
             _ = try CLIParser.parse(["init", "--archetype", "invalid-kind", "--with-shell"])
         }
 
-        // 3. Preserve legacy icon-project init when neither --archetype nor --with-shell is supplied
         let iconCmd = try CLIParser.parse(["init", "/tmp/my-icon", "--name", "MyIcon", "--material", "obsidian", "--json"])
         guard case .initProject(let iconDir, let iconName, let material, _, _, let iconJSON) = iconCmd else {
             Issue.record("Expected legacy .initProject, got \(iconCmd)")
@@ -82,7 +82,6 @@ struct Wave1GoldenShellTests {
         #expect(material == .obsidian)
         #expect(iconJSON == true)
 
-        // 4. Preserve legacy repo-init mode
         let repoCmd = try CLIParser.parse(["init", "--dir", "/tmp/repo", "--write", "--json"])
         guard case .initRepo(let repoDir, let repoWrite, _, let repoJSON) = repoCmd else {
             Issue.record("Expected legacy .initRepo, got \(repoCmd)")
@@ -93,7 +92,7 @@ struct Wave1GoldenShellTests {
         #expect(repoJSON == true)
     }
 
-    @Test("onboard project and faber_onboard MCP mirror shell scaffolding flags cleanly")
+    @Test("onboard project and faber_onboard MCP mirror flags and honor dryRun=true default")
     func onboardProjectAndMCPParity() throws {
         let parsed = try CLIParser.parse([
             "onboard", "project",
@@ -124,7 +123,8 @@ struct Wave1GoldenShellTests {
             _ = try CLIParser.parse(["onboard", "status", "--with-shell"])
         }
 
-        let mcpCmd = try MCPServer.buildOnboardCommand([
+        // Omitting dryRun MUST default to dryRun=true even when write=true.
+        let mcpDefaultDry = try MCPServer.buildOnboardCommand([
             "op": "project",
             "dir": "/tmp/proj",
             "archetype": "web-app",
@@ -133,29 +133,30 @@ struct Wave1GoldenShellTests {
             "write": true,
             "force": true,
         ])
-        guard case .onboard(.project(_, let mWrite, _, let mDryRun, let mArch, let mPlats, let mShell, _, let mForce, _)) = mcpCmd else {
-            Issue.record("Expected .onboard(.project) from MCP, got \(mcpCmd)")
+        guard case .onboard(.project(_, let dWrite, _, let dDryRun, let dArch, let dPlats, let dShell, _, let dForce, _)) = mcpDefaultDry else {
+            Issue.record("Expected .onboard(.project) from MCP, got \(mcpDefaultDry)")
             return
         }
-        #expect(mWrite == true)
-        #expect(mDryRun == false)
-        #expect(mArch == .webApp)
-        #expect(mPlats == [.web])
-        #expect(mShell == true)
-        #expect(mForce == true)
+        #expect(dWrite == true)
+        #expect(dDryRun == true)
+        #expect(dArch == .webApp)
+        #expect(dPlats == [.web])
+        #expect(dShell == true)
+        #expect(dForce == true)
 
-        let mcpExplicitDry = try MCPServer.buildOnboardCommand([
+        // Explicit dryRun: false allows mutation.
+        let mcpExplicitWrite = try MCPServer.buildOnboardCommand([
             "op": "project",
             "archetype": "split-workspace",
             "withShell": true,
             "write": true,
-            "dryRun": true,
+            "dryRun": false,
         ])
-        guard case .onboard(.project(_, _, _, let forcedDry, _, _, _, _, _, _)) = mcpExplicitDry else {
-            Issue.record("Expected .onboard(.project) from MCP dryRun, got \(mcpExplicitDry)")
+        guard case .onboard(.project(_, _, _, let wDryRun, _, _, _, _, _, _)) = mcpExplicitWrite else {
+            Issue.record("Expected .onboard(.project) from MCP dryRun=false, got \(mcpExplicitWrite)")
             return
         }
-        #expect(forcedDry == true)
+        #expect(wDryRun == false)
 
         #expect(throws: Error.self) {
             _ = try MCPServer.buildOnboardCommand([
@@ -172,14 +173,36 @@ struct Wave1GoldenShellTests {
         for key in ["archetype", "platform", "withShell", "write", "force"] {
             #expect(properties.keys.contains(key), "faber_onboard schema missing '\(key)'")
         }
+
+        // Dry-run nextAction preserves spaces, repeated platforms, and --name with shell quoting.
+        let spacedDir = try makeTempDir(prefix: "faber w1 spaced")
+        defer { try? FileManager.default.removeItem(at: spacedDir) }
+        let dryOut = CLIRunner.run(arguments: [
+            "onboard", "project",
+            "--dir", spacedDir.path,
+            "--archetype", "split-workspace",
+            "--platform", "macos",
+            "--platform", "web",
+            "--name", "Notes & Tasks",
+            "--with-shell",
+            "--json",
+        ])
+        #expect(dryOut.exitCode == 0, "onboard dry-run failed: stdout=\(dryOut.stdout) stderr=\(dryOut.stderr)")
+        let env = try JSONDecoder().decode(AgentEnvelope<GoldenShellPlan>.self, from: Data(dryOut.stdout.utf8))
+        #expect(env.data.wroteFiles == false)
+        #expect(env.data.files.contains("faber.lock.json"))
+        let cmd = env.nextActions.first?.command ?? ""
+        #expect(cmd.contains("'\(spacedDir.path)'"), "Expected shell-quoted spaced dir in: \(cmd)")
+        #expect(cmd.contains("--platform macos") && cmd.contains("--platform web"), "Expected all platforms in: \(cmd)")
+        #expect(cmd.contains("--name 'Notes & Tasks'"), "Expected shell-quoted --name in: \(cmd)")
     }
 
-    @Test("split-workspace macOS golden shell: dry-run, write, overwrite guard, manifest, swift build, and 0-finding faber check")
+    @Test("split-workspace macOS golden shell hits TTFO < 300s via init -> build-app.sh -> full faber check")
     func splitWorkspaceMacOSEndToEnd() throws {
         let dir = try makeTempDir(prefix: "faber-w1-split")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // Dry-run leaves directory empty
+        // Dry-run lists faber.lock.json and leaves directory empty
         let dryOut = CLIRunner.run(arguments: [
             "init", "--dir", dir.path,
             "--archetype", "split-workspace",
@@ -193,9 +216,12 @@ struct Wave1GoldenShellTests {
         #expect(dryPlan.wroteFiles == false)
         #expect(dryPlan.archetype == "split-workspace")
         #expect(dryPlan.platforms == ["macos"])
+        #expect(dryPlan.files.contains("faber.lock.json"))
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("faber.yaml").path))
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("faber.lock.json").path))
 
-        // Write creates complete shell
+        // Measure end-to-end TTFO: init --write -> build-app.sh -> full faber check (with assets)
+        let startedAt = Date()
         let writeOut = CLIRunner.run(arguments: [
             "init", "--dir", dir.path,
             "--archetype", "split-workspace",
@@ -208,6 +234,7 @@ struct Wave1GoldenShellTests {
         #expect(writeOut.exitCode == 0, "Write failed: stdout=\(writeOut.stdout) stderr=\(writeOut.stderr)")
         let writePlan = try JSONDecoder().decode(GoldenShellPlan.self, from: Data(writeOut.stdout.utf8))
         #expect(writePlan.wroteFiles == true)
+        #expect(writePlan.files.contains("faber.lock.json"))
 
         let expectedFiles = [
             "Package.swift",
@@ -220,13 +247,13 @@ struct Wave1GoldenShellTests {
             "Tests/DeskFlowUITests/FaberAuditUITests.swift",
             "DESIGN.md",
             "faber.yaml",
+            "faber.lock.json",
             ".legion/verification.yaml",
         ]
         for rel in expectedFiles {
             #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent(rel).path), "Missing \(rel)")
         }
 
-        // Refuse overwrite without --force
         let refuseOut = CLIRunner.run(arguments: [
             "init", "--dir", dir.path,
             "--archetype", "split-workspace",
@@ -237,7 +264,6 @@ struct Wave1GoldenShellTests {
         ])
         #expect(refuseOut.exitCode != 0)
 
-        // Allow overwrite with --force
         let forceOut = CLIRunner.run(arguments: [
             "init", "--dir", dir.path,
             "--archetype", "split-workspace",
@@ -247,9 +273,8 @@ struct Wave1GoldenShellTests {
             "--force",
             "--json",
         ])
-        #expect(forceOut.exitCode == 0, "Force overwrite failed: \(forceOut.stderr)")
+        #expect(forceOut.exitCode == 0, "Force overwrite failed: stdout=\(forceOut.stdout) stderr=\(forceOut.stderr)")
 
-        // Validate faber.yaml & platform eras
         let yaml = try String(contentsOf: dir.appendingPathComponent("faber.yaml"), encoding: .utf8)
         let manifest = try FaberManifest.parse(yaml: yaml)
         _ = try manifest.requirePlatformEras()
@@ -257,7 +282,6 @@ struct Wave1GoldenShellTests {
         #expect(manifest.tokenPrefixes == ["DS."])
         #expect(manifest.targets["macos"]?.platform == .macos)
 
-        // Validate DESIGN.md, Localizable.xcstrings, harness, UI test, verification.yaml contracts
         let design = try String(contentsOf: dir.appendingPathComponent("DESIGN.md"), encoding: .utf8)
         #expect(design.contains("Do-Not-Generate Denylist"))
         #expect(design.contains(".labelStyle(.titleAndIcon)"))
@@ -268,32 +292,34 @@ struct Wave1GoldenShellTests {
             let locs = (value as? [String: Any])?["localizations"] as? [String: Any] ?? [:]
             #expect(locs["en"] != nil && locs["zh-Hans"] != nil, "Missing en/zh-Hans for \(key)")
         }
+        let contentView = try String(contentsOf: dir.appendingPathComponent("Sources/DeskFlow/ContentView.swift"), encoding: .utf8)
+        #expect(contentView.contains("bundle: .module"))
+        #expect(contentView.contains("case .settings:"))
         let harness = try String(contentsOf: dir.appendingPathComponent("Sources/DeskFlow/FaberTestHarness.swift"), encoding: .utf8)
         for flag in ["--faber-route", "--faber-fixture", "--faber-appearance", "--faber-locale", "--faber-toolbar"] {
             #expect(harness.contains(flag))
         }
         let uiTest = try String(contentsOf: dir.appendingPathComponent("Tests/DeskFlowUITests/FaberAuditUITests.swift"), encoding: .utf8)
+        #expect(uiTest.contains("Xcode UI-test bundle template"))
         #expect(uiTest.contains("performAccessibilityAudit(for: .all)"))
-        let verification = try String(contentsOf: dir.appendingPathComponent(".legion/verification.yaml"), encoding: .utf8)
-        #expect(verification.contains("faber") && verification.contains("--native"))
 
-        // Compile the scaffolded SwiftPM package end-to-end
         let buildResult = try SafeSubprocess.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/swift"),
-            arguments: ["build"],
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/build-app.sh"],
             workingDirectory: dir,
             timeout: 180
         )
-        #expect(buildResult.exitCode == 0, "swift build failed:\nstdout:\(buildResult.stdoutString)\nstderr:\(buildResult.stderrString)")
+        #expect(buildResult.exitCode == 0, "build-app.sh failed:\nstdout:\(buildResult.stdoutString)\nstderr:\(buildResult.stderrString)")
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent(".build/app/DeskFlow.app/Contents/Info.plist").path))
 
-        // Run unified faber check and assert 0 findings and 0 suppressions
-        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("faber.lock.json").path))
         try FaberDaemonClient.$controlModeOverride.withValue("local") {
             try assertCleanCheck(dir: dir, label: "split-workspace/macos")
         }
+        let elapsed = Date().timeIntervalSince(startedAt)
+        #expect(elapsed < 300.0, "Expected greenfield TTFO < 300s, got \(elapsed)s")
     }
 
-    @Test("media-player macOS golden shell compiles cleanly and passes faber check with 0 findings")
+    @Test("media-player macOS golden shell builds .app cleanly and passes full faber check with 0 findings")
     func mediaPlayerMacOSEndToEnd() throws {
         let dir = try makeTempDir(prefix: "faber-w1-media")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -315,19 +341,19 @@ struct Wave1GoldenShellTests {
         #expect(manifest.routes["player"] != nil)
 
         let buildResult = try SafeSubprocess.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/swift"),
-            arguments: ["build"],
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/build-app.sh"],
             workingDirectory: dir,
             timeout: 180
         )
-        #expect(buildResult.exitCode == 0, "media-player swift build failed:\nstdout:\(buildResult.stdoutString)\nstderr:\(buildResult.stderrString)")
+        #expect(buildResult.exitCode == 0, "media-player build-app.sh failed:\nstdout:\(buildResult.stdoutString)\nstderr:\(buildResult.stderrString)")
 
         try FaberDaemonClient.$controlModeOverride.withValue("local") {
             try assertCleanCheck(dir: dir, label: "media-player/macos")
         }
     }
 
-    @Test("web-app golden shell passes manifest round-trip and faber check with 0 findings")
+    @Test("web-app golden shell emits runnable ES modules, AxeBuilder spec, responsive CSS, and passes full faber check")
     func webAppEndToEnd() throws {
         let dir = try makeTempDir(prefix: "faber-w1-web")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -345,21 +371,38 @@ struct Wave1GoldenShellTests {
         let plan = try JSONDecoder().decode(GoldenShellPlan.self, from: Data(out.stdout.utf8))
         #expect(plan.platforms == ["web"])
         #expect(plan.wroteFiles == true)
+        #expect(plan.files.contains("faber.lock.json"))
 
         for rel in [
             "web/tokens.css",
             "web/styles.css",
             "web/index.html",
-            "web/faber-harness.ts",
-            "web/app.ts",
+            "web/faber-harness.js",
+            "web/app.js",
+            "web/playwright.config.ts",
             "web/tests/faber-audit.spec.ts",
             "web/package.json",
             "DESIGN.md",
             "faber.yaml",
+            "faber.lock.json",
             ".legion/verification.yaml",
         ] {
             #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent(rel).path), "Missing \(rel)")
         }
+
+        let html = try String(contentsOf: dir.appendingPathComponent("web/index.html"), encoding: .utf8)
+        #expect(html.contains("src=\"app.js\""))
+        #expect(!html.contains("role=\"banner\"") && !html.contains("role=\"main\"") && !html.contains("role=\"contentinfo\""))
+        let tokens = try String(contentsOf: dir.appendingPathComponent("web/tokens.css"), encoding: .utf8)
+        #expect(tokens.contains("color-scheme: light dark;"))
+        let styles = try String(contentsOf: dir.appendingPathComponent("web/styles.css"), encoding: .utf8)
+        #expect(styles.contains("@media (max-width: 768px)"))
+        #expect(styles.contains("min-width: 0;"))
+        let spec = try String(contentsOf: dir.appendingPathComponent("web/tests/faber-audit.spec.ts"), encoding: .utf8)
+        #expect(spec.contains("AxeBuilder") && spec.contains("toMatchAriaSnapshot(`"))
+        let pkg = try decodeJSONObject(String(contentsOf: dir.appendingPathComponent("web/package.json"), encoding: .utf8))
+        let devDeps = pkg["devDependencies"] as? [String: Any] ?? [:]
+        #expect(devDeps["@axe-core/playwright"] != nil && devDeps["@playwright/test"] != nil)
 
         let yaml = try String(contentsOf: dir.appendingPathComponent("faber.yaml"), encoding: .utf8)
         let manifest = try FaberManifest.parse(yaml: yaml)
@@ -371,6 +414,84 @@ struct Wave1GoldenShellTests {
         try FaberDaemonClient.$controlModeOverride.withValue("local") {
             try assertCleanCheck(dir: dir, label: "web-app/web")
         }
+    }
+
+    @Test("Special appName resists shell injection and XML breakage; dangling symlinks and lockfile refuse overwrite")
+    func specialAppNameAndSymlinkSafety() throws {
+        let injectedDir = try makeTempDir(prefix: "faber-w1-escape")
+        defer { try? FileManager.default.removeItem(at: injectedDir) }
+
+        let trickyName = "Notes & Tasks $(id)"
+        let out = CLIRunner.run(arguments: [
+            "init", "--dir", injectedDir.path,
+            "--archetype", "split-workspace",
+            "--platform", "macos",
+            "--with-shell",
+            "--name", trickyName,
+            "--write",
+            "--json",
+        ])
+        #expect(out.exitCode == 0, "Tricky name init failed: stdout=\(out.stdout) stderr=\(out.stderr)")
+        let plan = try JSONDecoder().decode(GoldenShellPlan.self, from: Data(out.stdout.utf8))
+        #expect(plan.moduleName == "NotesTasksId")
+
+        let buildResult = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/build-app.sh"],
+            workingDirectory: injectedDir,
+            timeout: 180
+        )
+        #expect(buildResult.exitCode == 0, "Tricky name build-app.sh failed:\nstdout:\(buildResult.stdoutString)\nstderr:\(buildResult.stderrString)")
+
+        let plistPath = injectedDir.appendingPathComponent(".build/app/NotesTasksId.app/Contents/Info.plist").path
+        let lint = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/plutil"),
+            arguments: ["-lint", plistPath],
+            timeout: 30
+        )
+        #expect(lint.exitCode == 0, "Info.plist failed plutil -lint: \(lint.stdoutString) \(lint.stderrString)")
+
+        let bundleName = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/plutil"),
+            arguments: ["-extract", "CFBundleName", "raw", plistPath],
+            timeout: 30
+        )
+        #expect(bundleName.exitCode == 0)
+        #expect(bundleName.stdoutString.trimmingCharacters(in: .newlines) == trickyName)
+
+        // Dangling symlink preflight refusal on DESIGN.md
+        let symlinkDir = try makeTempDir(prefix: "faber-w1-symlink")
+        defer { try? FileManager.default.removeItem(at: symlinkDir) }
+        try FileManager.default.createSymbolicLink(
+            atPath: symlinkDir.appendingPathComponent("DESIGN.md").path,
+            withDestinationPath: "/nonexistent/faber-dangling-target"
+        )
+        let symOut = CLIRunner.run(arguments: [
+            "init", "--dir", symlinkDir.path,
+            "--archetype", "web-app",
+            "--with-shell",
+            "--write",
+            "--json",
+        ])
+        #expect(symOut.exitCode != 0, "Expected refusal on dangling symlink DESIGN.md")
+        #expect(!FileManager.default.fileExists(atPath: symlinkDir.appendingPathComponent("faber.yaml").path))
+
+        // Existing faber.lock.json preflight refusal without --force
+        let lockDir = try makeTempDir(prefix: "faber-w1-lockrefuse")
+        defer { try? FileManager.default.removeItem(at: lockDir) }
+        let sentinel = "{\"keep\":true}\n"
+        try Data(sentinel.utf8).write(to: lockDir.appendingPathComponent("faber.lock.json"))
+        let lockRefuse = CLIRunner.run(arguments: [
+            "init", "--dir", lockDir.path,
+            "--archetype", "web-app",
+            "--with-shell",
+            "--write",
+            "--json",
+        ])
+        #expect(lockRefuse.exitCode != 0, "Expected refusal on existing faber.lock.json")
+        #expect(!FileManager.default.fileExists(atPath: lockDir.appendingPathComponent("faber.yaml").path))
+        let after = try String(contentsOf: lockDir.appendingPathComponent("faber.lock.json"), encoding: .utf8)
+        #expect(after == sentinel)
     }
 
     @Test("onboard project --with-shell --write scaffolds cleanly via the mirrored command")

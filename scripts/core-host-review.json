@@ -87,7 +87,7 @@
   "Sources/FaberCLI/EraCommands.swift": {
     "reason": "Performs native pin and object storage, emits the Rust pin action, and locks newly written golden shell projects (#3528).",
     "role": "adapter",
-    "sha256": "2fe51e4a709b8ebdb3e669d6cd4a887c4d194661a0b0b37d2ed90ffd364d1d02"
+    "sha256": "fc08026909da879c6f11e9b801b938e3df5213934b2e77990e5760a1786febec"
   },
   "Sources/FaberCLI/FaberCLI.swift": {
     "reason": "main passes arguments to the runner and emits output, diagnostics and process status.",
@@ -162,7 +162,7 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments including faber_check (#3524) and faber_onboard project shell scaffolding flags (#3528).",
     "role": "transport",
-    "sha256": "905ee89142807fa45a3e27ce860cd3812855ab2efa62509396fee87e03cc1735"
+    "sha256": "15c19848ce77859584fb9b8de583be7670ef0c6be4645060143152f7a0be60b7"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and dispatches faber_check alongside existing MCP tools (#3524).",
@@ -192,7 +192,7 @@
   "Sources/FaberCLI/OnboardAIProjectHandlers.swift": {
     "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project including golden shell scaffolding and locking (#3528).",
     "role": "transport",
-    "sha256": "e0554377b5402546db0673b439762f34fcb72ef9a4be52ef36bb3381dab30041"
+    "sha256": "ba124941378167bf0b4d377fa5d0ab01de8bf08d4cdea7a33824a15cc863796f"
   },
   "Sources/FaberCLI/OnboardCommands.swift": {
     "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope dispatch for faber onboard verbs including golden shell flags on project (#3528).",
@@ -372,7 +372,7 @@
   "Sources/FaberCore/GoldenShellScaffolder.swift": {
     "reason": "Zero-suppression macOS 26/27 Liquid Glass SwiftPM and Web golden shell scaffolder emitting DESIGN.md, faber.yaml, and .legion/verification.yaml via SafeFileIO (#3528).",
     "role": "adapter",
-    "sha256": "3becd9468f4b4d7bea8040863ab7518b0917e4b97a12a71f74b3b6ed0f5ff314"
+    "sha256": "991e21f479b4c2781829ed06c4626ffaec959ca76085f259ff4985cd9141f762"
   },
   "Sources/FaberCore/ParityFrames.swift": {
     "reason": "Asynchronous frame transport and CGImage cache. Rust plans reuse, fetch and receipt matching.",
