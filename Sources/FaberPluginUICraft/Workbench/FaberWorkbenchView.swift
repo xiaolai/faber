@@ -18,15 +18,6 @@ struct FaberWorkbenchSidebarView: View {
                 deviceSidebar
             }
         }
-        .sheet(item: $viewModel.sharingDestination) { destination in
-            ScreenSharingSheet(
-                destination: destination,
-                viewModel: viewModel,
-                machinesDocument: viewModel.healthModel.machinesDocument
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("faber.workbench.screen-sharing-sheet")
-        }
     }
 
     private var deviceSidebar: some View {

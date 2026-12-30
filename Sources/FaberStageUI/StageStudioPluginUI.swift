@@ -233,6 +233,13 @@ public final class StageStudioPluginUI: FaberPluginUI, ProjectSyncPlugin, MenuCo
         AnyView(StageStudioInspectorView(viewModel: viewModel))
     }
 
+    public var commandStateSnapshot: [String] {
+        [
+            "\(viewModel.showExportPreview)",
+            "\(viewModel.exportPreview.ok)",
+        ]
+    }
+
     public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
         func isStageLensActive() -> Bool {
             let workspaceOK = (host.activeWorkspaceID() ?? "workbench") == "workbench"
@@ -427,31 +434,44 @@ private struct StageStudioHeaderBar: View {
         }
         .padding(.horizontal, FaberStageTokens.spaceLG)
         .padding(.vertical, FaberStageTokens.spaceSM)
-        .fileImporter(
-            isPresented: $viewModel.isShowingMockImporter,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    viewModel.openMockDocument(from: url)
-                }
-            case .failure(let error):
-                viewModel.statusNote = "Failed to open mock JSON: \(error.localizedDescription)"
-            }
-        }
-        .fileExporter(
-            isPresented: $isExportingSwiftFile,
-            document: StageSwiftFileDocument(text: viewModel.exportPreview.source),
-            contentType: .swiftSource,
-            defaultFilename: viewModel.suggestedExportFilename
-        ) { result in
-            switch result {
-            case .success(let url):
-                viewModel.statusNote = "Exported \(url.lastPathComponent)"
-            case .failure(let error):
-                viewModel.statusNote = "Export failed: \(error.localizedDescription)"
+        .background {
+            ZStack {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .fileImporter(
+                        isPresented: $viewModel.isShowingMockImporter,
+                        allowedContentTypes: [.json],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        switch result {
+                        case .success(let urls):
+                            if let url = urls.first {
+                                viewModel.openMockDocument(from: url)
+                            }
+                        case .failure(let error):
+                            if (error as? CocoaError)?.code == .userCancelled { return }
+                            viewModel.statusNote = "Failed to open mock JSON: \(error.localizedDescription)"
+                        }
+                    }
+
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .fileExporter(
+                        isPresented: $isExportingSwiftFile,
+                        document: StageSwiftFileDocument(text: viewModel.exportPreview.source),
+                        contentType: .swiftSource,
+                        defaultFilename: viewModel.suggestedExportFilename
+                    ) { result in
+                        switch result {
+                        case .success(let url):
+                            viewModel.statusNote = "Exported \(url.lastPathComponent)"
+                        case .failure(let error):
+                            if (error as? CocoaError)?.code == .userCancelled { return }
+                            viewModel.statusNote = "Export failed: \(error.localizedDescription)"
+                        }
+                    }
             }
         }
     }

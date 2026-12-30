@@ -356,6 +356,7 @@ struct CenterStageView: View {
                 Text(error)
                     .font(.caption)
                     .lineLimit(1)
+                    .help(error)
                 Button {
                     viewModel.errorMessage = nil
                 } label: {

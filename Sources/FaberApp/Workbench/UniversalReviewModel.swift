@@ -108,9 +108,35 @@ final class UniversalReviewModel {
     var selectedAnchor: String = ""
     var composerNote: String = ""
     var isLoading: Bool = false
+    enum ActiveReviewSheet: String, Identifiable, Equatable, Sendable {
+        case patchPreview
+        case scarPromotion
+
+        var id: String { rawValue }
+    }
+
     var isShowingImporter: Bool = false
-    var showPatchSheet: Bool = false
-    var showScarSheet: Bool = false
+    var activeSheet: ActiveReviewSheet?
+    var showPatchSheet: Bool {
+        get { activeSheet == .patchPreview }
+        set {
+            if newValue {
+                activeSheet = .patchPreview
+            } else if activeSheet == .patchPreview {
+                activeSheet = nil
+            }
+        }
+    }
+    var showScarSheet: Bool {
+        get { activeSheet == .scarPromotion }
+        set {
+            if newValue {
+                activeSheet = .scarPromotion
+            } else if activeSheet == .scarPromotion {
+                activeSheet = nil
+            }
+        }
+    }
     var scarTier: String = "project_rule"
     var scarRuleId: String = ""
     var scarDetectPattern: String = ""
@@ -995,7 +1021,18 @@ final class UniversalReviewModel {
         }
     }
 
+    func handleImporterFailure(_ error: Error) {
+        if (error as? CocoaError)?.code == .userCancelled { return }
+        setBanner("Open failed: \(Self.formatError(error))", isError: true)
+    }
+
     func openArtifact(at url: URL) async {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         isLoading = true
         defer { isLoading = false }
         lastError = nil

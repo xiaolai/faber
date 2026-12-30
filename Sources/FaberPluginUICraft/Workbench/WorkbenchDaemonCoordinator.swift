@@ -1285,8 +1285,18 @@ extension WorkbenchViewModel {
             try FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
             let beforeCopy = snapshotDir.appendingPathComponent("before.png")
             let afterCopy = snapshotDir.appendingPathComponent("after.png")
-            try Data(contentsOf: beforeURL).write(to: beforeCopy, options: .atomic)
-            try Data(contentsOf: afterURL).write(to: afterCopy, options: .atomic)
+            let beforeData: Data = try {
+                let accessed = beforeURL.startAccessingSecurityScopedResource()
+                defer { if accessed { beforeURL.stopAccessingSecurityScopedResource() } }
+                return try Data(contentsOf: beforeURL)
+            }()
+            let afterData: Data = try {
+                let accessed = afterURL.startAccessingSecurityScopedResource()
+                defer { if accessed { afterURL.stopAccessingSecurityScopedResource() } }
+                return try Data(contentsOf: afterURL)
+            }()
+            try beforeData.write(to: beforeCopy, options: .atomic)
+            try afterData.write(to: afterCopy, options: .atomic)
 
             let result = try await daemonClient.runDiff(beforePath: beforeCopy.path, afterPath: afterCopy.path)
             guard context == projectContext else { return }

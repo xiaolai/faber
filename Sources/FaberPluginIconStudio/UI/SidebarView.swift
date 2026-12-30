@@ -344,8 +344,8 @@ struct SidebarView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .help(
-                viewModel.sampledTextureName.map { "Sampled Image: \($0) — Click to resample (⇧⌘I)" }
-                    ?? "Import / Sample Full-Bleed Background from Image… (⇧⌘I)"
+                viewModel.sampledTextureName.map { "Sampled Image: \($0) — Click to resample (⇧⌘B)" }
+                    ?? "Import / Sample Full-Bleed Background from Image… (⇧⌘B)"
             )
         }
     }

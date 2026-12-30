@@ -1,3 +1,4 @@
+import AppKit
 import FaberPluginHostUI
 import FaberCore
 import FaberProtocol
@@ -627,7 +628,13 @@ struct BrowserParityStageView: View {
             if let findings = model.evidence?.receipt.findings, findings.count > 1 {
                 Menu("Findings (\(findings.count))") {
                     ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
-                        Text(finding)
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(finding, forType: .string)
+                        } label: {
+                            Text(finding)
+                        }
+                        .help("Copy finding to clipboard")
                     }
                 }
                 .fixedSize()

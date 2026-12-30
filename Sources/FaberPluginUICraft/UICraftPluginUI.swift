@@ -214,6 +214,11 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         }
     }
 
+    func handleProjectImporterFailure(_ error: Error) {
+        if (error as? CocoaError)?.code == .userCancelled { return }
+        viewModel.projectLoadError = FaberErrorCatalog.describe(error).summary
+    }
+
     public func reloadAtlasDigest() {
         atlasViewModel.reloadDigest(projectYAML: viewModel.projectYAMLForAtlas)
         viewModel.higAtlasNeedsAttention = atlasViewModel.atlasNeedsAttention
@@ -537,53 +542,85 @@ private struct UICraftWorkbenchChromeModifier: ViewModifier {
                     activeLensID = WorkbenchLens.focus.rawValue
                 }
             }
-            .fileImporter(
-                isPresented: $workbenchViewModel.isShowingProjectImporter,
-                allowedContentTypes: [.folder, .yaml, .json, .png],
-                allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    guard workbenchViewModel.canReplaceReview else { return }
-                    if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) {
-                        activeLensID = WorkbenchLens.focus.rawValue
-                        return
-                    }
-                    pluginUI.applyProjectSwitch(
-                        url: url,
-                        workspace: nil,
-                        lens: nil,
-                        requestSeq: nil,
-                        fromExternal: false
-                    )
+            .background {
+                ZStack {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .fileImporter(
+                            isPresented: $workbenchViewModel.isShowingProjectImporter,
+                            allowedContentTypes: [.folder, .yaml, .json, .png],
+                            allowsMultipleSelection: false
+                        ) { result in
+                            switch result {
+                            case .success(let urls):
+                                guard let url = urls.first else { return }
+                                guard workbenchViewModel.canReplaceReview else { return }
+                                if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) {
+                                    activeLensID = WorkbenchLens.focus.rawValue
+                                    return
+                                }
+                                pluginUI.applyProjectSwitch(
+                                    url: url,
+                                    workspace: nil,
+                                    lens: nil,
+                                    requestSeq: nil,
+                                    fromExternal: false
+                                )
+                            case .failure(let error):
+                                pluginUI.handleProjectImporterFailure(error)
+                            }
+                        }
+
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .confirmationDialog(
+                            "Use these rules?",
+                            isPresented: Binding(
+                                get: { chromeState.pendingEraAdoption != nil },
+                                set: { if !$0 { chromeState.pendingEraAdoption = nil } }
+                            ),
+                            titleVisibility: .visible
+                        ) {
+                            Button("Update \(chromeState.pendingEraAdoption?.field ?? "targetOS")") {
+                                if let pending = chromeState.pendingEraAdoption {
+                                    _ = workbenchViewModel.commitEraAdoption(pending)
+                                }
+                                chromeState.pendingEraAdoption = nil
+                                pluginUI.reloadAtlasDigest()
+                            }
+                            Button("Cancel", role: .cancel) {
+                                chromeState.pendingEraAdoption = nil
+                            }
+                        } message: {
+                            Text(HIGAtlasWindowView.eraAdoptionConfirmMessage(for: chromeState.pendingEraAdoption))
+                        }
+
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .sheet(isPresented: $workbenchViewModel.healthModel.isPresented) {
+                            HealthDoctorSheetView(
+                                healthModel: workbenchViewModel.healthModel,
+                                projectDir: workbenchViewModel.projectURL?.path,
+                                onDismiss: { workbenchViewModel.healthModel.isPresented = false }
+                            )
+                        }
+
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .sheet(item: $workbenchViewModel.sharingDestination) { destination in
+                            ScreenSharingSheet(
+                                destination: destination,
+                                viewModel: workbenchViewModel,
+                                machinesDocument: workbenchViewModel.healthModel.machinesDocument
+                            )
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("faber.workbench.screen-sharing-sheet")
+                        }
                 }
-            }
-            .confirmationDialog(
-                "Use these rules?",
-                isPresented: Binding(
-                    get: { chromeState.pendingEraAdoption != nil },
-                    set: { if !$0 { chromeState.pendingEraAdoption = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("Update \(chromeState.pendingEraAdoption?.field ?? "targetOS")") {
-                    if let pending = chromeState.pendingEraAdoption {
-                        _ = workbenchViewModel.commitEraAdoption(pending)
-                    }
-                    chromeState.pendingEraAdoption = nil
-                    pluginUI.reloadAtlasDigest()
-                }
-                Button("Cancel", role: .cancel) {
-                    chromeState.pendingEraAdoption = nil
-                }
-            } message: {
-                Text(HIGAtlasWindowView.eraAdoptionConfirmMessage(for: chromeState.pendingEraAdoption))
-            }
-            .sheet(isPresented: $workbenchViewModel.healthModel.isPresented) {
-                HealthDoctorSheetView(
-                    healthModel: workbenchViewModel.healthModel,
-                    projectDir: workbenchViewModel.projectURL?.path,
-                    onDismiss: { workbenchViewModel.healthModel.isPresented = false }
-                )
             }
             .task {
                 await workbenchViewModel.connectAndSyncWithDaemon()

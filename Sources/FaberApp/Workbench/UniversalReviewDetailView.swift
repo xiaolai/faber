@@ -112,32 +112,46 @@ struct UniversalReviewView: View {
         .task {
             await model.refreshAll()
         }
-        .fileImporter(
-            isPresented: $model.isShowingImporter,
-            allowedContentTypes: [.item, .folder],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await model.openArtifact(at: url) }
+        .background {
+            ZStack {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .fileImporter(
+                        isPresented: $model.isShowingImporter,
+                        allowedContentTypes: [.item, .folder],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        switch result {
+                        case .success(let urls):
+                            if let url = urls.first {
+                                Task { await model.openArtifact(at: url) }
+                            }
+                        case .failure(let error):
+                            model.handleImporterFailure(error)
+                        }
+                    }
+
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .sheet(item: $model.activeSheet) { sheet in
+                        Group {
+                            switch sheet {
+                            case .patchPreview:
+                                patchPreviewSheet
+                            case .scarPromotion:
+                                scarPromotionSheet
+                            }
+                        }
+                        .frame(
+                            minWidth: WorkbenchMetrics.universalSheetMinWidth,
+                            idealWidth: WorkbenchMetrics.universalSheetIdealWidth,
+                            minHeight: WorkbenchMetrics.universalSheetMinHeight,
+                            idealHeight: WorkbenchMetrics.universalSheetIdealHeight
+                        )
+                    }
             }
-        }
-        .sheet(isPresented: $model.showPatchSheet) {
-            patchPreviewSheet
-                .frame(
-                    minWidth: WorkbenchMetrics.universalSheetMinWidth,
-                    idealWidth: WorkbenchMetrics.universalSheetIdealWidth,
-                    minHeight: WorkbenchMetrics.universalSheetMinHeight,
-                    idealHeight: WorkbenchMetrics.universalSheetIdealHeight
-                )
-        }
-        .sheet(isPresented: $model.showScarSheet) {
-            scarPromotionSheet
-                .frame(
-                    minWidth: WorkbenchMetrics.universalSheetMinWidth,
-                    idealWidth: WorkbenchMetrics.universalSheetIdealWidth,
-                    minHeight: WorkbenchMetrics.universalSheetMinHeight,
-                    idealHeight: WorkbenchMetrics.universalSheetIdealHeight
-                )
         }
         .alert(
             "Confirm Destructive Action",

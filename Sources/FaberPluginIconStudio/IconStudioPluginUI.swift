@@ -247,6 +247,16 @@ public final class IconStudioPluginUI: FaberPluginUI,
         AnyView(content.modifier(StudioDialogsModifier(viewModel: viewModel, fixtureMode: fixtureMode)))
     }
 
+    public var commandStateSnapshot: [String] {
+        let vm = viewModel
+        return [
+            "\(vm.project.foregroundLayers.count)",
+            vm.selectedLayerID?.uuidString ?? "none",
+            "\(vm.showKeylineGrid)",
+            vm.activeImporter?.rawValue ?? "none",
+        ]
+    }
+
     public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
         let vm = viewModel
         func isIconLensActive() -> Bool {
@@ -428,79 +438,78 @@ private struct StudioDialogsModifier: ViewModifier {
     @Bindable var viewModel: StudioViewModel
     var fixtureMode: Bool = false
     @Environment(\.undoManager) private var undoManager
+    @State private var lastImporterKind: StudioViewModel.StudioImporterKind?
 
     func body(content: Content) -> some View {
+        let isImporterPresented = Binding<Bool>(
+            get: { viewModel.activeImporter != nil },
+            set: { presented in
+                if !presented {
+                    viewModel.activeImporter = nil
+                }
+            }
+        )
+        let activeKind = viewModel.activeImporter ?? lastImporterKind
+
         content
-            .fileImporter(
-                isPresented: $viewModel.isImportingForeground,
-                allowedContentTypes: [.image],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        viewModel.importForeground(from: url)
-                    }
-                case .failure(let error):
-                    viewModel.errorMessage = error.localizedDescription
+            .onChange(of: viewModel.activeImporter, initial: true) { _, newValue in
+                if let newValue {
+                    lastImporterKind = newValue
                 }
             }
-            .fileImporter(
-                isPresented: $viewModel.isSamplingBackground,
-                allowedContentTypes: [.image],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        viewModel.sampleBackground(from: url, undoManager: undoManager)
-                    }
-                case .failure(let error):
-                    viewModel.errorMessage = error.localizedDescription
+            .background {
+                ZStack {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .fileImporter(
+                            isPresented: isImporterPresented,
+                            allowedContentTypes: [.image],
+                            allowsMultipleSelection: activeKind == .comparisonIcons
+                        ) { result in
+                            let kind = lastImporterKind ?? viewModel.activeImporter
+                            defer {
+                                lastImporterKind = nil
+                                viewModel.activeImporter = nil
+                            }
+                            switch result {
+                            case .success(let urls):
+                                guard !urls.isEmpty else { return }
+                                switch kind {
+                                case .foreground:
+                                    if let url = urls.first {
+                                        viewModel.importForeground(from: url)
+                                    }
+                                case .backgroundSample:
+                                    if let url = urls.first {
+                                        viewModel.sampleBackground(from: url, undoManager: undoManager)
+                                    }
+                                case .textureOverlay:
+                                    if let url = urls.first {
+                                        viewModel.importTextureOverlay(from: url, undoManager: undoManager)
+                                    }
+                                case .customTray:
+                                    if let url = urls.first {
+                                        viewModel.importCustomTray(from: url)
+                                    }
+                                case .comparisonIcons:
+                                    _ = viewModel.addComparisonIcons(from: urls)
+                                case nil:
+                                    break
+                                }
+                            case .failure(let error):
+                                if (error as? CocoaError)?.code == .userCancelled { return }
+                                viewModel.errorMessage = error.localizedDescription
+                            }
+                        }
+
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .sheet(isPresented: $viewModel.isShowingExportSheet) {
+                            ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)
+                        }
                 }
-            }
-            .fileImporter(
-                isPresented: $viewModel.isImportingTextureOverlay,
-                allowedContentTypes: [.image],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        viewModel.importTextureOverlay(from: url, undoManager: undoManager)
-                    }
-                case .failure(let error):
-                    viewModel.errorMessage = error.localizedDescription
-                }
-            }
-            .fileImporter(
-                isPresented: $viewModel.isImportingCustomTray,
-                allowedContentTypes: [.image],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        viewModel.importCustomTray(from: url)
-                    }
-                case .failure(let error):
-                    viewModel.errorMessage = error.localizedDescription
-                }
-            }
-            .fileImporter(
-                isPresented: $viewModel.isImportingComparisonIcons,
-                allowedContentTypes: [.image],
-                allowsMultipleSelection: true
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    _ = viewModel.addComparisonIcons(from: urls)
-                case .failure(let error):
-                    viewModel.errorMessage = error.localizedDescription
-                }
-            }
-            .sheet(isPresented: $viewModel.isShowingExportSheet) {
-                ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)
             }
     }
 }

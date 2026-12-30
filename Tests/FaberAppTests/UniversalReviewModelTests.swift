@@ -1152,4 +1152,40 @@ struct UniversalReviewModelTests {
         )
         #expect(badModel.sourcePathsByOutputId.isEmpty)
     }
+
+    @Test("ActiveReviewSheet unifies patch/scar sheets and handleImporterFailure ignores userCancelled")
+    @MainActor
+    func activeReviewSheetAndImporterFailure() {
+        let model = UniversalReviewModel(
+            transport: MockReviewV2Bridge { _ in ReviewV2Receipt(packets: []) }
+        )
+        #expect(model.activeSheet == nil)
+        #expect(!model.showPatchSheet && !model.showScarSheet)
+
+        model.showPatchSheet = true
+        #expect(model.activeSheet == .patchPreview)
+        #expect(model.showPatchSheet && !model.showScarSheet)
+
+        // Switching sheets atomically replaces activeSheet instead of stacking.
+        model.showScarSheet = true
+        #expect(model.activeSheet == .scarPromotion)
+        #expect(!model.showPatchSheet && model.showScarSheet)
+
+        // Clearing the inactive sheet must not dismiss the active sheet.
+        model.showPatchSheet = false
+        #expect(model.activeSheet == .scarPromotion)
+
+        model.showScarSheet = false
+        #expect(model.activeSheet == nil)
+
+        model.handleImporterFailure(CocoaError(.userCancelled))
+        #expect(model.statusBanner == nil)
+        #expect(model.statusIsError == false)
+
+        model.handleImporterFailure(NSError(domain: "FaberTest", code: 42, userInfo: [
+            NSLocalizedDescriptionKey: "Permission denied reading artifact",
+        ]))
+        #expect(model.statusIsError == true)
+        #expect(model.statusBanner?.contains("Permission denied reading artifact") == true)
+    }
 }

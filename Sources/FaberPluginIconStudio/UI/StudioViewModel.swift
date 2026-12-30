@@ -539,11 +539,67 @@ final class StudioViewModel {
     var errorMessage: String?
 
     // MARK: - Sheet / Importer Presentation State
-    var isImportingForeground: Bool = false
-    var isSamplingBackground: Bool = false
-    var isImportingTextureOverlay: Bool = false
-    var isImportingCustomTray: Bool = false
-    var isImportingComparisonIcons: Bool = false
+    enum StudioImporterKind: String, Identifiable, Equatable, Sendable {
+        case foreground
+        case backgroundSample
+        case textureOverlay
+        case customTray
+        case comparisonIcons
+
+        var id: String { rawValue }
+    }
+
+    var activeImporter: StudioImporterKind?
+    var isImportingForeground: Bool {
+        get { activeImporter == .foreground }
+        set {
+            if newValue {
+                activeImporter = .foreground
+            } else if activeImporter == .foreground {
+                activeImporter = nil
+            }
+        }
+    }
+    var isSamplingBackground: Bool {
+        get { activeImporter == .backgroundSample }
+        set {
+            if newValue {
+                activeImporter = .backgroundSample
+            } else if activeImporter == .backgroundSample {
+                activeImporter = nil
+            }
+        }
+    }
+    var isImportingTextureOverlay: Bool {
+        get { activeImporter == .textureOverlay }
+        set {
+            if newValue {
+                activeImporter = .textureOverlay
+            } else if activeImporter == .textureOverlay {
+                activeImporter = nil
+            }
+        }
+    }
+    var isImportingCustomTray: Bool {
+        get { activeImporter == .customTray }
+        set {
+            if newValue {
+                activeImporter = .customTray
+            } else if activeImporter == .customTray {
+                activeImporter = nil
+            }
+        }
+    }
+    var isImportingComparisonIcons: Bool {
+        get { activeImporter == .comparisonIcons }
+        set {
+            if newValue {
+                activeImporter = .comparisonIcons
+            } else if activeImporter == .comparisonIcons {
+                activeImporter = nil
+            }
+        }
+    }
     var isShowingExportSheet: Bool = false
     private var isolatedExportFixture = false
     var isExporting: Bool = false

@@ -649,4 +649,40 @@ struct StudioViewModelTests {
         }
         return count > 0 ? sum / count : 0
     }
+
+    @Test("Single-enum StudioImporterKind keeps all 5 boolean accessors mutually exclusive")
+    @MainActor
+    func studioImporterKindTransitionsAndCompatAccessors() {
+        let vm = makeIsolatedStudioViewModel()
+        #expect(vm.activeImporter == nil)
+        #expect(!vm.isImportingForeground && !vm.isSamplingBackground && !vm.isImportingTextureOverlay && !vm.isImportingCustomTray && !vm.isImportingComparisonIcons)
+
+        vm.isImportingForeground = true
+        #expect(vm.activeImporter == .foreground)
+        #expect(vm.isImportingForeground && !vm.isSamplingBackground)
+
+        vm.isSamplingBackground = true
+        #expect(vm.activeImporter == .backgroundSample)
+        #expect(!vm.isImportingForeground && vm.isSamplingBackground)
+
+        // Clearing a different accessor must not dismiss the active importer.
+        vm.isImportingForeground = false
+        #expect(vm.activeImporter == .backgroundSample)
+
+        vm.isImportingTextureOverlay = true
+        #expect(vm.activeImporter == .textureOverlay)
+        #expect(!vm.isSamplingBackground && vm.isImportingTextureOverlay)
+
+        vm.isImportingCustomTray = true
+        #expect(vm.activeImporter == .customTray)
+        #expect(!vm.isImportingTextureOverlay && vm.isImportingCustomTray)
+
+        vm.isImportingComparisonIcons = true
+        #expect(vm.activeImporter == .comparisonIcons)
+        #expect(!vm.isImportingCustomTray && vm.isImportingComparisonIcons)
+
+        vm.isImportingComparisonIcons = false
+        #expect(vm.activeImporter == nil)
+        #expect(!vm.isImportingComparisonIcons)
+    }
 }

@@ -372,6 +372,16 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "macOS Icon-Only Button Missing Tooltip (.help)",
         "macOS icon-only SwiftUI Buttons should attach .help(...) for pointer users (warning; fails under --strict).",
     ),
+    "SWIFT-STACKED-PRESENTATION": RuleSpec(
+        "SWIFT-STACKED-PRESENTATION", "Controls", "tier1", "error",
+        "Multiple Presentation Modifiers Stacked on Same SwiftUI View",
+        "Chaining 2+ .fileImporter/.fileExporter/.sheet/.popover/.confirmationDialog modifiers on one view silently drops presentations; isolate onto sibling .background anchors or unify via a single enum/item.",
+    ),
+    "SWIFT-NESTED-BUTTON": RuleSpec(
+        "SWIFT-NESTED-BUTTON", "Controls", "tier1", "error",
+        "Nested SwiftUI Button Inside Button Label Closure",
+        "Nesting a Button inside another Button's label closure breaks hit-testing and accessibility; move the secondary Button into a sibling container outside the outer Button.",
+    ),
     "XAML-PARSE-ERROR": RuleSpec(
         "XAML-PARSE-ERROR", "Windows", "tier1", "error",
         "Malformed XAML XML Syntax",

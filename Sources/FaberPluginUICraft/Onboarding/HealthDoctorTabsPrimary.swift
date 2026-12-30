@@ -405,8 +405,17 @@ struct HealthLocalVMsTabView: View {
                 let configuredVMName = healthModel.provisionDraft(for: platform).vmName?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedName = (configuredVMName?.isEmpty == false) ? configuredVMName : nil
-                Task { await healthModel.importImage(for: platform, path: url.path, name: resolvedName) }
+                Task {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    await healthModel.importImage(for: platform, path: url.path, name: resolvedName)
+                }
             case .failure(let error):
+                if (error as? CocoaError)?.code == .userCancelled { return }
                 healthModel.errorMessage = FaberErrorCatalog.describe(error, platform: platform).summary
             }
         }

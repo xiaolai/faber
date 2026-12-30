@@ -1724,4 +1724,31 @@ struct TargetLifecycleWorkbenchTests {
         #expect(bridge.sessions.isEmpty)
         #expect(vm.targetState(id: "real-machine-198.51.100.20-5900") == nil)
     }
+
+    @Test("ScreenSharingSheet route activates regardless of sidebar lens and importer failure ignores userCancelled")
+    @MainActor
+    func screenSharingRouteAndProjectImporterFailure() {
+        let pluginUI = UICraftPluginUI(defaults: makeIsolatedDefaults())
+        pluginUI.activeWorkspaceID = WorkbenchMode.designAtlas.rawValue
+        pluginUI.handleAppRoute("screen-sharing-sheet")
+        #expect(pluginUI.activeWorkspaceID == WorkbenchMode.workbench.rawValue)
+        #expect(pluginUI.viewModel.sharingDestination == .machine)
+
+        // Switching to a non-device sidebar (browser compare) leaves the hoisted sharing sheet state intact.
+        pluginUI.viewModel.sharingDestination = nil
+        pluginUI.activeWorkspaceID = WorkbenchMode.workbench.rawValue
+        pluginUI.viewModel.activeLens = .compare
+        pluginUI.viewModel.compareKind = .browsers
+        #expect(pluginUI.viewModel.isBrowserCompareActive)
+        pluginUI.handleAppRoute("screen-sharing-sheet")
+        #expect(pluginUI.viewModel.sharingDestination == .machine)
+
+        pluginUI.handleProjectImporterFailure(CocoaError(.userCancelled))
+        #expect(pluginUI.viewModel.projectLoadError == nil)
+
+        pluginUI.handleProjectImporterFailure(NSError(domain: "FaberTest", code: 13, userInfo: [
+            NSLocalizedDescriptionKey: "Cannot read selected manifest",
+        ]))
+        #expect(pluginUI.viewModel.projectLoadError?.contains("Cannot read selected manifest") == true)
+    }
 }

@@ -441,7 +441,8 @@ struct FaberApp: App {
                 activeLensID: shellState.activeLensID,
                 reservedLensChords: dynamicLensChords,
                 hostActions: hostActions,
-                registry: .shared
+                registry: .shared,
+                pluginStateSnapshot: FaberDynamicPluginCommands.commandStateSnapshot(registry: .shared)
             )
         }
 
@@ -558,6 +559,15 @@ struct FaberDynamicPluginCommands: Commands {
     let reservedLensChords: Set<FaberShortcutChord>
     let hostActions: FaberPluginHostActions
     var registry: FaberPluginUIRegistry = .shared
+    var pluginStateSnapshot: [String] = []
+
+    @MainActor
+    static func commandStateSnapshot(registry: FaberPluginUIRegistry = .shared) -> [String] {
+        registry.allPlugins().flatMap { plugin -> [String] in
+            guard let menuPlugin = plugin as? any MenuCommandsPlugin else { return [] }
+            return menuPlugin.commandStateSnapshot
+        }
+    }
 
     @MainActor
     static func resolvedSections(
@@ -575,6 +585,8 @@ struct FaberDynamicPluginCommands: Commands {
     var body: some Commands {
         let _ = activeWorkspaceID
         let _ = activeLensID
+        let _ = pluginStateSnapshot
+        let _ = Self.commandStateSnapshot(registry: registry)
         let sections = Self.resolvedSections(
             reservedLensChords: reservedLensChords,
             hostActions: hostActions,

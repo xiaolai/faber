@@ -294,6 +294,13 @@ public protocol ExportSheetOpeningPlugin: FaberPluginUI {
 @MainActor
 public protocol MenuCommandsPlugin: FaberPluginUI {
     func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection]
+    /// Observable values read during `Commands.body` so SwiftUI re-evaluates dynamic menu
+    /// enablement, shortcuts, and toggle checkmarks immediately when plugin state changes.
+    var commandStateSnapshot: [String] { get }
+}
+
+public extension MenuCommandsPlugin {
+    var commandStateSnapshot: [String] { [] }
 }
 
 /// Opt-in capability for plugins that supply the macOS menu bar template icon.
