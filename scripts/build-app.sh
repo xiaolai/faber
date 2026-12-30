@@ -100,11 +100,44 @@ if [[ -n "${NOTARIZE_PROFILE}" && "${SIGN_IDENTITY}" == "-" ]]; then
     exit 1
 fi
 
-SIGN_IDENTITY_UPPER="$(printf '%s' "${SIGN_IDENTITY}" | tr '[:lower:]' '[:upper:]')"
-if [[ "${FABER_ALLOW_NON_XIAOLAI_SIGNING:-0}" != "1" ]] && \
-   [[ "${SIGN_IDENTITY_UPPER}" == *"PANDO K.K."* || "${SIGN_IDENTITY_UPPER}" == *"HANDO K.K."* ]]; then
-    echo "ERROR: Faber must be signed with 'Developer ID Application: XIAOLAI LI (...)' (not PANDO K.K./HANDO K.K.). Set FABER_ALLOW_NON_XIAOLAI_SIGNING=1 only to override intentionally." >&2
-    exit 1
+SIGN_GUARD_MSG="ERROR: Faber must be signed with 'Developer ID Application: XIAOLAI LI (...)' (not PANDO K.K./HANDO K.K.). Set FABER_ALLOW_NON_XIAOLAI_SIGNING=1 only to override intentionally."
+is_disallowed_signing_name() {
+    local upper
+    upper="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+    [[ "${upper}" == *"PANDO K.K."* || "${upper}" == *"HANDO K.K."* ]]
+}
+assert_allowed_bundle_authority() {
+    local target="$1"
+    local authorities
+    if [[ "${SIGN_IDENTITY}" != "-" && "${FABER_ALLOW_NON_XIAOLAI_SIGNING:-0}" != "1" ]]; then
+        authorities="$(codesign -dvv "${target}" 2>&1 | grep '^Authority=' || true)"
+        if is_disallowed_signing_name "${authorities}"; then
+            echo "${SIGN_GUARD_MSG}" >&2
+            exit 1
+        fi
+    fi
+}
+
+if [[ "${SIGN_IDENTITY}" != "-" && "${FABER_ALLOW_NON_XIAOLAI_SIGNING:-0}" != "1" ]]; then
+    if is_disallowed_signing_name "${SIGN_IDENTITY}"; then
+        echo "${SIGN_GUARD_MSG}" >&2
+        exit 1
+    fi
+    if [[ -n "${SIGN_IDENTITY}" ]] && command -v security >/dev/null 2>&1; then
+        SIGN_ID_UPPER="$(printf '%s' "${SIGN_IDENTITY}" | tr '[:lower:]' '[:upper:]')"
+        while IFS= read -r identity_line; do
+            identity_hash="$(printf '%s' "${identity_line}" | awk '{print toupper($2)}')"
+            identity_name="$(printf '%s' "${identity_line}" | sed -n 's/.*"\(.*\)".*/\1/p')"
+            [[ -n "${identity_name}" ]] || continue
+            identity_name_upper="$(printf '%s' "${identity_name}" | tr '[:lower:]' '[:upper:]')"
+            if [[ "${SIGN_ID_UPPER}" == "${identity_hash}" || "${identity_name_upper}" == *"${SIGN_ID_UPPER}"* ]]; then
+                if is_disallowed_signing_name "${identity_name}"; then
+                    echo "${SIGN_GUARD_MSG}" >&2
+                    exit 1
+                fi
+            fi
+        done < <(security find-identity -v -p codesigning 2>/dev/null || true)
+    fi
 fi
 
 cd "${REPO_ROOT}"
@@ -382,6 +415,7 @@ for helper in "${HELPERS[@]}"; do
 done
 codesign "${CODESIGN_ARGS[@]}" --entitlements "${ENTITLEMENTS_FILE}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
+assert_allowed_bundle_authority "${STAGED_BUNDLE}"
 
 if [[ -n "${NOTARIZE_PROFILE}" ]]; then
     NOTARY_ZIP="${TMP_DIR}/Faber-notarize.zip"
@@ -442,6 +476,7 @@ if [[ -n "${DMG_OUTPUT}" ]]; then
     hdiutil create -volname "Faber ${APP_VERSION}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUTPUT}"
     if [[ "${SIGN_IDENTITY}" != "-" ]]; then
         codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_OUTPUT}"
+        assert_allowed_bundle_authority "${DMG_OUTPUT}"
     fi
     if [[ -n "${NOTARIZE_PROFILE}" ]]; then
         xcrun notarytool submit "${DMG_OUTPUT}" --keychain-profile "${NOTARIZE_PROFILE}" --no-s3-acceleration --wait
