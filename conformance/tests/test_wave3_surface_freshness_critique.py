@@ -225,6 +225,84 @@ def test_surface_coverage_dotted_bindings_1hop_settings_and_platform_filtering(t
     assert cov["coveredSurfaces"] == 0
 
 
+def test_surface_coverage_enum_dispatched_item_sheet(tmp_path: Path) -> None:
+    src = tmp_path / "Sources" / "Demo"
+    src.mkdir(parents=True)
+    (src / "ReviewView.swift").write_text(
+        """
+        import SwiftUI
+        struct ReviewView: View {
+            @StateObject private var model = ReviewModel()
+            var body: some View {
+                Text("Root")
+                    .sheet(item: $model.activeSheet) { sheet in
+                        Group {
+                            switch sheet {
+                            case .patchPreview:
+                                PatchPreviewSheet()
+                            case .scarPromotion:
+                                ScarPromotionSheet()
+                            }
+                        }
+                    }
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    # 1. Both enum cases discovered separately without collapsing onto model.activesheet.
+    uncovered = scan_surface_coverage(tmp_path, platform="macos")
+    assert uncovered["sheetCount"] == 2
+    assert uncovered["missingSurfaces"] == ["sheet:patchpreview", "sheet:scarpromotion"]
+    assert uncovered["status"] == "UNCOVERED"
+
+    # 2. Partial faber.yaml covering only patch-preview-sheet reports scar-promotion missing.
+    (tmp_path / "faber.yaml").write_text(
+        "\n".join([
+            "version: 1",
+            "routes:",
+            "  patch-preview-sheet:",
+            "    title: Patch Preview",
+            "    macos:",
+            "      fixtures:",
+            "        empty: {}",
+            "        populated: {}",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    partial = scan_surface_coverage(tmp_path, platform="macos")
+    assert partial["sheetCount"] == 2
+    assert partial["status"] == "PARTIAL"
+    assert partial["missingSurfaces"] == ["sheet:scarpromotion"]
+
+    # 3. Complete faber.yaml covering both enum routes with empty + populated yields FULL.
+    (tmp_path / "faber.yaml").write_text(
+        "\n".join([
+            "version: 1",
+            "routes:",
+            "  patch-preview-sheet:",
+            "    title: Patch Preview",
+            "    macos:",
+            "      fixtures:",
+            "        empty: {}",
+            "        populated: {}",
+            "  scar-promotion-sheet:",
+            "    title: Scar Promotion",
+            "    macos:",
+            "      fixtures:",
+            "        empty: {}",
+            "        populated: {}",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    full = scan_surface_coverage(tmp_path, platform="macos")
+    assert full["sheetCount"] == 2
+    assert full["status"] == "FULL"
+    assert full["missingSurfaces"] == []
+    assert full["missingEmptyStates"] == []
+
+
 def test_surface_coverage_web_and_require_full_audit_warning(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "faber.yaml").write_text(
         "\n".join([

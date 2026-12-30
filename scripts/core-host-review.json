@@ -2160,9 +2160,9 @@
     "sha256": "5a7cebb90433a0cdc9b05e2efd3ee052de48685707c2f16c3d3532240bcb6e7c"
   },
   "Sources/FaberSpecRegistry/FaberVersion.swift": {
-    "reason": "Single authoritative FaberVersion.current constant shared across CLI, daemon, portable probe, onboarding, doctor, and updater targets (Gate #4).",
+    "reason": "Single authoritative FaberVersion.current constant bumped to 0.5.17 for release build 31 (#3668).",
     "role": "contract",
-    "sha256": "3451e4ee9bdb64164ca535db0c7fc4612f375dc9eeec05dd591d6976e169c4a2"
+    "sha256": "cbe7dba50d06d4ea504f8bf6fb32a9ce72d18de42262a10940a3735ae3412184"
   },
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",
@@ -2490,9 +2490,9 @@
     "sha256": "574dedb0772335e4107c3cdf5e08a1db35f53cd4297733205ffc58e87938b654"
   },
   "conformance/surface_coverage.py": {
-    "reason": "Hoists compiled regexes, uses regex string blanking, and deduplicates strip_c_comments passes across Swift struct and surface discovery (Wave B, #3619).",
+    "reason": "Expands enum-dispatched .sheet(item:)/.popover(item:) switch cases into separate surface entries so sibling destinations do not collapse onto generic binding names (#3668).",
     "role": "adapter",
-    "sha256": "f5dccd472c1e3f3bdc79737218ddb031e452d6ac6cb6d77977cc2a0b9f5bc2d2"
+    "sha256": "3beac50d407f751a657fb6f74622d39d5417c15c543e32044477bf1d1f2c36f4"
   },
   "conformance/tier2.py": {
     "reason": "Reads evidence bundles, verifies XPL-003 against a real parsed feature-parity-ledger.json receipt via Rust visual-parity (emitting UNMEASURED when absent), and populates measured summaries.",

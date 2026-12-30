@@ -81,6 +81,9 @@ _BINDING_PREFIX_RE = re.compile(
     r"^(?:isShowing|show|isPresenting|present|presented|isOpen|open|isVisible|is|has)(?=[A-Z])"
 )
 _LIST_SELECTION_RE = re.compile(r"\bselection\s*:")
+_SWIFT_ITEM_ARG_RE = re.compile(r"\bitem\s*:")
+_SWIFT_SWITCH_RE = re.compile(r"\bswitch\b")
+_SWIFT_SWITCH_CASE_RE = re.compile(r"\bcase\s+\.([A-Za-z_][A-Za-z0-9_]*)\b")
 _C_STRING_RE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
 
 _SWIFT_LAYOUT_CONTAINERS = frozenset({
@@ -233,6 +236,52 @@ def _extract_tab_labels_from_body(body_raw: str) -> List[Tuple[str, int]]:
     return tabs
 
 
+def _extract_swift_presentation_names(
+    code_no_comments: str,
+    paren_offset: int,
+    fallback: str,
+) -> List[Tuple[str, bool]]:
+    """Infer one or more SwiftUI surface names from `.sheet(...)` or `.popover(...)`.
+
+    When an `item:` presentation switches over enum cases in its trailing closure,
+    return each unique case name in appearance order so distinct modal destinations
+    are tracked separately instead of collapsing onto the binding name.
+    """
+    i = paren_offset
+    n = len(code_no_comments)
+    depth = 1
+    j = i + 1
+    while j < n and depth > 0:
+        if code_no_comments[j] == "(":
+            depth += 1
+        elif code_no_comments[j] == ")":
+            depth -= 1
+        j += 1
+    args_text = _strip_c_strings_preserving_newlines(code_no_comments[i + 1 : max(i + 1, j - 1)])
+
+    k = j
+    while k < n and code_no_comments[k].isspace():
+        k += 1
+    if k < n and code_no_comments[k] == "{" and _SWIFT_ITEM_ARG_RE.search(args_text):
+        try:
+            body, _ = extract_brace_block(code_no_comments, k)
+        except Exception:
+            body = ""
+        body_stripped = _strip_c_strings_preserving_newlines(body)
+        if _SWIFT_SWITCH_RE.search(body_stripped):
+            cases: List[str] = []
+            seen_cases: Set[str] = set()
+            for cm in _SWIFT_SWITCH_CASE_RE.finditer(body_stripped):
+                case_name = cm.group(1)
+                if case_name not in seen_cases:
+                    seen_cases.add(case_name)
+                    cases.append(case_name)
+            if cases:
+                return [(case_name, False) for case_name in cases]
+
+    return [_extract_swift_presentation_name(code_no_comments, paren_offset, fallback)]
+
+
 def _extract_swift_presentation_name(
     code_no_comments: str,
     paren_offset: int,
@@ -310,17 +359,15 @@ def _discover_swift_surfaces(
 
     for m in SWIFT_SHEET_RE.finditer(stripped):
         paren_idx = stripped.find("(", m.start())
-        name, is_dotted = _extract_swift_presentation_name(
-            no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem)
-        )
-        _add("sheet", name, m.start(), keep_dots=is_dotted)
+        fallback = _extract_enclosing_struct(stripped, m.start(), stem)
+        for name, is_dotted in _extract_swift_presentation_names(no_comments, paren_idx, fallback):
+            _add("sheet", name, m.start(), keep_dots=is_dotted)
 
     for m in SWIFT_POPOVER_RE.finditer(stripped):
         paren_idx = stripped.find("(", m.start())
-        name, is_dotted = _extract_swift_presentation_name(
-            no_comments, paren_idx, _extract_enclosing_struct(stripped, m.start(), stem)
-        )
-        _add("popover", name, m.start(), keep_dots=is_dotted)
+        fallback = _extract_enclosing_struct(stripped, m.start(), stem)
+        for name, is_dotted in _extract_swift_presentation_names(no_comments, paren_idx, fallback):
+            _add("popover", name, m.start(), keep_dots=is_dotted)
 
     for m in SWIFT_SETTINGS_RE.finditer(stripped):
         brace_idx = stripped.find("{", m.start())
