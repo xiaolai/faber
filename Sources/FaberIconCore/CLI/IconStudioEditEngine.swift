@@ -302,36 +302,47 @@ public enum IconStudioEditEngine {
         if let project = try? decoder.decode(IconProject.self, from: bytes) {
             if edit.op == .addLayer {
                 let plan = try prepareAddLayer(edit: edit, targetDirectory: resolvedParentURL)
-                var updated = project
-                if let explicitID = edit.id, updated.foregroundLayers.contains(where: { $0.id == explicitID }) {
+                if let explicitID = edit.id, project.foregroundLayers.contains(where: { $0.id == explicitID }) {
                     throw IconStudioEditError.validationFailed(["Duplicate layer ID '\(explicitID.uuidString)'."])
                 }
-                let layer = ForegroundLayer(
-                    id: edit.id ?? UUID(),
-                    name: plan.layerName,
-                    assetPath: plan.imageName,
-                    scale: plan.scale,
-                    offsetX: plan.offsetX,
-                    offsetY: plan.offsetY,
-                    rotationDegrees: plan.rotationDegrees,
-                    opacity: edit.opacity ?? 1.0,
-                    glass: edit.glass ?? true,
-                    specular: edit.specular ?? true,
-                    translucency: edit.translucency ?? TranslucencySpec(enabled: false, value: 0.5),
-                    contactShadow: edit.contactShadow ?? .defaultContact,
-                    visible: (edit.visible == false) ? false : nil
-                )
-                let insertIndex = min(max(edit.destination ?? 0, 0), updated.foregroundLayers.count)
-                updated.foregroundLayers.insert(layer, at: insertIndex)
-                let issues = updated.validate()
-                guard issues.isEmpty else {
-                    throw IconStudioEditError.validationFailed(issues)
+                let layerID = edit.id ?? UUID()
+                let insertIndex = min(max(edit.destination ?? 0, 0), project.foregroundLayers.count)
+                func buildProjectBytes(imageName: String) throws -> (String, Data) {
+                    var updated = project
+                    let layer = ForegroundLayer(
+                        id: layerID,
+                        name: plan.layerName,
+                        assetPath: imageName,
+                        scale: plan.scale,
+                        offsetX: plan.offsetX,
+                        offsetY: plan.offsetY,
+                        rotationDegrees: plan.rotationDegrees,
+                        opacity: edit.opacity ?? 1.0,
+                        glass: edit.glass ?? true,
+                        specular: edit.specular ?? true,
+                        translucency: edit.translucency ?? TranslucencySpec(enabled: false, value: 0.5),
+                        contactShadow: edit.contactShadow ?? .defaultContact,
+                        visible: (edit.visible == false) ? false : nil
+                    )
+                    updated.foregroundLayers.insert(layer, at: insertIndex)
+                    let issues = updated.validate()
+                    guard issues.isEmpty else {
+                        throw IconStudioEditError.validationFailed(issues)
+                    }
+                    let encodedData = try encoder.encode(updated)
+                    let afterText = (String(data: encodedData, encoding: .utf8) ?? "") + "\n"
+                    return (afterText, Data(afterText.utf8))
                 }
-                let encodedData = try encoder.encode(updated)
-                let afterText = (String(data: encodedData, encoding: .utf8) ?? "") + "\n"
-                let afterBytes = Data(afterText.utf8)
+                var (afterText, afterBytes) = try buildProjectBytes(imageName: plan.imageName)
                 if write {
-                    try writeAddLayerOutputs(plan: plan, manifestBytes: afterBytes, to: canonicalTargetURL, mode: fileMode)
+                    (afterText, afterBytes) = try writeAddLayerOutputs(
+                        plan: plan,
+                        initialText: afterText,
+                        initialBytes: afterBytes,
+                        rebuild: buildProjectBytes,
+                        to: canonicalTargetURL,
+                        mode: fileMode
+                    )
                 }
                 return IconStudioEditResult(
                     dryRun: !write,
@@ -367,41 +378,69 @@ public enum IconStudioEditEngine {
         if let manifest = try? AppleIconBundleCodec.decodeManifest(from: bytes) {
             if edit.op == .addLayer {
                 let plan = try prepareAddLayer(edit: edit, targetDirectory: resolvedParentURL)
-                var updated = manifest
-                let group = AppleIconGroup(
-                    name: plan.layerName,
-                    layers: [
-                        AppleIconLayer(
-                            name: plan.layerName,
-                            imageName: plan.imageName,
-                            glass: edit.glass ?? true,
-                            position: AppleIconPosition(
-                                scale: plan.scale,
-                                translationX: plan.offsetX,
-                                translationY: plan.offsetY
-                            ),
-                            opacity: edit.opacity
-                        )
-                    ],
-                    specular: edit.specular ?? true,
-                    shadow: edit.contactShadow.map(AppleIconShadow.init(spec:)) ?? AppleIconShadow(kind: .neutral, opacity: 0.32),
-                    translucency: edit.translucency.map(AppleIconTranslucency.init(spec:)) ?? AppleIconTranslucency(enabled: false, value: 0.5),
-                    hidden: (edit.visible == false) ? true : nil
-                )
-                var maxForegroundIndex = updated.groups.count
+                guard abs(plan.rotationDegrees) <= 1e-6 else {
+                    throw IconStudioEditError.usage("rotationDegrees is not supported directly on Apple icon.json layers.")
+                }
+                let explicitDimensions: [String: CGSize]?
+                if plan.extLower == "svg" {
+                    guard SafeFileIO.isValidSVGData(plan.assetBytes) else {
+                        throw AppleIconBundleError.invalidAssetPayload(plan.imageName)
+                    }
+                    explicitDimensions = nil
+                } else if let rasterSize = LayerNormalizer.rasterDimensions(from: plan.assetBytes) {
+                    explicitDimensions = [plan.imageName: rasterSize]
+                } else if plan.extLower == "pdf" {
+                    explicitDimensions = nil
+                } else {
+                    throw AppleIconBundleError.invalidAssetPayload(plan.imageName)
+                }
+                var maxForegroundIndex = manifest.groups.count
                 while maxForegroundIndex > 0,
-                      updated.groups[maxForegroundIndex - 1].name
+                      manifest.groups[maxForegroundIndex - 1].name
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                         .lowercased() == "background" {
                     maxForegroundIndex -= 1
                 }
                 let insertIndex = min(max(edit.destination ?? 0, 0), maxForegroundIndex)
-                updated.groups.insert(group, at: insertIndex)
-                try AppleIconBundleCodec.validate(manifest: updated)
-                let afterBytes = try AppleIconBundleCodec.encodeManifest(updated)
-                let afterText = (String(data: afterBytes, encoding: .utf8) ?? "")
+                func buildManifestBytes(imageName: String) throws -> (String, Data) {
+                    var updated = manifest
+                    let group = AppleIconGroup(
+                        name: plan.layerName,
+                        layers: [
+                            AppleIconLayer(
+                                name: plan.layerName,
+                                imageName: imageName,
+                                glass: edit.glass ?? true,
+                                position: AppleIconPosition(
+                                    scale: plan.scale,
+                                    translationX: plan.offsetX,
+                                    translationY: plan.offsetY
+                                ),
+                                opacity: edit.opacity
+                            )
+                        ],
+                        specular: edit.specular ?? true,
+                        shadow: edit.contactShadow.map(AppleIconShadow.init(spec:)) ?? AppleIconShadow(kind: .neutral, opacity: 0.32),
+                        translucency: edit.translucency.map(AppleIconTranslucency.init(spec:)) ?? AppleIconTranslucency(enabled: false, value: 0.5),
+                        hidden: (edit.visible == false) ? true : nil
+                    )
+                    updated.groups.insert(group, at: insertIndex)
+                    let dimsForName = explicitDimensions?[plan.imageName].map { [imageName: $0] }
+                    try AppleIconBundleCodec.validate(manifest: updated, explicitDimensions: dimsForName)
+                    let afterBytes = try AppleIconBundleCodec.encodeManifest(updated)
+                    let afterText = (String(data: afterBytes, encoding: .utf8) ?? "")
+                    return (afterText, afterBytes)
+                }
+                var (afterText, afterBytes) = try buildManifestBytes(imageName: plan.imageName)
                 if write {
-                    try writeAddLayerOutputs(plan: plan, manifestBytes: afterBytes, to: canonicalTargetURL, mode: fileMode)
+                    (afterText, afterBytes) = try writeAddLayerOutputs(
+                        plan: plan,
+                        initialText: afterText,
+                        initialBytes: afterBytes,
+                        rebuild: buildManifestBytes,
+                        to: canonicalTargetURL,
+                        mode: fileMode
+                    )
                 }
                 return IconStudioEditResult(
                     dryRun: !write,
@@ -825,7 +864,11 @@ public enum IconStudioEditEngine {
 
     private struct AddLayerPlan {
         let layerName: String
+        let stem: String
+        let ext: String
+        let extLower: String
         let imageName: String
+        let initialAttempt: Int
         let assetBytes: Data
         let assetsDirURL: URL
         let assetsDirExists: Bool
@@ -934,7 +977,11 @@ public enum IconStudioEditEngine {
 
         return AddLayerPlan(
             layerName: resolvedLayerName,
+            stem: sanitizedStem,
+            ext: rawExt,
+            extLower: extLower,
             imageName: resolution.imageName,
+            initialAttempt: resolution.attempt,
             assetBytes: assetBytes,
             assetsDirURL: assetsDirURL,
             assetsDirExists: resolution.assetsDirExists,
@@ -976,12 +1023,12 @@ public enum IconStudioEditEngine {
         ext: String,
         assetBytes: Data,
         in assetsDirURL: URL
-    ) throws -> (imageName: String, needsCopy: Bool, assetsDirExists: Bool) {
+    ) throws -> (imageName: String, attempt: Int, needsCopy: Bool, assetsDirExists: Bool) {
         var dirSt = stat()
         guard lstat(assetsDirURL.path, &dirSt) == 0 else {
             let err = errno
             if err == ENOENT {
-                return (imageName: "\(stem).\(ext)", needsCopy: true, assetsDirExists: false)
+                return (imageName: "\(stem).\(ext)", attempt: 1, needsCopy: true, assetsDirExists: false)
             }
             throw SafeFileIOError.ioFailed("Cannot stat assets directory '\(assetsDirURL.path)': \(String(cString: strerror(err)))")
         }
@@ -1000,7 +1047,7 @@ public enum IconStudioEditEngine {
             if lstat(candidateURL.path, &fileSt) != 0 {
                 let err = errno
                 if err == ENOENT {
-                    return (imageName: candidate, needsCopy: true, assetsDirExists: true)
+                    return (imageName: candidate, attempt: attempt, needsCopy: true, assetsDirExists: true)
                 }
                 throw SafeFileIOError.ioFailed("Cannot stat destination asset '\(candidateURL.path)': \(String(cString: strerror(err)))")
             }
@@ -1010,7 +1057,7 @@ public enum IconStudioEditEngine {
             if (fileSt.st_mode & S_IFMT) == S_IFREG {
                 let existingBytes = try SafeFileIO.readRegularFile(relativePath: candidate, under: assetsDirURL)
                 if existingBytes == assetBytes {
-                    return (imageName: candidate, needsCopy: false, assetsDirExists: true)
+                    return (imageName: candidate, attempt: attempt, needsCopy: false, assetsDirExists: true)
                 }
             }
             attempt += 1
@@ -1019,30 +1066,71 @@ public enum IconStudioEditEngine {
 
     private static func writeAddLayerOutputs(
         plan: AddLayerPlan,
-        manifestBytes: Data,
+        initialText: String,
+        initialBytes: Data,
+        rebuild: (String) throws -> (String, Data),
         to canonicalTargetURL: URL,
         mode: mode_t
-    ) throws {
+    ) throws -> (String, Data) {
         var createdAssetsDir = false
         var createdAssetURL: URL?
+        var actualImageName = plan.imageName
+
         if plan.needsCopy {
             if !plan.assetsDirExists {
-                try FileManager.default.createDirectory(at: plan.assetsDirURL, withIntermediateDirectories: false)
-                createdAssetsDir = true
-            }
-            let destAssetURL = plan.assetsDirURL.appendingPathComponent(plan.imageName, isDirectory: false)
-            do {
-                try SafeFileIO.writeRegularFileAtomically(plan.assetBytes, to: destAssetURL)
-                createdAssetURL = destAssetURL
-            } catch {
-                if createdAssetsDir {
-                    _ = Darwin.rmdir(plan.assetsDirURL.path)
+                do {
+                    try FileManager.default.createDirectory(at: plan.assetsDirURL, withIntermediateDirectories: false)
+                    createdAssetsDir = true
+                } catch let err as CocoaError where err.code == .fileWriteFileExists {
+                    var dirSt = stat()
+                    guard lstat(plan.assetsDirURL.path, &dirSt) == 0 else {
+                        throw SafeFileIOError.ioFailed("Cannot stat assets directory '\(plan.assetsDirURL.path)'.")
+                    }
+                    guard (dirSt.st_mode & S_IFMT) != S_IFLNK else {
+                        throw SafeFileIOError.symlinkDisallowed(plan.assetsDirURL.path)
+                    }
+                    guard (dirSt.st_mode & S_IFMT) == S_IFDIR else {
+                        throw SafeFileIOError.ioFailed("Assets path '\(plan.assetsDirURL.path)' exists and is not a directory.")
+                    }
                 }
-                throw error
+            }
+
+            var attempt = plan.initialAttempt
+            while true {
+                let candidate = attempt == 1 ? "\(plan.stem).\(plan.ext)" : "\(plan.stem)-\(attempt).\(plan.ext)"
+                do {
+                    let writtenURL = try SafeFileIO.writeFile(
+                        plan.assetBytes,
+                        relativePath: candidate,
+                        under: plan.assetsDirURL,
+                        overwrite: false
+                    )
+                    actualImageName = candidate
+                    createdAssetURL = writtenURL
+                    break
+                } catch SafeFileIOError.fileAlreadyExists {
+                    let existingBytes = try SafeFileIO.readRegularFile(relativePath: candidate, under: plan.assetsDirURL)
+                    if existingBytes == plan.assetBytes {
+                        actualImageName = candidate
+                        createdAssetURL = nil
+                        break
+                    }
+                    attempt += 1
+                } catch {
+                    if createdAssetsDir {
+                        _ = Darwin.rmdir(plan.assetsDirURL.path)
+                    }
+                    throw error
+                }
             }
         }
+
         do {
-            try SafeFileIO.writeRegularFileAtomically(manifestBytes, to: canonicalTargetURL, mode: mode)
+            let (finalText, finalBytes) = actualImageName == plan.imageName
+                ? (initialText, initialBytes)
+                : try rebuild(actualImageName)
+            try SafeFileIO.writeRegularFileAtomically(finalBytes, to: canonicalTargetURL, mode: mode)
+            return (finalText, finalBytes)
         } catch {
             if let createdAssetURL {
                 try? FileManager.default.removeItem(at: createdAssetURL)

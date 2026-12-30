@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import FaberCore
@@ -405,5 +406,65 @@ struct IconEditTests {
         for badOp in invalidOps {
             #expect(CLIRunner.run(arguments: ["icon-edit", faberURL.path, badOp, "--json"]).exitCode != 0)
         }
+    }
+
+    @Test("add-layer rejects non-square raster and non-zero rotationDegrees on Apple .icon")
+    func addLayerAppleRejectsNonSquareRasterAndNonZeroRotation() throws {
+        func makePNG(width: Int, height: Int) throws -> Data {
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            let ctx = try #require(CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ))
+            ctx.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let image = try #require(ctx.makeImage())
+            return try LayerNormalizer.pngData(from: image)
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-addlayer-apple-checks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bundleDir = dir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        let assetsDir = bundleDir.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let manifestURL = bundleDir.appendingPathComponent("icon.json")
+        let bgSVG = Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100"/></svg>"#.utf8)
+        try bgSVG.write(to: assetsDir.appendingPathComponent("bg.svg"))
+        let initialManifest = AppleIconManifest(
+            groups: [AppleIconGroup(name: "Background", layers: [AppleIconLayer(name: "Background", imageName: "bg.svg", glass: false)])]
+        )
+        let initialBytes = try AppleIconBundleCodec.encodeManifest(initialManifest)
+        try initialBytes.write(to: manifestURL)
+
+        // Non-square PNG (256x128) is rejected upfront on both preview and write without mutating Assets/ or icon.json.
+        let rectPNG = dir.appendingPathComponent("rect.png")
+        try makePNG(width: 256, height: 128).write(to: rectPNG)
+        let rectOp = #"{"op":"add-layer","assetPath":"\#(rectPNG.path)"}"#
+        #expect(CLIRunner.run(arguments: ["icon-edit", bundleDir.path, rectOp, "--preview", "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", bundleDir.path, rectOp, "--write", "--json"]).exitCode != 0)
+        #expect(!FileManager.default.fileExists(atPath: assetsDir.appendingPathComponent("rect.png").path))
+        #expect(try Data(contentsOf: manifestURL) == initialBytes)
+
+        // Non-zero rotationDegrees is rejected on Apple .icon without mutating Assets/ or icon.json.
+        let squarePNG = dir.appendingPathComponent("square.png")
+        try makePNG(width: 64, height: 64).write(to: squarePNG)
+        let rotOp = #"{"op":"add-layer","assetPath":"\#(squarePNG.path)","rotationDegrees":15}"#
+        #expect(CLIRunner.run(arguments: ["icon-edit", bundleDir.path, rotOp, "--write", "--json"]).exitCode != 0)
+        #expect(!FileManager.default.fileExists(atPath: assetsDir.appendingPathComponent("square.png").path))
+        #expect(try Data(contentsOf: manifestURL) == initialBytes)
+
+        // Square PNG with rotationDegrees=0 succeeds and bundle validates cleanly.
+        let okOp = #"{"op":"add-layer","assetPath":"\#(squarePNG.path)","rotationDegrees":0}"#
+        let okRun = CLIRunner.run(arguments: ["icon-edit", bundleDir.path, okOp, "--write", "--json"])
+        #expect(okRun.exitCode == 0)
+        let bundle = try AppleIconBundleCodec.read(from: bundleDir)
+        #expect(bundle.manifest.groups.map(\.name) == ["square", "Background"])
     }
 }
