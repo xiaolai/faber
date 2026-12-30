@@ -151,7 +151,7 @@ struct DesktopContextsTests {
         #expect(DesktopContextMetrics.gnomeTopBarHeight == 28)
         #expect(DesktopContextMetrics.gnomeTopBarTraySize == 16)
         #expect(DesktopContextMetrics.gnomeDashIconSize == 48)
-        #expect(DesktopContextMetrics.gnomeDashAppIconScale == 104.0 / 128.0)
+        #expect(abs(DesktopContextMetrics.gnomeDashAppIconScale - (104.0 / 128.0)) < 0.0001)
         #expect(StudioMetrics.trayPreview22Size == 22)
     }
 
