@@ -100,6 +100,13 @@ if [[ -n "${NOTARIZE_PROFILE}" && "${SIGN_IDENTITY}" == "-" ]]; then
     exit 1
 fi
 
+SIGN_IDENTITY_UPPER="$(printf '%s' "${SIGN_IDENTITY}" | tr '[:lower:]' '[:upper:]')"
+if [[ "${FABER_ALLOW_NON_XIAOLAI_SIGNING:-0}" != "1" ]] && \
+   [[ "${SIGN_IDENTITY_UPPER}" == *"PANDO K.K."* || "${SIGN_IDENTITY_UPPER}" == *"HANDO K.K."* ]]; then
+    echo "ERROR: Faber must be signed with 'Developer ID Application: XIAOLAI LI (...)' (not PANDO K.K./HANDO K.K.). Set FABER_ALLOW_NON_XIAOLAI_SIGNING=1 only to override intentionally." >&2
+    exit 1
+fi
+
 cd "${REPO_ROOT}"
 
 # Keep the array populated even for stable builds under macOS Bash 3.2 with nounset.
@@ -380,7 +387,7 @@ if [[ -n "${NOTARIZE_PROFILE}" ]]; then
     NOTARY_ZIP="${TMP_DIR}/Faber-notarize.zip"
     echo "==> Zipping and submitting ${STAGED_BUNDLE} for notarization (profile: ${NOTARIZE_PROFILE})..."
     ditto -c -k --keepParent "${STAGED_BUNDLE}" "${NOTARY_ZIP}"
-    xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+    xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --no-s3-acceleration --wait
     xcrun stapler staple "${STAGED_BUNDLE}"
     codesign --verify --deep --strict "${STAGED_BUNDLE}"
 fi
@@ -437,7 +444,7 @@ if [[ -n "${DMG_OUTPUT}" ]]; then
         codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_OUTPUT}"
     fi
     if [[ -n "${NOTARIZE_PROFILE}" ]]; then
-        xcrun notarytool submit "${DMG_OUTPUT}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        xcrun notarytool submit "${DMG_OUTPUT}" --keychain-profile "${NOTARIZE_PROFILE}" --no-s3-acceleration --wait
         xcrun stapler staple "${DMG_OUTPUT}"
     fi
 fi
