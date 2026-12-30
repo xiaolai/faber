@@ -490,10 +490,10 @@ struct SidebarView: View {
                     Image(systemName: "plus")
                         .frame(width: StudioMetrics.controlIconWidth)
                         .contentShape(Rectangle())
-                        .accessibilityLabel("Import Foreground Image")
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
+                .accessibilityLabel("Import Foreground Image")
                 .help("Import Foreground PNG or JPG… (⌘I)")
 
                 Button {
@@ -502,10 +502,10 @@ struct SidebarView: View {
                     Image(systemName: "hexagon.fill")
                         .frame(width: StudioMetrics.controlIconWidth)
                         .contentShape(Rectangle())
-                        .accessibilityLabel("Add Starter Faber Emblem")
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
+                .accessibilityLabel("Add Starter Faber Emblem")
                 .help("Add Starter Faber Emblem")
             }
 

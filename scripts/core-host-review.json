@@ -1015,9 +1015,9 @@
     "sha256": "c771cf5d803457428999e8bbe49b28dcdc54e2ba8ce6b7b933c28b31f547125f"
   },
   "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": {
-    "reason": "Exposes commandStateSnapshot and collapses StudioDialogsModifier importers into one .fileImporter plus sibling .sheet on isolated .background anchors with userCancelled filtering (#3664).",
+    "reason": "Tracks selectedLayerIndex in commandStateSnapshot and enforces boundary disabling for Move Layer Up/Down; collapses StudioDialogsModifier importers onto one .fileImporter plus sibling .sheet on isolated .background anchors with userCancelled filtering (#3664).",
     "role": "presentation",
-    "sha256": "f3405b40793402ad2e2557ca97ca6b219060586e07beaa3a7d4b513d5653a358"
+    "sha256": "43b2bd462152806f0d7ddd15a6691c11bcaf43bb2101ada288450cedd8a779bf"
   },
   "Sources/FaberPluginIconStudio/UI/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -1140,9 +1140,9 @@
     "sha256": "7818e09543a5452ead7e3eba08775d42e009e7e9edd018db00bed699d6c840aa"
   },
   "Sources/FaberPluginIconStudio/UI/SidebarView.swift": {
-    "reason": "Fixes background sampling button tooltip shortcut from (\u21e7\u2318I) to (\u21e7\u2318B) (#3664).",
+    "reason": "Fixes background sampling tooltip shortcut from (\u21e7\u2318I) to (\u21e7\u2318B) and moves accessibilityLabel onto the outer Import Foreground and Add Starter Emblem Buttons (#3664).",
     "role": "presentation",
-    "sha256": "2ced2103e419cd98d70aa52ca3afbe901dac8b824944e012215b874eb46e21d0"
+    "sha256": "a91ceb0bdff93a90b63c8555069bf608542660b17bd4726a86acc258ebf77a80"
   },
   "Sources/FaberPluginIconStudio/UI/StageEnvironmentBar.swift": {
     "reason": "Native pickers and tooltips for comparison and platform preview settings.",

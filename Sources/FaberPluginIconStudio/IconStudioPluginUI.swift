@@ -252,6 +252,7 @@ public final class IconStudioPluginUI: FaberPluginUI,
         return [
             "\(vm.project.foregroundLayers.count)",
             vm.selectedLayerID?.uuidString ?? "none",
+            vm.selectedLayerIndex.map(String.init) ?? "none",
             "\(vm.showKeylineGrid)",
             vm.activeImporter?.rawValue ?? "none",
         ]
@@ -265,6 +266,10 @@ public final class IconStudioPluginUI: FaberPluginUI,
             return workspaceOK && lensOK
         }
         let inIconLens = isIconLensActive()
+        let layerCount = vm.project.foregroundLayers.count
+        let selectedIndex = vm.selectedLayerIndex
+        let canMoveUp = inIconLens && layerCount >= 2 && selectedIndex.map { $0 > 0 } == true
+        let canMoveDown = inIconLens && layerCount >= 2 && selectedIndex.map { $0 < layerCount - 1 } == true
         return [
             FaberPluginCommandSection(
                 id: "faber.icon-asset.file",
@@ -323,7 +328,7 @@ public final class IconStudioPluginUI: FaberPluginUI,
                         title: "Move Layer Up",
                         shortcutKey: inIconLens ? .upArrow : nil,
                         shortcutModifiers: [.command, .option],
-                        isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                        isDisabled: !canMoveUp
                     ) {
                         guard isIconLensActive() else { return }
                         vm.moveSelectedLayer(by: -1, undoManager: vm.activeUndoManager)
@@ -333,7 +338,7 @@ public final class IconStudioPluginUI: FaberPluginUI,
                         title: "Move Layer Down",
                         shortcutKey: inIconLens ? .downArrow : nil,
                         shortcutModifiers: [.command, .option],
-                        isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                        isDisabled: !canMoveDown
                     ) {
                         guard isIconLensActive() else { return }
                         vm.moveSelectedLayer(by: 1, undoManager: vm.activeUndoManager)
