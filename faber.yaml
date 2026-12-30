@@ -76,7 +76,7 @@ routes:
   patch-preview-sheet:
     title: "Dry-Run Patch Preview Sheet"
     macos:
-      open: "manual:UniversalReviewView ($model.showPatchSheet)"
+      open: "manual:UniversalReviewView ($model.activeSheet = .patchPreview)"
       ready: "faber.review.patch-preview-sheet"
       fixtures:
         empty: { description: "No pending patch preview" }
@@ -84,7 +84,7 @@ routes:
   scar-promotion-sheet:
     title: "Promote Issue to Scar Sheet"
     macos:
-      open: "manual:UniversalReviewView ($model.showScarSheet)"
+      open: "manual:UniversalReviewView ($model.activeSheet = .scarPromotion)"
       ready: "faber.review.scar-promotion-sheet"
       fixtures:
         empty: { description: "Blank scar promotion form" }

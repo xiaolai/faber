@@ -159,97 +159,99 @@ struct ReviewStageView: View {
     }
 
     private func reviewCellCard(_ cell: ReviewScenarioCell) -> some View {
-        Button {
-            viewModel.previewReviewDiff(cell.id)
-        } label: {
-            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-                ZStack {
-                    if let img = loadPreviewImage(cell: cell) {
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                    } else {
-                        VStack(spacing: WorkbenchMetrics.spaceXS) {
-                            Image(systemName: cell.platform.symbolName)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                            Text("Preview unavailable")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+        let cardState = Self.evidenceState(for: cell)
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            Button {
+                viewModel.previewReviewDiff(cell.id)
+            } label: {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+                    ZStack {
+                        if let img = loadPreviewImage(cell: cell) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                        } else {
+                            VStack(spacing: WorkbenchMetrics.spaceXS) {
+                                Image(systemName: cell.platform.symbolName)
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                                Text("Preview unavailable")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: WorkbenchMetrics.reviewCellPreviewHeight)
-                .background(
-                    Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
-
-                HStack(spacing: WorkbenchMetrics.spaceXS) {
-                    Circle()
-                        .fill(statusDotColor(for: cell))
-                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                    Text("\(cellHeaderTitle(cell)) · \(cell.screenTitle)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(Self.displayBadgeLabel(for: cell))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(statusDotColor(for: cell))
-                }
-
-                HStack(alignment: .top, spacing: WorkbenchMetrics.spaceXS) {
-                    let state = Self.evidenceState(for: cell)
-                    Text(cellSubtitle(cell, state: state))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if !state.isIncomparable && cell.findingTag == .eraShift {
-                        Text(cell.findingTag.rawValue)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                    } else if !state.isIncomparable, let ssim = cell.ssim {
-                        Text(String(format: "%.3f", ssim))
-                            .font(.caption2)
-                            .monospacedDigit()
-                            .foregroundStyle(state.isFormallyPassed ? Color.secondary : Color.red)
-                    }
-                }
-                let cardState = Self.evidenceState(for: cell)
-                if !cardState.isFormallyPassed && cardState.hasReadableAfter {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Button(cardState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
-                            _ = viewModel.saveReviewCellBaseline(cell.id)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-                }
-            }
-            .padding(WorkbenchMetrics.spaceMD)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-                    .strokeBorder(
-                        Self.cardBorderIsError(cell)
-                            ? Color.red.opacity(WorkbenchMetrics.errorBorderOpacity)
-                            : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
-                        lineWidth: WorkbenchMetrics.borderWidth
+                    .frame(maxWidth: .infinity)
+                    .frame(height: WorkbenchMetrics.reviewCellPreviewHeight)
+                    .background(
+                        Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
                     )
+                    .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+
+                    HStack(spacing: WorkbenchMetrics.spaceXS) {
+                        Circle()
+                            .fill(statusDotColor(for: cell))
+                            .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                        Text("\(cellHeaderTitle(cell)) · \(cell.screenTitle)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(Self.displayBadgeLabel(for: cell))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(statusDotColor(for: cell))
+                    }
+
+                    HStack(alignment: .top, spacing: WorkbenchMetrics.spaceXS) {
+                        Text(cellSubtitle(cell, state: cardState))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if !cardState.isIncomparable && cell.findingTag == .eraShift {
+                            Text(cell.findingTag.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        } else if !cardState.isIncomparable, let ssim = cell.ssim {
+                            Text(String(format: "%.3f", ssim))
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(cardState.isFormallyPassed ? Color.secondary : Color.red)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if !cardState.isFormallyPassed && cardState.hasReadableAfter {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(cardState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
+                        _ = viewModel.saveReviewCellBaseline(cell.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .padding(WorkbenchMetrics.spaceMD)
+        .background(
+            Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                .strokeBorder(
+                    Self.cardBorderIsError(cell)
+                        ? Color.red.opacity(WorkbenchMetrics.errorBorderOpacity)
+                        : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                    lineWidth: WorkbenchMetrics.borderWidth
+                )
+        }
         .contextMenu {
             Button("Open in Focus") {
                 viewModel.openReviewCellInDiff(cell.id)

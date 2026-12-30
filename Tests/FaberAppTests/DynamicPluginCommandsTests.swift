@@ -7,6 +7,7 @@ import FaberProtocol
 @testable import FaberStageCore
 @testable import FaberStageUI
 import Foundation
+import os
 import SwiftUI
 import Testing
 
@@ -385,5 +386,120 @@ struct DynamicPluginCommandsTests {
             }
         }
         #expect(hits.isEmpty, Comment(rawValue: hits.joined(separator: "\n")))
+    }
+
+    @Test("FaberDynamicPluginCommands tracks live IconStudio layer count and keyline grid toggle")
+    @MainActor
+    func dynamicCommandsObserveLiveIconStudioState() throws {
+        let registry = FaberPluginUIRegistry()
+        let iconPlugin = IconStudioPluginUI(fixtureMode: true)
+        registry.register(iconPlugin)
+
+        let host = FaberPluginHostActions(
+            projectDisplayName: { "Demo" },
+            projectURL: { nil },
+            primaryBundleIdentifier: { nil },
+            canReplaceReview: { true },
+            openProjectImporter: {},
+            activateHostLens: { _ in },
+            switchToWorkbenchMode: {},
+            activeLensID: { IconStudioPlugin.lensID },
+            activeWorkspaceID: { "workbench" }
+        )
+
+        // Ensure starting with 1 layer disables Move Layer Up/Down.
+        let vm = iconPlugin.viewModel
+        let singleLayer = try #require(vm.project.foregroundLayers.first)
+        vm.project.foregroundLayers = [singleLayer]
+        vm.selectedLayerID = singleLayer.id
+
+        let initialSnapshot = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        let initialItems = FaberDynamicPluginCommands.resolvedSections(
+            reservedLensChords: [],
+            hostActions: host,
+            registry: registry
+        ).flatMap(\.items)
+        #expect(initialItems.first { $0.id == "icon.move-layer-up" }?.isDisabled == true)
+        #expect(initialItems.first { $0.id == "icon.move-layer-down" }?.isDisabled == true)
+
+        let observedLayerChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        } onChange: {
+            observedLayerChange.withLock { $0 = true }
+        }
+
+        var secondLayer = singleLayer
+        secondLayer.id = UUID()
+        secondLayer.name = "Layer 2"
+        vm.project.foregroundLayers.append(secondLayer)
+        #expect(observedLayerChange.withLock { $0 })
+
+        let twoLayerSnapshot = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        #expect(twoLayerSnapshot != initialSnapshot)
+        // First of 2 layers selected (index 0): Move Up disabled, Move Down enabled.
+        let firstSelectedItems = FaberDynamicPluginCommands.resolvedSections(
+            reservedLensChords: [],
+            hostActions: host,
+            registry: registry
+        ).flatMap(\.items)
+        #expect(firstSelectedItems.first { $0.id == "icon.move-layer-up" }?.isDisabled == true)
+        #expect(firstSelectedItems.first { $0.id == "icon.move-layer-down" }?.isDisabled == false)
+
+        // Second of 2 layers selected (index 1): Move Up enabled, Move Down disabled.
+        let observedSelectionChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        } onChange: {
+            observedSelectionChange.withLock { $0 = true }
+        }
+        vm.selectedLayerID = secondLayer.id
+        #expect(observedSelectionChange.withLock { $0 })
+        let secondSelectedItems = FaberDynamicPluginCommands.resolvedSections(
+            reservedLensChords: [],
+            hostActions: host,
+            registry: registry
+        ).flatMap(\.items)
+        #expect(secondSelectedItems.first { $0.id == "icon.move-layer-up" }?.isDisabled == false)
+        #expect(secondSelectedItems.first { $0.id == "icon.move-layer-down" }?.isDisabled == true)
+
+        // Reordering the selected layer (index 1 -> 0) updates commandStateSnapshot and flips boundaries.
+        let observedReorderChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        } onChange: {
+            observedReorderChange.withLock { $0 = true }
+        }
+        vm.project.foregroundLayers = [secondLayer, singleLayer]
+        #expect(observedReorderChange.withLock { $0 })
+        let reorderedItems = FaberDynamicPluginCommands.resolvedSections(
+            reservedLensChords: [],
+            hostActions: host,
+            registry: registry
+        ).flatMap(\.items)
+        #expect(reorderedItems.first { $0.id == "icon.move-layer-up" }?.isDisabled == true)
+        #expect(reorderedItems.first { $0.id == "icon.move-layer-down" }?.isDisabled == false)
+
+        let observedGridChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = FaberDynamicPluginCommands.commandStateSnapshot(registry: registry)
+        } onChange: {
+            observedGridChange.withLock { $0 = true }
+        }
+        vm.showKeylineGrid = true
+        #expect(observedGridChange.withLock { $0 })
+
+        let gridItem = try #require(
+            FaberDynamicPluginCommands.resolvedSections(
+                reservedLensChords: [],
+                hostActions: host,
+                registry: registry
+            ).flatMap(\.items).first { $0.id == "icon.keyline-grid" }
+        )
+        if case .toggle(let isOn) = gridItem.kind {
+            #expect(isOn.wrappedValue == true)
+        } else {
+            Issue.record("Expected toggle command item for icon.keyline-grid")
+        }
     }
 }

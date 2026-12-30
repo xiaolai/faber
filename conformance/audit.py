@@ -142,6 +142,7 @@ WAIVABLE_INLINE_RULES: frozenset[str] = frozenset({
     "TOK-001", "TOK-002", "TOK-003", "TOK-004", "OPT-003", "STA-001",
     "SDK-001", "SDK-004",
     "SWIFT-SHEET-FRAME", "SWIFT-NESTED-SCROLL-FORM", "SWIFT-SEGMENTED-CONDITIONAL", "SWIFT-ICON-BUTTON-HELP",
+    "SWIFT-STACKED-PRESENTATION", "SWIFT-NESTED-BUTTON",
     "macos.layout.tokens", "macos.color.semantic", "macos.layout.semantic-separator",
     "macos.chrome.native", "macos.sidebar.native-selection",
     "ios.layout.tokens", "ios.layout.semantic-separator",

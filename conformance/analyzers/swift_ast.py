@@ -2019,6 +2019,92 @@ def _extract_modifier_tail(code: str, start_idx: int, max_chars: int = 360) -> s
     return "".join(collected)
 
 
+_SWIFT_PRESENTATION_NAMES = frozenset(
+    {"fileImporter", "fileExporter", "sheet", "popover", "confirmationDialog"}
+)
+_SWIFT_PRESENTATION_MOD_RE = re.compile(
+    r"\.(fileImporter|fileExporter|sheet|popover|confirmationDialog)\s*\("
+)
+_SWIFT_DETACHED_CLOSURE_MOD_RE = re.compile(
+    r"\.(?:sheet|popover|confirmationDialog|contextMenu|alert)\s*(?:\(|\{)"
+)
+_SWIFT_CHAIN_MOD_RE = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]*)")
+_SWIFT_BUTTON_START_RE = re.compile(r"(?<![.\w])Button\s*(?:\(|\{)")
+
+
+def _skip_ws_and_preproc(code: str, pos: int) -> int:
+    n = len(code)
+    while pos < n:
+        if code[pos] in " \t\r\n":
+            pos += 1
+            continue
+        if code[pos] == "#":
+            eol = code.find("\n", pos)
+            pos = n if eol == -1 else eol + 1
+            continue
+        break
+    return pos
+
+
+def _step_over_modifier_call(code: str, dot_pos: int) -> Optional[Tuple[str, int]]:
+    """Given `dot_pos` pointing at `.`, return `(modifier_name, end_pos)` for one chained modifier call."""
+    n = len(code)
+    if dot_pos >= n or code[dot_pos] != ".":
+        return None
+    m = _SWIFT_CHAIN_MOD_RE.match(code, dot_pos)
+    if not m:
+        return None
+    name = m.group(1)
+    pos = m.end()
+    chk = pos
+    while chk < n and code[chk] in " \t":
+        chk += 1
+    if chk < n and code[chk] == "(":
+        _, close_p = _extract_paren_block(code, chk)
+        if close_p <= chk:
+            return None
+        pos = close_p + 1
+        while True:
+            after_ws = _skip_ws_fwd(code, pos)
+            if after_ws < n and code[after_ws] == "{":
+                _, close_b = extract_brace_block(code, after_ws)
+                if close_b <= after_ws:
+                    break
+                pos = close_b + 1
+                while True:
+                    lbl_ws = _skip_ws_fwd(code, pos)
+                    lm = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\{", code[lbl_ws:])
+                    if not lm:
+                        break
+                    lopen = lbl_ws + lm.end() - 1
+                    _, close_lb = extract_brace_block(code, lopen)
+                    if close_lb <= lopen:
+                        break
+                    pos = close_lb + 1
+                break
+            break
+        return name, pos
+    if chk < n and code[chk] == "{":
+        _, close_b = extract_brace_block(code, chk)
+        if close_b > chk:
+            return name, close_b + 1
+    return name, pos
+
+
+def _blank_modal_and_menu_closures(body: str) -> str:
+    """Blank out detached modal/menu modifier closures (`.sheet`, `.popover`, `.confirmationDialog`, `.contextMenu`, `.alert`)."""
+    out = list(body)
+    for m in _SWIFT_DETACHED_CLOSURE_MOD_RE.finditer(body):
+        step = _step_over_modifier_call(body, m.start())
+        if step is None:
+            continue
+        _, end_pos = step
+        for idx in range(m.start(), min(len(out), end_pos)):
+            if out[idx] != "\n":
+                out[idx] = " "
+    return "".join(out)
+
+
 def _check_mochie_swiftui_rules(
     code: str,
     raw_lines: List[str],
@@ -2226,6 +2312,103 @@ def _check_mochie_swiftui_rules(
                     line=line_no,
                     snippet=snippet,
                     severity="warning",
+                )
+            )
+
+    # 5. SWIFT-STACKED-PRESENTATION (SwiftUI macOS & iOS)
+    visited_pres_pos: Set[int] = set()
+    for m in _SWIFT_PRESENTATION_MOD_RE.finditer(code):
+        start_pos = m.start()
+        if start_pos in visited_pres_pos:
+            continue
+        chain: List[Tuple[str, int, int]] = []
+        cur_pos = start_pos
+        while cur_pos < len(code):
+            step = _step_over_modifier_call(code, cur_pos)
+            if step is None:
+                break
+            mod_name, end_pos = step
+            if mod_name in _SWIFT_PRESENTATION_NAMES:
+                visited_pres_pos.add(cur_pos)
+                chain.append((mod_name, cur_pos, line_at_offset(code, cur_pos)))
+            nxt = _skip_ws_and_preproc(code, end_pos)
+            if nxt < len(code) and code[nxt] == ".":
+                cur_pos = nxt
+            else:
+                break
+        if len(chain) >= 2:
+            first_line = chain[0][2]
+            second_line = chain[1][2]
+            if has_allow_comment(raw_lines, first_line, "SWIFT-STACKED-PRESENTATION") or has_allow_comment(
+                raw_lines, second_line, "SWIFT-STACKED-PRESENTATION"
+            ):
+                continue
+            summary = ", ".join(f".{name} (L{ln})" for name, _, ln in chain)
+            findings.append(
+                make_finding(
+                    "SWIFT-STACKED-PRESENTATION",
+                    f"Multiple presentation modifiers chained on the same SwiftUI view ({summary}); isolate each onto a sibling .background anchor node or unify via .sheet(item:)/single enum.",
+                    path=file_str,
+                    line=second_line,
+                    snippet=f".{chain[0][0]}(...) + .{chain[1][0]}(...)",
+                )
+            )
+
+    # 6. SWIFT-NESTED-BUTTON (SwiftUI macOS & iOS)
+    for m in _SWIFT_BUTTON_START_RE.finditer(code):
+        prefix = code[max(0, m.start() - 16) : m.start()].rstrip()
+        if prefix.endswith(("func", "struct", "class", "enum", "extension", "protocol", "typealias")):
+            continue
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "SWIFT-NESTED-BUTTON"):
+            continue
+        label_body = ""
+        label_start = -1
+        if code[m.end() - 1] == "(":
+            args_text, close_paren = _extract_paren_block(code, m.end() - 1)
+            chk = _skip_ws_fwd(code, close_paren + 1)
+            if chk < len(code) and code[chk] == "{":
+                first_body, first_end = extract_brace_block(code, chk)
+                rest_start = _skip_ws_fwd(code, first_end + 1)
+                lm = re.match(r"label\s*:\s*\{", code[rest_start:])
+                if lm:
+                    lopen = rest_start + lm.end() - 1
+                    label_body, _ = extract_brace_block(code, lopen)
+                    label_start = lopen + 1
+                elif re.search(r"\baction\s*:", args_text):
+                    label_body = first_body
+                    label_start = chk + 1
+            else:
+                lm = re.search(r"\blabel\s*:\s*\{", args_text)
+                if lm:
+                    lopen_in_args = lm.end() - 1
+                    label_body, _ = extract_brace_block(args_text, lopen_in_args)
+                    label_start = m.end() + lopen_in_args + 1
+        else:
+            _, act_end = extract_brace_block(code, m.end() - 1)
+            rest_start = _skip_ws_fwd(code, act_end + 1)
+            lm = re.match(r"label\s*:\s*\{", code[rest_start:])
+            if lm:
+                lopen = rest_start + lm.end() - 1
+                label_body, _ = extract_brace_block(code, lopen)
+                label_start = lopen + 1
+        if not label_body:
+            continue
+        sanitized_label = _blank_modal_and_menu_closures(label_body)
+        inner_hit = _SWIFT_BUTTON_START_RE.search(sanitized_label)
+        if inner_hit:
+            inner_line = line_at_offset(code, label_start + inner_hit.start())
+            if has_allow_comment(raw_lines, inner_line, "SWIFT-NESTED-BUTTON"):
+                continue
+            code_lines = code.splitlines()
+            snippet = (code_lines[inner_line - 1].strip()[:80] if 1 <= inner_line <= len(code_lines) else "") or "Button(...)"
+            findings.append(
+                make_finding(
+                    "SWIFT-NESTED-BUTTON",
+                    "Nested Button inside another Button's label closure breaks hit-testing and accessibility; move the secondary action into a sibling row outside the outer Button.",
+                    path=file_str,
+                    line=inner_line,
+                    snippet=snippet,
                 )
             )
 
