@@ -104,6 +104,7 @@ enum DesktopContextMetrics {
     static let gnomeTopBarHeight: CGFloat = 28
     static let gnomeTopBarFontSize: CGFloat = 12
     static let gnomeTopBarSymbolSize: CGFloat = 12
+    static let gnomeTopBarTraySize: CGFloat = 16
     static let gnomeTopBarHorizontalPadding: CGFloat = 12
     static let gnomeTopBarStatusSpacing: CGFloat = 10
     static let gnomeTopBarBackgroundOpacity: Double = 0.92
@@ -118,7 +119,11 @@ enum DesktopContextMetrics {
     static let gnomeActivitiesDimOpacity: Double = 0.45
 
     static let gnomeDashIconSize: CGFloat = 48
+    static let gnomeDashAppIconScale: CGFloat = 104.0 / 128.0
     static let gnomeDashIconRadius: CGFloat = 12
+    static let gnomeDashPlatedShadowOpacity: Double = 0.22
+    static let gnomeDashPlatedShadowRadius: CGFloat = 2.5
+    static let gnomeDashPlatedShadowOffsetY: CGFloat = 1.0
     static let gnomeDashItemSpacing: CGFloat = 12
     static let gnomeDashHorizontalPadding: CGFloat = 16
     static let gnomeDashVerticalPadding: CGFloat = 10

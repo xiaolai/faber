@@ -398,7 +398,12 @@ struct CrossPlatformCompilersTests {
         let linuxDir = dir.appendingPathComponent("linux", isDirectory: true)
         _ = try CrossPlatformExporter.export(target: .linux, source: platedSource, outputDirectory: linuxDir)
         let linux256 = try decodePNG(at: linuxDir.appendingPathComponent("hicolor/256x256/apps/\(platedSource.appId).png"))
-        #expect(try pixelRGBA(in: linux256, x: 0, y: 0).a == 255)
+        // Linux plated icons inset to the GNOME Adwaita 104/128 (81.25%) rounded-squircle box on a transparent canvas.
+        #expect(try pixelRGBA(in: linux256, x: 0, y: 0).a == 0)
+        #expect(try pixelRGBA(in: linux256, x: 128, y: 128).a == 255)
+        let platedBounds = try #require(IconCompositor.opaqueBounds(of: linux256, alphaThreshold: 128))
+        let platedRatio = Double(max(platedBounds.width, platedBounds.height)) / Double(linux256.width)
+        #expect(platedRatio >= 0.78 && platedRatio <= 0.84)
 
         // OpticalCraftAuditor: default OS-native freeform passes cleanly; forced plate on Windows/Linux warns.
         let fgData = try CrossPlatformImageCodec.encodePNG(try makeTestForegroundImage(size: 256))
@@ -528,6 +533,124 @@ struct CrossPlatformCompilersTests {
         let inset = CGFloat(size) * 0.1
         ctx.setFillColor(red: 0.08, green: 0.35, blue: 0.92, alpha: 1.0)
         ctx.fill(CGRect(x: inset, y: inset, width: CGFloat(size) - inset * 2, height: CGFloat(size) - inset * 2))
+
+        guard let image = ctx.makeImage() else {
+            throw CrossPlatformExporterError.imageCreationFailed
+        }
+        return image
+    }
+
+    @Test("Linux freeform, plated, preview, and symbolic status PNGs keep hollow-framed icons within Freedesktop optical bounds")
+    func linuxHollowFramedIconBounds() throws {
+        let dir = try makeTempDirectory(prefix: "linux-hollow")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bg = try MaterialPresets.generateSolidImage(
+            color: SRGBColor(red: 0.14, green: 0.18, blue: 0.28, alpha: 1.0),
+            canvasSize: 512
+        )
+        let hollowFG = try makeHollowFramedForegroundImage(size: 512)
+        let fgData = try CrossPlatformImageCodec.encodePNG(hollowFG)
+
+        let freeformSource = IconExportSource(
+            appName: "HollowApp",
+            appId: "com.example.hollow",
+            foreground: hollowFG,
+            background: bg,
+            foregroundScale: 1.0
+        )
+
+        let freeformDir = dir.appendingPathComponent("freeform", isDirectory: true)
+        _ = try CrossPlatformExporter.export(target: .linux, source: freeformSource, outputDirectory: freeformDir)
+
+        for size in [128, 512] {
+            let appPNG = try decodePNG(at: freeformDir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.example.hollow.png"))
+            let ink = OpticalInkMetrics.measure(appPNG)
+            let ratio = Double(max(ink.inkBounds.width, ink.inkBounds.height)) / Double(size)
+            #expect(ratio >= 0.78 && ratio <= 0.84, "Linux freeform \(size)px ratio \(ratio) outside 0.78...0.84")
+            // Outer cable frame must stay optically centered, never slammed to origin (0, 0).
+            #expect(ink.inkBounds.minX > 0 && ink.inkBounds.minY > 0)
+        }
+
+        // Symbolic status PNGs stay within KDE/GNOME bounds (22px <= 78% / 17px, 16px <= 81.25% / 13px).
+        let sym22 = try decodePNG(at: freeformDir.appendingPathComponent("hicolor/22x22/status/com.example.hollow-symbolic.png"))
+        let sym22Ink = OpticalInkMetrics.measure(sym22)
+        #expect(sym22Ink.inkBounds.height <= 17 && (sym22Ink.inkBounds.height / 22.0) <= 0.78)
+
+        let sym16 = try decodePNG(at: freeformDir.appendingPathComponent("hicolor/16x16/status/com.example.hollow-symbolic.png"))
+        let sym16Ink = OpticalInkMetrics.measure(sym16)
+        #expect(sym16Ink.inkBounds.height <= 13 && (sym16Ink.inkBounds.height / 16.0) <= 0.8125)
+
+        // Plated Linux mode insets the rounded-squircle box to ~81.25% (never edge-to-edge 100%).
+        var platedSource = freeformSource
+        platedSource.platformBackgroundStyles[.linux] = .platedBackground
+        let platedDir = dir.appendingPathComponent("plated", isDirectory: true)
+        _ = try CrossPlatformExporter.export(target: .linux, source: platedSource, outputDirectory: platedDir)
+        let plated128 = try decodePNG(at: platedDir.appendingPathComponent("hicolor/128x128/apps/com.example.hollow.png"))
+        #expect(try pixelRGBA(in: plated128, x: 0, y: 0).a == 0)
+        let platedOpaque = try #require(IconCompositor.opaqueBounds(of: plated128, alphaThreshold: 128))
+        let platedRatio = Double(max(platedOpaque.width, platedOpaque.height)) / 128.0
+        #expect(platedRatio >= 0.78 && platedRatio <= 0.84, "Linux plated 128px ratio \(platedRatio) outside 0.78...0.84")
+
+        // Studio IconPreview matches Linux freeform optical bounds while keeping Windows freeform untouched.
+        let project = IconProject(
+            name: "HollowApp",
+            bundleIdentifier: "com.example.hollow",
+            canvasSize: 512,
+            background: .solid(SRGBColor(red: 0.14, green: 0.18, blue: 0.28, alpha: 1.0)),
+            foregroundLayers: [ForegroundLayer(name: "Frame", assetPath: "fg.png", scale: 1.0)]
+        )
+        let preview = try IconPreview(
+            project: project,
+            assets: ["fg.png": fgData],
+            appearance: .defaultLight,
+            previewSize: 128,
+            dockSize: 128,
+            faviconSize: 16,
+            traySize: 22,
+            trayPlacementSize: 18
+        )
+        let linuxPreview = try #require(preview.platformFreeformDesktopImages[.linux])
+        let linuxPreviewInk = OpticalInkMetrics.measure(linuxPreview)
+        let linuxPreviewRatio = Double(max(linuxPreviewInk.inkBounds.width, linuxPreviewInk.inkBounds.height)) / 128.0
+        #expect(linuxPreviewRatio >= 0.78 && linuxPreviewRatio <= 0.84)
+        #expect(linuxPreviewInk.inkBounds.minX > 0 && linuxPreviewInk.inkBounds.minY > 0)
+
+        let windowsPreview = try #require(preview.platformFreeformDesktopImages[.windows])
+        let windowsPreviewInk = OpticalInkMetrics.measure(windowsPreview)
+        let windowsPreviewRatio = Double(max(windowsPreviewInk.inkBounds.width, windowsPreviewInk.inkBounds.height)) / 128.0
+        #expect(windowsPreviewRatio > linuxPreviewRatio)
+    }
+
+    private func makeHollowFramedForegroundImage(size: Int) throws -> CGImage {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw CrossPlatformExporterError.contextCreationFailed
+        }
+
+        let side = CGFloat(size)
+        ctx.clear(CGRect(x: 0, y: 0, width: side, height: side))
+
+        // Hollow outer cable-ring frame with transparent center sky.
+        let strokeWidth = side * 0.035
+        let frameRect = CGRect(x: side * 0.08, y: side * 0.08, width: side * 0.84, height: side * 0.84)
+        let framePath = IconCompositor.makeAppleSquirclePath(in: frameRect)
+        ctx.addPath(framePath)
+        ctx.setStrokeColor(red: 0.92, green: 0.95, blue: 0.98, alpha: 1.0)
+        ctx.setLineWidth(strokeWidth)
+        ctx.strokePath()
+
+        // Asymmetric bottom-right subject simulating aMirror's Bugdroid sitting inside the cable frame.
+        ctx.setFillColor(red: 0.24, green: 0.82, blue: 0.48, alpha: 1.0)
+        ctx.fillEllipse(in: CGRect(x: side * 0.42, y: side * 0.12, width: side * 0.40, height: side * 0.34))
 
         guard let image = ctx.makeImage() else {
             throw CrossPlatformExporterError.imageCreationFailed

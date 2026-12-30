@@ -36,6 +36,7 @@ enum IconRenditions: UInt8 {
 
     enum Fit: UInt8 {
         case adaptiveRatio, android, harmony, favicon, maskable, notification, freeform, maskMinimum, maskMaximum
+        case linuxApp, linuxSymbolic
         func scale(_ weight: Double = 1, source: Double = 1) -> Double {
             faber_icon_fit_v1(rawValue, weight, source)
         }

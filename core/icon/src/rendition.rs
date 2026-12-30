@@ -123,6 +123,8 @@ pub extern "C" fn faber_icon_fit_v1(kind: u8, weight: f64, scale: f64) -> f64 {
         6 => 0.88,
         7 => 0.56,
         8 => 0.66,
+        9 => (104. / 128. * weight).min(0.84),
+        10 => (16. / 22. * weight).min(0.75),
         _ => 0.,
     }
 }
@@ -142,5 +144,9 @@ mod tests {
         assert_eq!(faber_icon_rendition_v1(15, 8).scale, 2);
         assert_eq!(faber_icon_fit_v1(4, 1.08, 0.), 0.66);
         assert!(faber_icon_fit_v1(1, 5., 0.) < 66. / 108.);
+        assert_eq!(faber_icon_fit_v1(9, 1., 0.), 104. / 128.);
+        assert_eq!(faber_icon_fit_v1(9, 5., 0.), 0.84);
+        assert_eq!(faber_icon_fit_v1(10, 1., 0.), 16. / 22.);
+        assert_eq!(faber_icon_fit_v1(10, 5., 0.), 0.75);
     }
 }

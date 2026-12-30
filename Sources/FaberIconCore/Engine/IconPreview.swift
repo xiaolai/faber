@@ -132,6 +132,8 @@ public struct IconPreview {
                 fgCache[sig] = renderedFG
                 perTargetFG[target] = renderedFG
             }
+            let isLinux = target == .linux
+            let ffKey = isLinux ? "\(sig)|linux" : sig
             if hasOverride {
                 // Preserve explicit per-platform canvas scale/offset without auto-trimming;
                 // fall back to the freeform helper if foregroundOnly render failed.
@@ -140,17 +142,23 @@ public struct IconPreview {
                         foregroundOnly: nil,
                         fallbackFullBleed: perTargetFullBleed[target] ?? fullBleed,
                         traySpec: project.trayIcon,
-                        canvasSize: previewSize
+                        canvasSize: previewSize,
+                        scale: isLinux ? IconRenditions.Fit.linuxApp.scale() : nil,
+                        opticalWeightCompensation: isLinux ? false : nil,
+                        opticalCentering: isLinux ? false : nil
                     )
-            } else if let cachedFF = freeformCache[sig] {
+            } else if let cachedFF = freeformCache[ffKey] {
                 perTargetFreeform[target] = cachedFF
             } else if let renderedFF = Self.renderFreeformDesktopPreview(
                 foregroundOnly: perTargetFG[target],
                 fallbackFullBleed: perTargetFullBleed[target] ?? fullBleed,
                 traySpec: project.trayIcon,
-                canvasSize: previewSize
+                canvasSize: previewSize,
+                scale: isLinux ? IconRenditions.Fit.linuxApp.scale() : nil,
+                opticalWeightCompensation: isLinux ? false : nil,
+                opticalCentering: isLinux ? false : nil
             ) {
-                freeformCache[sig] = renderedFF
+                freeformCache[ffKey] = renderedFF
                 perTargetFreeform[target] = renderedFF
             }
         }
@@ -211,7 +219,10 @@ public struct IconPreview {
         foregroundOnly: CGImage?,
         fallbackFullBleed: CGImage,
         traySpec: TrayIconSpec,
-        canvasSize: Int
+        canvasSize: Int,
+        scale: Double? = nil,
+        opticalWeightCompensation: Bool? = nil,
+        opticalCentering: Bool? = nil
     ) -> CGImage? {
         let ink = foregroundOnly.map { !OpticalInkMetrics.measure($0).isEmpty } ?? false
         guard faber_icon_preview_source_v1(foregroundOnly != nil, ink, false) == 1,
@@ -219,7 +230,9 @@ public struct IconPreview {
         var spec = traySpec
         spec.renderingMode = .fullColor
         spec.opticalFit = .trimmedInk
-        spec.scale = faber_icon_preview_value_v1(faber_icon_preview_job_v1(7), false, true)
+        spec.scale = scale ?? faber_icon_preview_value_v1(faber_icon_preview_job_v1(7), false, true)
+        if let opticalWeightCompensation { spec.opticalWeightCompensation = opticalWeightCompensation }
+        if let opticalCentering { spec.opticalCentering = opticalCentering }
         let rendered = try? TrayIconRenderer.renderTrayImage(from: fg, spec: spec, size: canvasSize)
         return faber_icon_preview_source_v1(true, ink, rendered != nil) == 2 ? rendered : fg
     }

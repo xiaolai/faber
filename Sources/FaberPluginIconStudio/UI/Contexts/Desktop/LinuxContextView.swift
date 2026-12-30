@@ -183,13 +183,13 @@ struct LinuxContextView: View {
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
-                .frame(width: StudioMetrics.trayPreview22Size, height: StudioMetrics.trayPreview22Size)
+                .frame(width: DesktopContextMetrics.gnomeTopBarTraySize, height: DesktopContextMetrics.gnomeTopBarTraySize)
                 .help(showAlertDot ? "Live 22×22 px GNOME Attention Symbolic Tray Icon" : "Live 22×22 px GNOME Symbolic Tray Icon")
         } else {
             Image(systemName: "app.dashed")
                 .font(.system(size: DesktopContextMetrics.gnomeTopBarSymbolSize))
                 .foregroundStyle(.white)
-                .frame(width: StudioMetrics.trayPreview22Size, height: StudioMetrics.trayPreview22Size)
+                .frame(width: DesktopContextMetrics.gnomeTopBarTraySize, height: DesktopContextMetrics.gnomeTopBarTraySize)
         }
     }
 
@@ -271,17 +271,26 @@ struct LinuxContextView: View {
         let usePlate = viewModel.usesBackgroundPlate(for: .linux)
         ZStack(alignment: .topTrailing) {
             if usePlate {
+                let platedSize = DesktopContextMetrics.gnomeDashIconSize * DesktopContextMetrics.gnomeDashAppIconScale
+                let platedRadius = DesktopContextMetrics.gnomeDashIconRadius * DesktopContextMetrics.gnomeDashAppIconScale
                 if let cgImage = viewModel.fullBleedPreviewImage(for: .linux) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
+                        .frame(width: platedSize, height: platedSize)
+                        .clipShape(RoundedRectangle(cornerRadius: platedRadius, style: .continuous))
+                        .shadow(
+                            color: Color.black.opacity(DesktopContextMetrics.gnomeDashPlatedShadowOpacity),
+                            radius: DesktopContextMetrics.gnomeDashPlatedShadowRadius,
+                            y: DesktopContextMetrics.gnomeDashPlatedShadowOffsetY
+                        )
                         .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
-                        .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous))
                         .help("\(activeAppName) (48×48 pt GNOME Dash · Plated)")
                 } else {
-                    RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: platedRadius, style: .continuous)
                         .fill(.quaternary)
+                        .frame(width: platedSize, height: platedSize)
                         .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
                 }
             } else {

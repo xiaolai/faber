@@ -115,8 +115,12 @@ struct DesktopContextsTests {
 
         for isDark in [false, true] {
             vm.linuxWallpaperDark = isDark
+            vm.setBackgroundStyle(.osDefault, for: .linux)
+            _ = LinuxContextView(viewModel: vm)
+            vm.setBackgroundStyle(.platedBackground, for: .linux)
             _ = LinuxContextView(viewModel: vm)
         }
+        vm.setBackgroundStyle(.osDefault, for: .linux)
 
         // Verify exact 1:1 macOS Dock scale invariant (52 pt visible squircle inside 824/1024 frame).
         let visibleDockSize = StudioMetrics.dockTileFrameSize * StudioMetrics.canvasSquircleBoxRatio
@@ -145,7 +149,9 @@ struct DesktopContextsTests {
         #expect(DesktopContextMetrics.winTaskbarIconSize == 24)
         #expect(DesktopContextMetrics.winTrayIconSize == 16)
         #expect(DesktopContextMetrics.gnomeTopBarHeight == 28)
+        #expect(DesktopContextMetrics.gnomeTopBarTraySize == 16)
         #expect(DesktopContextMetrics.gnomeDashIconSize == 48)
+        #expect(DesktopContextMetrics.gnomeDashAppIconScale == 104.0 / 128.0)
         #expect(StudioMetrics.trayPreview22Size == 22)
     }
 

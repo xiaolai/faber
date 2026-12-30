@@ -23,14 +23,19 @@ public enum LinuxFreedesktopCompiler {
         var totalBytes = 0
 
         let usePlate = source.usesBackgroundPlate(for: .linux)
+        let linuxAppScale = IconRenditions.Fit.linuxApp.scale()
 
-        // GNOME Adwaita / Freedesktop hicolor icons default to freeform transparent-background subjects
-        // (matching GNOME HIG 128px grid with 8px margin -> 87.5% optical fill).
+        // GNOME Adwaita (104/128 = 81.25%) / KDE Breeze optical grid, without overshoot inflating
+        // hollow-framed subjects to 94%+ or shifting asymmetric interiors into canvas edges.
+        var appSource = source
+        appSource.traySpec.opticalWeightCompensation = false
+        appSource.traySpec.opticalCentering = false
+
         for size in sizes {
             let relativePath = "hicolor/\(size)x\(size)/apps/\(safeAppId).png"
             let image = usePlate
-                ? try source.flattenedImage(size: size)
-                : try source.resolvedFreeformImage(size: size, scale: IconRenditions.Fit.freeform.scale())
+                ? try renderPlatedIcon(try source.flattenedImage(size: size), size: size, boxScale: linuxAppScale)
+                : try appSource.resolvedFreeformImage(size: size, scale: linuxAppScale)
             let pngData = try CrossPlatformImageCodec.encodePNG(image)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: pngData,
@@ -41,10 +46,18 @@ public enum LinuxFreedesktopCompiler {
         }
 
         // Symbolic status tray icons + attention variants (`16, 22, 24, 32, 44` PNG + scalable SVG)
+        // capped to Freedesktop/KDE/GNOME bounds (`16/22 ≈ 72.7%` -> <=16px on 22x22, <=12px on 16x16).
+        var symbolicSource = source
+        symbolicSource.traySpec.scale = min(
+            source.traySpec.scale,
+            IconRenditions.Fit.linuxSymbolic.scale()
+        )
+        symbolicSource.traySpec.opticalWeightCompensation = false
+
         var hiResSymbolic: CGImage?
         for size in symbolicStatusSizes {
             let symbolicPath = "hicolor/\(size)x\(size)/status/\(safeAppId)-symbolic.png"
-            let symbolicImage = try source.resolvedTrayImage(size: size)
+            let symbolicImage = try symbolicSource.resolvedTrayImage(size: size)
             if size == symbolicStatusSizes.last { hiResSymbolic = symbolicImage }
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(symbolicImage),
@@ -54,7 +67,7 @@ public enum LinuxFreedesktopCompiler {
             generatedFiles.append(symbolicPath)
 
             let attentionPath = "hicolor/\(size)x\(size)/status/\(safeAppId)-attention-symbolic.png"
-            let attentionImage = try source.resolvedAttentionTrayImage(size: size)
+            let attentionImage = try symbolicSource.resolvedAttentionTrayImage(size: size)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(attentionImage),
                 relativePath: attentionPath,
@@ -79,5 +92,51 @@ public enum LinuxFreedesktopCompiler {
             generatedFiles: generatedFiles,
             totalBytes: totalBytes
         )
+    }
+
+    /// Insets a plated Linux icon to the GNOME Adwaita `104/128` (`81.25%`) rounded-squircle box
+    /// with a subtle alpha-derived drop shadow on a transparent canvas.
+    private static func renderPlatedIcon(_ flattened: CGImage, size: Int, boxScale: Double) throws -> CGImage {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw CrossPlatformExporterError.contextCreationFailed
+        }
+
+        let side = CGFloat(size)
+        context.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        context.interpolationQuality = .high
+
+        let boxSize = (side * CGFloat(boxScale)).rounded()
+        let inset = (side - boxSize) * 0.5
+        let squircleRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
+        let squirclePath = IconCompositor.makeAppleSquirclePath(in: squircleRect)
+
+        context.saveGState()
+        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.18])
+            ?? CGColor(gray: 0.0, alpha: 0.18)
+        context.setShadow(
+            offset: CGSize(width: 0.0, height: -boxSize * 0.012),
+            blur: boxSize * 0.02,
+            color: shadowColor
+        )
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.addPath(squirclePath)
+        context.clip()
+        context.draw(flattened, in: squircleRect)
+        context.endTransparencyLayer()
+        context.restoreGState()
+
+        guard let result = context.makeImage() else {
+            throw CrossPlatformExporterError.imageCreationFailed
+        }
+        return result
     }
 }

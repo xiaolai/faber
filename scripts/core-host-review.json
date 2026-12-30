@@ -842,7 +842,7 @@
   "Sources/FaberIconCore/Engine/CrossPlatformCompilers/LinuxFreedesktopCompiler.swift": {
     "reason": "Native PNG, SVG and hicolor filesystem output from the shared Linux size and symbolic plans.",
     "role": "adapter",
-    "sha256": "6c44e0ff87c7dd1062cb4cbc3633b616fea18a0a2addf384c216efe0eb2339ad"
+    "sha256": "ad4ea5863d063c0e3522f75783230e78017118ff6d00d27045a843e95ce9f1eb"
   },
   "Sources/FaberIconCore/Engine/CrossPlatformCompilers/WebPWACompiler.swift": {
     "reason": "Encodes native PNG, favicon and manifest records for the shared Rust web plan.",
@@ -887,7 +887,7 @@
   "Sources/FaberIconCore/Engine/IconPreview.swift": {
     "reason": "CoreGraphics rendering for Rust preview commands and source decisions.",
     "role": "adapter",
-    "sha256": "5f6b05e9b22b10ea12b303233aebd138acacbca483d56f8ad1f41ddd7f061391"
+    "sha256": "ec6b42e8dbf6d304581c031d278c7a1dbd1560cb9bd51f657a5273e874f72f23"
   },
   "Sources/FaberIconCore/Engine/IconProject.swift": {
     "reason": "Document DTOs, ordered validation fact arrays and localized diagnostics. Rust checks layers, bounds, backgrounds, trays and project settings; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -897,7 +897,7 @@
   "Sources/FaberIconCore/Engine/IconRenditions.swift": {
     "reason": "Converts static Rust icon slot records and labels into native rendering arguments.",
     "role": "adapter",
-    "sha256": "0abcfb0612ad61c6fadd0512f81025dfec9c6c8282e7c9929c10a550d94bd5ef"
+    "sha256": "7822feae8a5cf81e7b070d337b9905c773373a690cb0d18a67870a728306b5d8"
   },
   "Sources/FaberIconCore/Engine/IconSession.swift": {
     "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -1042,7 +1042,7 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/DesktopContextMetrics.swift": {
     "reason": "Desktop preview sizes and spacing.",
     "role": "presentation",
-    "sha256": "64ba3ea8ebe2668db79ba3b28af628aea06d430881ca722300303486ed85ecad"
+    "sha256": "ae0d103eda07636de53a1aff2aa615749d6f2d4197479d297a40a67f9c57317e"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/FluentVectorIcons.swift": {
     "reason": "Draws Windows neighbor icon paths.",
@@ -1052,7 +1052,7 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/LinuxContextView.swift": {
     "reason": "Composes GNOME and KDE preview surfaces and tiles.",
     "role": "presentation",
-    "sha256": "42cdc6b063a0a6852db8e7a6b27ffede36dd26e4aad2a9ef33113ce713439225"
+    "sha256": "d72708c7ab5aecedf5c38866f504c574705ff8fd183783ebd1b461a1b014d1ac"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/MacOSContextView.swift": {
     "reason": "Unifies menu bar SF Symbol weights to .medium and extracts menuBarAppLabels (#3546).",
