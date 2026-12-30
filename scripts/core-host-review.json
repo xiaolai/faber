@@ -70,9 +70,9 @@
     "sha256": "86c6f2bf57518da054bae28bdb7508085c4f87a8ae12e6db08d8b8bdfbcbf484"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Documents --evidence-receipt, --critique, --require-critique, and --author-family across check, audit, and matrix (#3537).",
+    "reason": "Documents add-layer op for icon-edit alongside --evidence-receipt, --critique, --require-critique, and --author-family (#3663).",
     "role": "presentation",
-    "sha256": "3b0d52af016933245e207f3a67e2097a028c05905a4ba57e9b9f1c1ca10910b0"
+    "sha256": "5e79716973e3817e82a53c6cb648c4bef45058c884dd115173d307ce1d69d34c"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Routes Wave 3 audit flags (--critique, --require-critique, --author-family, --evidence-receipt) to orthogonal audit parser (#3537).",
@@ -805,9 +805,9 @@
     "sha256": "0fd256abaf37a9c8581b20a84fbfc73681ad4ab4919c9d19bc042318b396b292"
   },
   "Sources/FaberIconCore/CLI/IconStudioEditEngine.swift": {
-    "reason": "Canonical faber.json and Apple icon.json edit adapter delegating layer mutations to Rust faber_icon_command_v1; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Canonical faber.json and Apple icon.json edit adapter delegating layer mutations to Rust faber_icon_command_v1; adds add-layer op with exclusive asset copy, SVG/square-raster validation, and rotationDegrees guard (#3663).",
     "role": "adapter",
-    "sha256": "0dc7dae82dd0398b66ae4d012d4d28a21e97909d634791356528c740bda8b0be"
+    "sha256": "5c68d2d499470af65aabccfd19534a622a3598d0b31c73289ae2cbb6e12dfb5e"
   },
   "Sources/FaberIconCore/Engine/AppleCompiler/AppleIconCompiler.swift": {
     "reason": "Invokes Apple SDK tools and encodes native slots from shared Rust catalog, appearance and fallback plans.",
