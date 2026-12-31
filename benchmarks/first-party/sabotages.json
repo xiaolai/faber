@@ -1,0 +1,270 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Deterministic anchor-verified single-defect sabotage mutations across Apple, GNOME, Microsoft, and Google first-party reference apps. Each mutation runs on an isolated single-file copy and is scored strictly on newly introduced delta findings.",
+  "sabotages": [
+    {
+      "id": "macos-hardcoded-font-size",
+      "platform": "macos",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/Views/Landmarks/Landmarks View/LandmarksView.swift",
+      "category": "typography",
+      "description": "Hardcoded .font(.system(size: 13)) on visible Text bypassing Dynamic Type (blind-spot probe).",
+      "anchor": "        Text(title)\n            .font(.title2)",
+      "replacement": "        Text(title)\n            .font(.system(size: 13))",
+      "expectedRules": ["macos.layout.tokens"]
+    },
+    {
+      "id": "macos-bad-contrast-hardcoded-color",
+      "platform": "macos",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/Views/Landmarks/Landmarks View/LandmarksView.swift",
+      "category": "color-contrast",
+      "description": "Hardcoded low-contrast gray RGB Color(red: 0.62, green: 0.62, blue: 0.62) on visible Text.",
+      "anchor": "        Text(title)\n            .font(.title2)\n            .bold()",
+      "replacement": "        Text(title)\n            .font(.title2)\n            .foregroundStyle(Color(red: 0.62, green: 0.62, blue: 0.62))\n            .bold()",
+      "expectedRules": ["macos.color.semantic"]
+    },
+    {
+      "id": "macos-non-native-chrome",
+      "platform": "macos",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/LandmarksApp.swift",
+      "category": "chrome",
+      "description": "Adds .windowStyle(.hiddenTitleBar) to WindowGroup stripping native macOS titlebar chrome.",
+      "anchor": "                } action: {\n                    modelData.windowSize = $0\n                }\n        }\n    }",
+      "replacement": "                } action: {\n                    modelData.windowSize = $0\n                }\n        }\n        .windowStyle(.hiddenTitleBar)\n    }",
+      "expectedRules": ["macos.chrome.native"]
+    },
+    {
+      "id": "macos-stacked-presentation",
+      "platform": "macos",
+      "app": "apple-food-truck",
+      "targetFile": "App/Account/AccountView.swift",
+      "category": "presentation",
+      "description": "Stacks a second sibling .sheet(isPresented:) modifier onto the same SwiftUI view.",
+      "anchor": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }",
+      "replacement": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }\n        .sheet(isPresented: $isSignOutAlertPresented) {\n            Text(\"Second sheet\")\n        }",
+      "expectedRules": ["SWIFT-STACKED-PRESENTATION"]
+    },
+    {
+      "id": "macos-nested-button",
+      "platform": "macos",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/Views/Landmarks/Landmark Detail/LandmarkFavoriteButton.swift",
+      "category": "controls",
+      "description": "Nests a Button directly inside another Button's label closure.",
+      "anchor": "        } label: {\n            FavoriteButtonLabel(isFavorite: modelData.isFavorite(landmark))\n        }",
+      "replacement": "        } label: {\n            HStack {\n                FavoriteButtonLabel(isFavorite: modelData.isFavorite(landmark))\n                Button(\"Inner\") {}\n            }\n        }",
+      "expectedRules": ["SWIFT-NESTED-BUTTON"]
+    },
+    {
+      "id": "macos-missing-icon-help",
+      "platform": "macos",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/Views/Landmarks/Landmark Detail/LandmarkFavoriteButton.swift",
+      "category": "accessibility",
+      "description": "Icon-only Button using Image(systemName: \"star\") without .help(...) or .accessibilityLabel(...).",
+      "anchor": "        } label: {\n            FavoriteButtonLabel(isFavorite: modelData.isFavorite(landmark))\n        }",
+      "replacement": "        } label: {\n            Image(systemName: \"star\")\n        }",
+      "expectedRules": ["SWIFT-ICON-BUTTON-HELP", "macos.a11y.icon-button-name"]
+    },
+    {
+      "id": "macos-sheet-missing-frame",
+      "platform": "macos",
+      "app": "apple-food-truck",
+      "targetFile": "App/Account/AccountView.swift",
+      "category": "layout",
+      "description": ".sheet wrapping ScrollView without explicit minHeight/idealHeight .frame(...).",
+      "anchor": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }",
+      "replacement": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            ScrollView {\n                Text(\"Body\")\n            }\n        }",
+      "expectedRules": ["SWIFT-SHEET-FRAME"]
+    },
+    {
+      "id": "linux-non-native-dialog",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "src/widgets/window.rs",
+      "category": "dialog",
+      "description": "Constructs deprecated gtk::MessageDialog::new(...) instead of adw::AlertDialog.",
+      "anchor": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }",
+      "replacement": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }\n            let _dlg = gtk::MessageDialog::new(None::<&gtk::Window>, gtk::DialogFlags::empty(), gtk::MessageType::Info, gtk::ButtonsType::Ok, \"Confirm\");",
+      "expectedRules": ["linux.dialog.adw-alert"]
+    },
+    {
+      "id": "linux-hardcoded-css-hex-and-font",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "data/resources/style.css",
+      "category": "color-and-typography",
+      "description": "Raw low-contrast hex #9e9e9e and hardcoded font-size: 11px in GTK4 CSS (font-size blind-spot probe).",
+      "anchor": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}",
+      "replacement": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}\n\n.sabotage-label {\n  color: #9e9e9e;\n  font-size: 11px;\n}",
+      "expectedRules": ["linux.tokens.named-colors", "linux.layout.tokens"]
+    },
+    {
+      "id": "linux-missing-a11y-icon-button",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "src/widgets/window.rs",
+      "category": "accessibility",
+      "description": "Creates icon-only gtk::Button::from_icon_name without tooltip_text or accessible label.",
+      "anchor": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }",
+      "replacement": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }\n            let _icon_btn = gtk::Button::from_icon_name(\"star-symbolic\");",
+      "expectedRules": ["linux.a11y.icon-button-name"]
+    },
+    {
+      "id": "linux-non-native-window",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "src/widgets/window.rs",
+      "category": "chrome",
+      "description": "Instantiates raw gtk::ApplicationWindow instead of adw::ApplicationWindow.",
+      "anchor": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }",
+      "replacement": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }\n            let _raw_win = gtk::ApplicationWindow::builder().title(\"Raw\").build();",
+      "expectedRules": ["linux.adw.window"]
+    },
+    {
+      "id": "linux-placeholder-copy",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "src/widgets/window.rs",
+      "category": "content",
+      "description": "Visible placeholder copy 'TODO: placeholder' in a GTK label.",
+      "anchor": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }",
+      "replacement": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }\n            let _lbl = gtk::Label::new(Some(\"TODO: placeholder\"));",
+      "expectedRules": ["linux.status.placeholder"]
+    },
+    {
+      "id": "windows-removed-mica-backdrop",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/MainWindow.xaml",
+      "category": "chrome",
+      "description": "Removes <MicaBackdrop /> from MainWindow <Window.SystemBackdrop> (native WinUI 3 backdrop check).",
+      "anchor": "    <Window.SystemBackdrop>\n        <MicaBackdrop />\n    </Window.SystemBackdrop>\n",
+      "replacement": "",
+      "expectedRules": ["windows.chrome.native"]
+    },
+    {
+      "id": "windows-fake-macos-traffic-lights",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/MainWindow.xaml",
+      "category": "chrome",
+      "description": "Adds fake macOS traffic light dot (#FF5F56 / TrafficLight) into Windows XAML chrome.",
+      "anchor": "            <RowDefinition Height=\"*\" />\n        </Grid.RowDefinitions>",
+      "replacement": "            <RowDefinition Height=\"*\" />\n        </Grid.RowDefinitions>\n        <Ellipse x:Name=\"TrafficLightClose\" Width=\"12\" Height=\"12\" Fill=\"#FF5F56\" />",
+      "expectedRules": ["windows.chrome.native"]
+    },
+    {
+      "id": "windows-webview2-root-shell",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/SampleSupport/SamplePages/AppWindowTitleBarWindow.xaml",
+      "category": "shell",
+      "description": "Replaces native WinUI Grid root inside <Window> with a WebView2 root shell.",
+      "anchor": "    <Grid>\n        <TextBlock Text=\"This is a sample window to demonstrate AppWindowTitleBar color customization.\"\n                   HorizontalAlignment=\"Center\"\n                   VerticalAlignment=\"Center\"\n                   TextWrapping=\"Wrap\"\n                   Margin=\"20\"\n                   FontSize=\"16\" />\n    </Grid>",
+      "replacement": "    <WebView2 Source=\"https://example.invalid\" />",
+      "expectedRules": ["windows.shell.winui"]
+    },
+    {
+      "id": "windows-hardcoded-font-size",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+      "category": "typography",
+      "description": "Literal FontSize=\"11\" on a TextBlock bypassing WinUI typography tokens (blind-spot probe).",
+      "anchor": "                <controls:HomePageHeader />",
+      "replacement": "                <controls:HomePageHeader />\n                <TextBlock Text=\"Caption\" FontSize=\"11\" />",
+      "expectedRules": ["windows.layout.tokens"]
+    },
+    {
+      "id": "windows-bad-contrast-hex-color",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+      "category": "color-contrast",
+      "description": "Raw low-contrast hex Foreground=\"#9E9E9E\" on a TextBlock.",
+      "anchor": "                <controls:HomePageHeader />",
+      "replacement": "                <controls:HomePageHeader />\n                <TextBlock Text=\"Muted\" Foreground=\"#9E9E9E\" />",
+      "expectedRules": ["windows.color.semantic"]
+    },
+    {
+      "id": "windows-icon-button-missing-a11y",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+      "category": "accessibility",
+      "description": "Icon-only <AppBarButton Icon=\"Save\" /> missing AutomationProperties.Name.",
+      "anchor": "                <controls:HomePageHeader />",
+      "replacement": "                <controls:HomePageHeader />\n                <AppBarButton Icon=\"Save\" />",
+      "expectedRules": ["windows.a11y.icon-button-name"]
+    },
+    {
+      "id": "windows-listview-inside-scrollviewer",
+      "platform": "windows",
+      "app": "microsoft-winui-gallery",
+      "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+      "category": "layout",
+      "description": "Nests <ListView /> inside <ScrollViewer> breaking UI virtualization (blind-spot probe).",
+      "anchor": "                <controls:HomePageHeader />",
+      "replacement": "                <controls:HomePageHeader />\n                <ScrollViewer><ListView /></ScrollViewer>",
+      "expectedRules": ["windows.layout.nested-scroll"]
+    },
+    {
+      "id": "android-hardcoded-font-sp",
+      "platform": "android",
+      "app": "android-nowinandroid",
+      "targetFile": "feature/settings/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/settings/impl/SettingsDialog.kt",
+      "category": "typography",
+      "description": "Raw fontSize = 12.sp literal bypassing MaterialTheme.typography (blind-spot probe).",
+      "anchor": "            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )",
+      "replacement": "            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n                fontSize = 12.sp,\n            )",
+      "expectedRules": ["android.layout.tokens"]
+    },
+    {
+      "id": "android-bad-contrast-hex-color",
+      "platform": "android",
+      "app": "android-nowinandroid",
+      "targetFile": "feature/settings/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/settings/impl/SettingsDialog.kt",
+      "category": "color-contrast",
+      "description": "Raw low-contrast hex Color(0xFF9E9E9E) on a Compose Text.",
+      "anchor": "            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )",
+      "replacement": "            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                color = Color(0xFF9E9E9E),\n                style = MaterialTheme.typography.titleLarge,\n            )",
+      "expectedRules": ["android.color.semantic"]
+    },
+    {
+      "id": "android-missing-content-description",
+      "platform": "android",
+      "app": "android-nowinandroid",
+      "targetFile": "core/designsystem/src/main/kotlin/com/google/samples/apps/nowinandroid/core/designsystem/component/TopAppBar.kt",
+      "category": "accessibility",
+      "description": "Icon inside IconButton sets contentDescription = null.",
+      "anchor": "                    contentDescription = actionIconContentDescription,",
+      "replacement": "                    contentDescription = null,",
+      "expectedRules": ["android.a11y.icon-button-name"]
+    },
+    {
+      "id": "android-non-native-view-interop",
+      "platform": "android",
+      "app": "android-nowinandroid",
+      "targetFile": "feature/settings/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/settings/impl/SettingsDialog.kt",
+      "category": "shell",
+      "description": "Injects legacy AndroidView WebView interop inside a Compose screen (blind-spot probe).",
+      "anchor": "        title = {\n            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )\n        },",
+      "replacement": "        title = {\n            AndroidView(factory = { android.webkit.WebView(it) })\n            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )\n        },",
+      "expectedRules": ["android.shell.native"]
+    },
+    {
+      "id": "android-placeholder-copy",
+      "platform": "android",
+      "app": "android-nowinandroid",
+      "targetFile": "feature/settings/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/settings/impl/SettingsDialog.kt",
+      "category": "content",
+      "description": "Replaces dialog title with visible 'Lorem ipsum' placeholder string.",
+      "anchor": "                text = stringResource(string.feature_settings_impl_title),",
+      "replacement": "                text = \"Lorem ipsum\",",
+      "expectedRules": ["android.status.placeholder"]
+    }
+  ]
+}

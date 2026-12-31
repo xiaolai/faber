@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Pinned official first-party reference apps for Faber Stage 1 precision and sabotage benchmarking. Upstream repositories and archives are fetched read-only into ~/.cache/faber-bench/ and never vendored into Faber.",
+  "apps": [
+    {
+      "id": "apple-landmarks-liquid-glass",
+      "name": "Apple Landmarks (Building an App with Liquid Glass)",
+      "vendor": "Apple",
+      "platforms": ["macos", "ios"],
+      "sourceType": "archive",
+      "url": "https://docs-assets.developer.apple.com/published/7cb327e44540/LandmarksBuildingAnAppWithLiquidGlass.zip",
+      "sha256": "ba48366877e0bf4106f06792a917d1069722cd47e4f3aaa9b2c4fd704941e4f3",
+      "subpaths": ["Landmarks/Landmarks"],
+      "excludeGlobs": [],
+      "checkAssets": true,
+      "notes": "Includes Landmarks/Landmarks/Resources/Landmarks App Icon.icon for native macOS/iOS 26+ .icon bundle asset auditing."
+    },
+    {
+      "id": "apple-food-truck",
+      "name": "Apple Food Truck Sample App",
+      "vendor": "Apple",
+      "platforms": ["macos", "ios"],
+      "sourceType": "git",
+      "url": "https://github.com/apple/sample-food-truck.git",
+      "commit": "3954a769e99f3cc53297d94f2b960ceb2665b3d6",
+      "subpaths": ["App", "FoodTruckKit/Sources", "Widgets"],
+      "excludeGlobs": [],
+      "checkAssets": true,
+      "notes": "Multi-platform SwiftUI sample app covering macOS/iOS UI, shared FoodTruckKit views/models, and widgets."
+    },
+    {
+      "id": "gnome-loupe",
+      "name": "GNOME Loupe (GTK4 + Libadwaita Image Viewer)",
+      "vendor": "GNOME",
+      "platforms": ["linux"],
+      "sourceType": "git",
+      "url": "https://gitlab.gnome.org/GNOME/loupe.git",
+      "commit": "f5339b2764caae0d25f7bf8d6eb872e18fb9226e",
+      "subpaths": ["src", "data/resources"],
+      "excludeGlobs": [],
+      "checkAssets": true,
+      "notes": "Official GNOME Core app in Rust + GTK4/Libadwaita. Excludes build-aux/, help/, po/, and supply-chain/."
+    },
+    {
+      "id": "microsoft-winui-gallery",
+      "name": "Microsoft WinUI Gallery",
+      "vendor": "Microsoft",
+      "platforms": ["windows"],
+      "sourceType": "git",
+      "url": "https://github.com/microsoft/WinUI-Gallery.git",
+      "commit": "4b8855ba14c7c971feefae91abd5d2c86dfd9b5e",
+      "subpaths": ["WinUIGallery"],
+      "excludeGlobs": ["**/obj/**", "**/bin/**"],
+      "checkAssets": true,
+      "notes": "Scans WinUIGallery app root (MainWindow, Pages, Controls, Styles, SampleSupport, Samples); excludes tests/, docs/, tools/, scripts/, and WinUIGallery.SourceGenerator/. Note: Samples/ includes intentional control showcase demos."
+    },
+    {
+      "id": "android-nowinandroid",
+      "name": "Android Now in Android (Jetpack Compose / Material 3)",
+      "vendor": "Google",
+      "platforms": ["android"],
+      "sourceType": "git",
+      "url": "https://github.com/android/nowinandroid.git",
+      "commit": "2982e63cb691ad49cd009aab43dc206fee6699c2",
+      "subpaths": [
+        "app/src/main",
+        "core/designsystem/src/main",
+        "core/ui/src/main",
+        "feature"
+      ],
+      "excludeGlobs": ["**/src/test/**", "**/src/androidTest/**"],
+      "checkAssets": true,
+      "notes": "Scans Compose UI production source roots (app, core/designsystem, core/ui, feature); excludes unit/instrumented tests, benchmarks/, build-logic/, lint/, sync/, and non-UI core modules."
+    }
+  ]
+}
