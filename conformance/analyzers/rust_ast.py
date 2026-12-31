@@ -416,8 +416,7 @@ def _check_css(
             if css_prefixes and prop.startswith(css_prefixes):
                 continue
             if prop.startswith("--") or re.search(r"color|background|border|shadow|outline|fill|stroke", prop):
-                if prop in dark_paired_props and _has_invalid_rgba_alpha(value) is None:
-                    continue
+                is_dark_paired = prop in dark_paired_props
                 for color in _FIXED_COLOR.finditer(re.sub(r"url\([^)]*\)", "", value)):
                     ctext = color.group()
                     if _has_invalid_rgba_alpha(ctext) is not None:
@@ -425,7 +424,7 @@ def _check_css(
                             path, raw, findings, decl_line, ctext,
                             message=f"Invalid alpha in CSS color '{ctext}' (CSS alpha must be 0..1).",
                         )
-                    else:
+                    elif ctext.upper() in _CHROME_COLORS or not is_dark_paired:
                         _color(
                             path, raw, findings, decl_line, ctext,
                             message=f"Use an Adwaita color variable or a generated theme token (in CSS '{prop}').",

@@ -2277,12 +2277,12 @@
   "conformance/analyzers/rust_ast.py": {
     "reason": "Detects literal CSS font-size px/pt, exempts dark-media paired CSS custom properties in universal token mode, reports invalid CSS rgba alpha > 1.0, and includes CSS property name context (#4060).",
     "role": "adapter",
-    "sha256": "df6546a2c47c883289ac2b9f2fc3f386209414dbbf816cbb7e48def6b3b95315"
+    "sha256": "6660a646ba3b90c58766945d587b95afc3b1cbd882649453f2fd3062fb9bc453"
   },
   "conformance/analyzers/swift_ast.py": {
     "reason": "Unwraps sole-child NavigationStack modifier tail in SWIFT-SHEET-FRAME, detects Color/NSColor/UIColor(red:...) with contrast notes in TOK-002, exempts HStack split-pane Divider(), and skips String(localized:, comment:) placeholders (#4060).",
     "role": "adapter",
-    "sha256": "f3069612cea83c839b04246ac5be37d32af477cd82f912ddf7bfda1b8808876d"
+    "sha256": "251aeabdcb130e2f14d7a28744b39ba7376e0d814ac44387a1424752ce7bac53"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2302,12 +2302,12 @@
   "conformance/asset_gate.py": {
     "reason": "Composites all visible non-background .icon layers before optical_ink_ratio and respects Contents.json idiom/platform plus <=64px legacy macOS raster skip (#4060).",
     "role": "adapter",
-    "sha256": "0e025e0179b07e653f652e3510b4b054ae40725e94828682c651472eee4f7571"
+    "sha256": "9f6e2270920f72c44510770e448fb653c2b17a59164a139525c301330077a576"
   },
   "conformance/audit.py": {
     "reason": "Adds --token-mode auto|strict|universal (default strict for legacy compatibility) with universal-mode severity downgrades for spacing/frame literals and registers new Wave 2 inline waiver tags (#4060).",
     "role": "adapter",
-    "sha256": "fef08d6841216ea6d5e7c9baa05891c7bfa19ca6f9c636932c96c06a20197a2a"
+    "sha256": "bb9277f00a08488d758bebf083e0a10b7364fdab431478c9f058e62251687dba"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

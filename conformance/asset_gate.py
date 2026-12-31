@@ -654,7 +654,14 @@ def discover(root: Path) -> Dict[str, List[Path]]:
         if family == "web":
             add_web(path)
         elif family == "ios" and path.parent.suffix.lower() == ".appiconset" and path.suffix.lower() == ".png":
-            entries = _load_appiconset_entries(path.parent).get(path.name.lower(), [])
+            catalog = _load_appiconset_entries(path.parent)
+            if catalog is None:
+                found["ios"].append(path)
+                continue
+            entries = catalog.get(path.name.lower())
+            if not entries:
+                # Valid Contents.json exists, but this PNG is unreferenced (e.g. leftover export); skip it.
+                continue
             if _is_watch_only_appiconset_entries(entries):
                 continue
             if _is_mac_only_appiconset_entries(entries):
@@ -762,18 +769,18 @@ def _report(root: Path, infra: bool, checks: List[Dict[str, Any]]) -> Dict[str, 
     }
 
 
-def _load_appiconset_entries(appiconset_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
-    """Map lowercase PNG filenames in an .appiconset to their Contents.json image entries."""
+def _load_appiconset_entries(appiconset_dir: Path) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    """Map lowercase PNG filenames in an .appiconset to Contents.json entries (None if no valid Contents.json)."""
     contents = appiconset_dir / "Contents.json"
     if not contents.is_file():
-        return {}
+        return None
     try:
         payload = json.loads(contents.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return None
     images = payload.get("images") if isinstance(payload, dict) else None
     if not isinstance(images, list):
-        return {}
+        return None
     by_name: Dict[str, List[Dict[str, Any]]] = {}
     for entry in images:
         if not isinstance(entry, dict):
@@ -857,7 +864,8 @@ def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platf
         in_appiconset = path.parent.suffix.lower() == ".appiconset"
         if in_appiconset:
             if path.parent not in appiconset_cache:
-                appiconset_cache[path.parent] = _load_appiconset_entries(path.parent)
+                loaded = _load_appiconset_entries(path.parent)
+                appiconset_cache[path.parent] = loaded if loaded is not None else {}
             entries = appiconset_cache[path.parent].get(path.name.lower(), [])
             if _is_watch_only_appiconset_entries(entries):
                 continue
@@ -899,7 +907,8 @@ def _resolve_icon_bundle_foreground_layers(
     bundle_dir = icon_json.parent
     excluded_bg_names: set[str] = set()
     resolved_layers: List[Tuple[Path, float, float, Tuple[float, float]]] = []
-    for group in groups:
+    total_groups = len(groups)
+    for group_idx, group in enumerate(groups):
         if not isinstance(group, dict):
             continue
         group_hidden = group.get("hidden") is True
@@ -908,6 +917,25 @@ def _resolve_icon_bundle_foreground_layers(
         layers = group.get("layers")
         if not isinstance(layers, list):
             continue
+        # Match core/icon/src/artwork.rs faber_icon_bg_group_v1: final plain opaque unpositioned single-layer group.
+        if (
+            total_groups > 1
+            and group_idx == total_groups - 1
+            and len(layers) == 1
+            and isinstance(layers[0], dict)
+            and not group_hidden
+            and layers[0].get("hidden") is not True
+            and layers[0].get("position") is None
+            and not layers[0].get("glass")
+            and not group.get("specular")
+            and isinstance(layers[0].get("image-name"), str)
+            and layers[0]["image-name"].strip()
+        ):
+            raw_bg_op = layers[0].get("opacity", 1.0)
+            bg_op = float(raw_bg_op) if isinstance(raw_bg_op, (int, float)) else 1.0
+            if bg_op >= 0.999:
+                excluded_bg_names.add(Path(layers[0]["image-name"]).name.lower())
+                continue
         for layer in layers:
             if not isinstance(layer, dict):
                 continue
@@ -949,7 +977,7 @@ def _resolve_icon_bundle_foreground_layers(
                     raw_opacity = layer.get("opacity", 1.0)
                     opacity = float(raw_opacity) if isinstance(raw_opacity, (int, float)) else 1.0
                     opacity = max(0.0, min(1.0, opacity))
-                    if opacity > 0.0:
+                    if opacity > 0.0 and scale > 0.0:
                         resolved_layers.append((candidate, scale, opacity, (tx, ty)))
                     else:
                         excluded_bg_names.add(Path(image_name).name.lower())
@@ -1025,6 +1053,8 @@ def _composite_icon_layer(
     opacity: float,
     translation: Tuple[float, float],
 ) -> None:
+    if scale <= 0.0 or opacity <= 0.0:
+        return
     cw, ch = canvas.size
     img = layer_img.convert("RGBA")
     if img.size != (cw, ch):

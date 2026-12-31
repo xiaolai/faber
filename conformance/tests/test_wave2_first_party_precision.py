@@ -55,6 +55,8 @@ def test_asset_gate_composites_multilayer_icon_bundle(tmp_path: Path) -> None:
     report = asset_gate.audit_assets(bundle)
     assert report["exitCode"] == 0, report
     assert all(c["status"] == "PASS" for c in report["checks"])
+    for chk in report["checks"]:
+        assert 0.77 <= chk["metric"] <= 0.79, chk
 
     # A single tiny foreground layer MUST still fail.
     bad = tmp_path / "Tiny.icon"
@@ -108,8 +110,25 @@ def test_asset_gate_appiconset_ios_full_bleed_and_legacy_mac_sizes(tmp_path: Pat
 
     mac_report = asset_gate.audit_assets(tmp_path, platform="macos")
     assert mac_report["exitCode"] == 1
+    assert sorted(Path(c["path"]).name for c in mac_report["checks"]) == [
+        "icon_128x128.png", "icon_16x16.png", "icon_32x32.png", "icon_bad_128.png",
+    ]
     failed_paths = [Path(c["path"]).name for c in mac_report["checks"] if c["status"] == "FAIL"]
     assert failed_paths == ["icon_bad_128.png"]
+
+    # Unreferenced leftover PNG inside a valid mac-only Contents.json must NOT satisfy iOS.
+    leftover_root = tmp_path / "mac_only"
+    leftover_set = leftover_root / "App" / "Assets.xcassets" / "AppIcon.appiconset"
+    leftover_set.mkdir(parents=True)
+    Image.new("RGBA", (1024, 1024), (20, 80, 180, 255)).save(leftover_set / "leftover_ios.png", "PNG")
+    _save_rect_png(leftover_set / "icon_128x128.png", (11, 11, 117, 117), size=128)
+    (leftover_set / "Contents.json").write_text(
+        json.dumps({"images": [{"filename": "icon_128x128.png", "idiom": "mac", "scale": "1x", "size": "128x128"}]}),
+        encoding="utf-8",
+    )
+    leftover_ios = asset_gate.audit_assets(leftover_root, platform="ios")
+    assert leftover_ios["exitCode"] == 1
+    assert any(c["id"] == "IOS-ASSETS-MISSING" for c in leftover_ios["checks"])
 
     all_report = asset_gate.audit_assets(tmp_path)
     assert all_report["exitCode"] == 1
@@ -135,6 +154,25 @@ def test_asset_gate_zero_opacity_and_single_layer_translation(tmp_path: Path) ->
     shifted_report = asset_gate.audit_assets(shifted_bundle, platform="macos")
     assert shifted_report["exitCode"] == 1, shifted_report
     assert shifted_report["checks"][0]["metric"] < 0.72
+
+    # Zero-scale opaque accent must be skipped, and final plain opaque unnamed Plate group is a background plate.
+    zero_scale = tmp_path / "ZeroScale.icon"
+    _save_rect_png(zero_scale / "Assets" / "fg.png", (112, 112, 912, 912))
+    Image.new("RGBA", (1024, 1024), (255, 0, 0, 255)).save(zero_scale / "Assets" / "zero.png", "PNG")
+    Image.new("RGBA", (1024, 1024), (10, 20, 30, 255)).save(zero_scale / "Assets" / "plate.png", "PNG")
+    (zero_scale / "icon.json").write_text(
+        json.dumps({
+            "groups": [
+                {"name": "Accent", "layers": [{"image-name": "zero.png", "position": {"scale": 0}}]},
+                {"name": "Subject", "layers": [{"image-name": "fg.png"}]},
+                {"name": "Plate", "layers": [{"image-name": "plate.png"}]},
+            ]
+        }),
+        encoding="utf-8",
+    )
+    zs_report = asset_gate.audit_assets(zero_scale, platform="macos")
+    assert zs_report["exitCode"] == 0, zs_report
+    assert 0.77 <= zs_report["checks"][0]["metric"] <= 0.79, zs_report
 
 
 def test_common_placeholder_and_theme_color_kt() -> None:
@@ -355,6 +393,16 @@ def test_rust_gtk_css_font_size_dark_pair_and_invalid_alpha() -> None:
     assert any("rgba(12, 12, 12, 0.5)" in f.snippet for f in univ_f)
     assert any("invalid alpha" in f.message.lower() and f.severity == "error" for f in univ_f)
 
+    # Dark-paired custom properties must NEVER suppress reserved fake traffic-light chrome colors.
+    chrome_css = """
+:root { --dot-close: #ff5f56; --dot-min: #ffbd2e; --dot-max: #27c93f; }
+@media (prefers-color-scheme: dark) {
+  :root { --dot-close: #ff5f56; --dot-min: #ffbd2e; --dot-max: #27c93f; }
+}
+"""
+    chrome_univ = rust_ast.analyze_gtk_css(Path("chrome.css"), chrome_css, token_mode="universal")
+    assert len([f for f in chrome_univ if f.rule_id == "linux.chrome.no-fake-traffic-lights" and f.severity == "error"]) == 6
+
 
 def test_audit_token_mode_auto_strict_universal(tmp_path: Path) -> None:
     app_dir = tmp_path / "ext"
@@ -399,7 +447,7 @@ def test_audit_token_mode_auto_strict_universal(tmp_path: Path) -> None:
     # Default legacy token_mode stays strict
     sp_legacy = audit.run_unified_audit(target_path=app_dir, platform="windows", static=True, strict=True)
     assert sp_legacy["tokenMode"] == "strict"
-    assert all(f["severity"] == "error" for f in sp_legacy["findings"])
+    assert sp_legacy["findings"] and all(f["severity"] == "error" for f in sp_legacy["findings"])
 
     # Web spacing downgrades to info, while Web :focus border-color mutation stays error in universal mode.
     web_dir = tmp_path / "web"
@@ -443,4 +491,15 @@ def test_audit_token_mode_auto_strict_universal(tmp_path: Path) -> None:
     bg_res = audit.run_unified_audit(target_path=bg_dir, platform="macos", static=True, strict=True, token_mode="auto")
     assert bg_res["tokenMode"] == "universal"
     assert bg_res["exitCode"] == 0
-    assert all(f["severity"] == "info" for f in bg_res["findings"])
+    assert any(f["ruleId"] == "macos.color.semantic" and f["severity"] == "info" for f in bg_res["findings"])
+
+    # Swift RGB .background(Color(red:...)) downgrades to info while .foregroundStyle(Color(red:...)) stays warning.
+    rgb_dir = tmp_path / "swift_rgb_bg"
+    rgb_dir.mkdir()
+    (rgb_dir / "Pill.swift").write_text(
+        'import SwiftUI\nstruct Pill: View { var body: some View { Text("Hi").background(Color(red: 0.96, green: 0.24, blue: 0.24), in: Capsule()) } }\n',
+        encoding="utf-8",
+    )
+    rgb_bg_res = audit.run_unified_audit(target_path=rgb_dir, platform="macos", static=True, strict=True, token_mode="auto")
+    assert rgb_bg_res["exitCode"] == 0
+    assert any(f["ruleId"] == "macos.color.semantic" and f["severity"] == "info" for f in rgb_bg_res["findings"])

@@ -2860,10 +2860,11 @@ def analyze_swift_with_meta(
                 continue
             seen_hex_locs.add(key)
             contrast_note = _swift_rgb_contrast_note(m.group(1), m.group(2), m.group(3), m.group(4))
+            mod_note = _color_modifier_hint(code_no_strings, m.start())
             findings.append(
                 make_finding(
                     "TOK-002",
-                    f"Raw RGB color literal '{m.group(0)}'{contrast_note} forbidden; use semantic DS color tokens.",
+                    f"Raw RGB color literal '{m.group(0)}'{mod_note}{contrast_note} forbidden; use semantic DS color tokens.",
                     path=file_str,
                     line=line_no,
                     snippet=m.group(0),
