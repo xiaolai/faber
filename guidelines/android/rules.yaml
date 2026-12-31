@@ -113,6 +113,21 @@ rules:
     golden_snippet: "Modifier.padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()"
     legacy_aliases: []
 
+  - id: android.shell.native
+    tier: static
+    severity: error
+    confidence: measured
+    since: "34"
+    title: "Native Compose UI shell"
+    description: "Avoid embedding WebView via AndroidView in Compose screens without an explicit sidecar-webview waiver."
+    applies_when: "An AndroidView call constructs or wraps a WebView."
+    skip_when: "A // faber-allow: sidecar-webview comment documents an embedded preview pane."
+    official_citation: android-nav
+    native_fix: "Render UI with native Jetpack Compose components or move web content to a Custom Tab / documented sidecar pane."
+    threshold: "0 violations"
+    golden_snippet: "// faber-allow: sidecar-webview Embedded help page"
+    legacy_aliases: []
+
   - id: android.target.hit-area
     tier: runtime
     severity: error

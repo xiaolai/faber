@@ -2260,29 +2260,29 @@
     "sha256": "e701481ec39a50dde123884f92d14328619c9471797c5ab5a254831ee3fd2859"
   },
   "conformance/analyzers/common.py": {
-    "reason": "Scans HTML/Vue/Svelte <script> blocks in JS mode, caps JS/TS/JSX/TSX single/double-quoted string scans at newlines so prose apostrophes do not swallow comments, and adds allow_prev_line option to allow helpers (Wave C R2, #3620).",
+    "reason": "Makes Placeholder case-insensitive with asset URI/filename exclusion via has_placeholder_copy, adds TODO: string literal detection, and recognizes theme/Color(s).kt in is_token_definition_file (#4060).",
     "role": "adapter",
-    "sha256": "c4695dfe6e62ccd5c382feee5882ca72299dcf8a8fefcf60557c86ad8168a748"
+    "sha256": "c09a629a8e477c06cb07a194eb63464b475d576ba043b0e7f13aa56b046343c0"
   },
   "conformance/analyzers/csharp_ast.py": {
-    "reason": "Excludes dot-prefixed method call invocations (base./this.) from KeyDown handler declaration matching (Wave C R2, #3620).",
+    "reason": "Restricts windows.input.ime-composition away from non-text item-activation KeyDown subscriptions (#4060).",
     "role": "adapter",
-    "sha256": "4269938e98230e4a62e93d3dbff0b9d3a7cb588ce04ad5c978c0bd5be97374d4"
+    "sha256": "5b71404520f1e069d5eba8dafcc3daa67cc727e258706954c560d79b9749f906"
   },
   "conformance/analyzers/kotlin_ast.py": {
-    "reason": "Uses comment-only allow lines and handles expression-bodied @Composable fun ...Dock() = Row(...) { ... } in XPL-002 (Wave C R1, #3620).",
+    "reason": "Detects raw fontSize = <n>.sp, exempts Color.TRANSPARENT, masks @Preview bodies from placeholder checks, exempts dialog HorizontalDivider, and implements android.shell.native (#4060).",
     "role": "adapter",
-    "sha256": "fff2ced2c5f2b8a7041d25fb18aa050cfc16beb888ff1ae0e50053e47a221b29"
+    "sha256": "b190da2331ad95260cd93c96d44d41f84292d3ff96aebfe1602fa99646c27242"
   },
   "conformance/analyzers/rust_ast.py": {
-    "reason": "Anchors the PORT exclusion on segment boundaries so VIEWPORT_WIDTH is checked, and uses comment_only_lines() inside _mask_literals for color waiver checks (Wave C R2, #3620).",
+    "reason": "Detects literal CSS font-size px/pt, exempts dark-media paired CSS custom properties in universal token mode, reports invalid CSS rgba alpha > 1.0, and includes CSS property name context (#4060).",
     "role": "adapter",
-    "sha256": "0263b57479423a9cb0922a12b18a59fe3a69e71de5a5960e376491709f79f823"
+    "sha256": "cda45f79f82b48d42acaebf77b37f88f057762d8d1b7e6e82f130358a0cd776b"
   },
   "conformance/analyzers/swift_ast.py": {
-    "reason": "Adds SWIFT-STACKED-PRESENTATION and SWIFT-NESTED-BUTTON tier1 AST detectors with sibling-anchor and detached-modal/menu exemptions (#3664).",
+    "reason": "Unwraps sole-child NavigationStack modifier tail in SWIFT-SHEET-FRAME, detects Color/NSColor/UIColor(red:...) with contrast notes in TOK-002, exempts HStack split-pane Divider(), and skips String(localized:, comment:) placeholders (#4060).",
     "role": "adapter",
-    "sha256": "41fe75998b5300dd6f03bcbac4da05c212c6c3946c6bc91383b1284e8995f9f0"
+    "sha256": "b7ccc2d3399d9a2043e8b2daef7f16fcab7d9eb6a8fabb2813d413bcbdd58897"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2295,19 +2295,19 @@
     "sha256": "c1204c5a3079759565512ceed55038cb0fc9578266dde1fe8578eb0e18221267"
   },
   "conformance/analyzers/xaml_ast.py": {
-    "reason": "Applies trailing inline XAML waivers strictly to the current line, permits WebView2 only in secondary SplitView/NavigationView panes alongside real non-property native siblings (Wave C R2 delta, #3620).",
+    "reason": "Exempts MenuFlyoutSeparator in MenuFlyout/MenuBarItem and AppBarSeparator in CommandBar command lists, implements windows.layout.nested-scroll, and uses has_placeholder_copy (#4060).",
     "role": "adapter",
-    "sha256": "c8fc4bdb21a1b83bbc6beba48812f406a75452023a45f315d165beddde0e48b7"
+    "sha256": "89abe573777a5e1194cb1b084ed06b89b03e2eb57b055f2c5c2207d812ea73ab"
   },
   "conformance/asset_gate.py": {
-    "reason": "Excludes hidden group/layer image names from _first_png fallback and checks standalone opacity / fill-opacity without matching stroke-opacity (Wave C R1, #3620).",
+    "reason": "Composites all visible non-background .icon layers before optical_ink_ratio and respects Contents.json idiom/platform plus <=64px legacy macOS raster skip (#4060).",
     "role": "adapter",
-    "sha256": "71710d87ed5d481e56d6d7f73e57708a2d0514a40d9bd116c78a4690894f4511"
+    "sha256": "72f8d103b4708c2d29c64528de6fe5931b56898f31e48084b3073fe135085f4d"
   },
   "conformance/audit.py": {
-    "reason": "Registers SWIFT-STACKED-PRESENTATION and SWIFT-NESTED-BUTTON in WAIVABLE_INLINE_RULES alongside SWIFT-SHEET-FRAME (#3664).",
+    "reason": "Adds --token-mode auto|strict|universal (default strict for legacy compatibility) with universal-mode severity downgrades for spacing/frame literals and registers new Wave 2 inline waiver tags (#4060).",
     "role": "adapter",
-    "sha256": "d6d23067d3cf6a579a4d48198343fd88590bb14eaef6a2e470c27fea683f4b76"
+    "sha256": "52aba5e61b9662ab0d4c9dd6777cd09d074457a7bbfb4ab7e5ec0f20f5aea918"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

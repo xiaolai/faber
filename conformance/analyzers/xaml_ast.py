@@ -19,7 +19,7 @@ from .common import (
     HEX_COLOR_RE,
     is_token_definition_file,
     merge_token_prefixes,
-    PLACEHOLDER_PATTERNS,
+    has_placeholder_copy,
 )
 
 XAML_TOKEN_PREFIXES = (
@@ -260,9 +260,44 @@ def analyze_xaml(
                 )
             )
 
+    def _is_in_native_separator_scope(node: ET.Element, tag_name: str) -> bool:
+        parent = parent_map.get(node)
+        if parent is None:
+            return False
+        ptag = _local_tag(parent.tag)
+        if tag_name == "MenuFlyoutSeparator":
+            return ptag in {"MenuFlyout", "MenuBarItem"}
+        if tag_name == "AppBarSeparator":
+            return ptag in {"CommandBar.PrimaryCommands", "CommandBar.SecondaryCommands"}
+        return False
+
+    def _has_scroll_viewer_ancestor(node: ET.Element) -> bool:
+        cur = parent_map.get(node)
+        while cur is not None:
+            if _local_tag(cur.tag) == "ScrollViewer":
+                return True
+            cur = parent_map.get(cur)
+        return False
+
     for elem in root.iter():
         tag = _local_tag(elem.tag)
         elem_line, elem_byte_offset = elem_loc.get(id(elem), (1, 0))
+
+        # windows.layout.nested-scroll: ListView/GridView/ListBox inside ScrollViewer breaks virtualization
+        if tag in {"ListView", "GridView", "ListBox"} and _has_scroll_viewer_ancestor(elem):
+            if not (
+                _has_xaml_allow(elem_line, "nested-scroll")
+                or _has_xaml_allow(elem_line, "windows.layout.nested-scroll")
+            ):
+                findings.append(
+                    make_finding(
+                        "windows.layout.nested-scroll",
+                        f"<{tag}> nested inside <ScrollViewer> disables UI virtualization; remove the outer ScrollViewer or use {tag}.Header/Footer.",
+                        path=file_str,
+                        line=elem_line,
+                        snippet=f"<{tag}>",
+                    )
+                )
 
         # TOK-002: Raw <Color>#RRGGBB</Color> outside generated token dictionaries
         color, separator = evaluate("xaml-tag", quote(tag), bool(HEX_COLOR_RE.search((elem.text or "").strip())),
@@ -278,8 +313,8 @@ def analyze_xaml(
                 )
             )
 
-        # TOK-003: Stray hairline separators
-        if separator:
+        # TOK-003: Stray hairline separators (exempt native menu/command-bar scopes)
+        if separator and not _is_in_native_separator_scope(elem, tag):
             findings.append(
                 make_finding(
                     "TOK-003",
@@ -307,7 +342,7 @@ def analyze_xaml(
                 bool(attr_val.strip()), "AutomationProperties" in attr_key,
                 (_is_raw_numeric_thickness(attr_val, token_prefixes) and not is_declared_tok) or is_tok_arith,
                 attr_val.strip() in {"None", "True"}, "trafficlight" in attr_val.lower().replace("_", "").replace("-", ""),
-                exempt_tok002 or is_declared_tok, any(pat.search(attr_val) for pat in PLACEHOLDER_PATTERNS),
+                exempt_tok002 or is_declared_tok, has_placeholder_copy(attr_val),
             )
             icon, text, accessible, numeric, frameless, traffic_name, placeholder = facts
             has_icon |= icon

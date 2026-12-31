@@ -49,6 +49,21 @@ rules:
     golden_snippet: "faber-allow: semantic-separator Separate account actions from deletion"
     legacy_aliases: []
 
+  - id: windows.layout.nested-scroll
+    tier: static
+    severity: error
+    confidence: measured
+    since: "10.0.22000"
+    title: "No nested scrollable list"
+    description: "Do not nest ListView, GridView, or ListBox inside a ScrollViewer; doing so breaks UI virtualization."
+    applies_when: "A ListView, GridView, or ListBox element has a ScrollViewer ancestor."
+    skip_when: "A faber-allow: nested-scroll annotation documents why virtualization is intentionally disabled."
+    official_citation: win-layout
+    native_fix: "Remove the outer ScrollViewer and move header or footer content into ListView.Header or ListView.Footer."
+    threshold: "0 violations"
+    golden_snippet: "<ListView><ListView.Header>...</ListView.Header></ListView>"
+    legacy_aliases: []
+
   - id: windows.a11y.icon-button-name
     tier: static
     severity: error

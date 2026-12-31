@@ -6,7 +6,7 @@
   "platforms": {
     "android": {
       "stackLockSHA256": "0e29712db128bbddf607093b47dea9c84c34b0b325f3ac8334edc057ca3fbffd",
-      "rulesSHA256": "d6213b6f1b207c35c7047ef08270730b72170420b427039438b999ca9f05aa34",
+      "rulesSHA256": "6b0fd5cec3f225f155a97170f17e0f3147f964f6de0b3ceab3b44578e49fe710",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
@@ -42,7 +42,7 @@
     },
     "windows": {
       "stackLockSHA256": "e6957125c0459551b4e6343a459bf8db4ca152798ffd7c1226ca8fcf407f8929",
-      "rulesSHA256": "d87d4cc75c32610270097f3b45962171b790fec186b6862d6a6c6a94ed21fb4f",
+      "rulesSHA256": "5b9edbf0f9c68166e99f2af43435ef2251258c5dbcf68b20789adf6a0ce608db",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     }

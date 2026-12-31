@@ -148,7 +148,8 @@ WAIVABLE_INLINE_RULES: frozenset[str] = frozenset({
     "ios.layout.tokens", "ios.layout.semantic-separator",
     "android.layout.tokens", "android.layout.semantic-separator",
     "harmony.layout.tokens", "harmony.layout.semantic-separator",
-    "windows.layout.tokens", "windows.layout.semantic-separator",
+    "windows.layout.tokens", "windows.layout.semantic-separator", "windows.layout.nested-scroll",
+    "android.shell.native", "nested-scroll",
     "linux.layout.tokens", "linux.layout.semantic-separator", "linux.adw.window",
     "linux.shell.no-root-webview", "linux.css.button-min-height", "linux.font.system-cjk-safe",
     "linux.style.no-prefer-dark", "linux.list.no-tree-view", "linux.actions.single-suggested",
@@ -477,6 +478,157 @@ def _build_suppression_budget(
     }
 
 
+_UNIVERSAL_LAYOUT_TOKEN_RULES: frozenset[str] = frozenset({
+    "TOK-001",
+    "macos.layout.tokens",
+    "ios.layout.tokens",
+    "windows.layout.tokens",
+    "android.layout.tokens",
+    "harmony.layout.tokens",
+    "linux.layout.tokens",
+})
+_UNIVERSAL_COLOR_TOKEN_RULES: frozenset[str] = frozenset({
+    "TOK-002",
+    "macos.color.semantic",
+    "ios.color.semantic",
+    "windows.color.semantic",
+    "android.color.semantic",
+    "harmony.color.semantic",
+    "linux.tokens.named-colors",
+    "web.color.semantic",
+})
+_TYPOGRAPHY_TOKEN_RE = re.compile(
+    r"(?:\bfontSize\b|\bfont-size\b|\.font\s*\(|\.system\s*\(\s*size:|\bFontSize\b|\btextSize\b|\blineHeight\b|\bline-height\b)",
+    re.IGNORECASE,
+)
+_COLOR_HEX_RE = re.compile(r"#([0-9a-fA-F]{3,8})\b")
+_COLOR_0X_RE = re.compile(r"\b0x([0-9a-fA-F]{6,8})\b")
+_COLOR_SWIFT_RGB_RE = re.compile(
+    r"red\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
+    r"green\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
+    r"blue\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)"
+)
+_COLOR_CSS_RGB_RE = re.compile(
+    r"\brgba?\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)"
+)
+_FOREGROUND_COLOR_HINT_RE = re.compile(
+    r"(?:\bForeground\b|\bcolor\s*[:=]|\bin CSS '(?:color|fill|stroke|outline-color|border-color)'|\bforegroundStyle\b|\btint\b|\bstroke\b|\bColor\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?red\s*:)",
+    re.IGNORECASE,
+)
+
+
+def _srgb_lum(r: float, g: float, b: float) -> float:
+    def _lin(c: float) -> float:
+        c = max(0.0, min(1.0, c))
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def _parse_rgb_unit(raw: str) -> float:
+    raw = raw.strip()
+    if "/" in raw:
+        num, den = raw.split("/", 1)
+        return float(num.strip()) / float(den.strip())
+    return float(raw)
+
+
+def _extract_raw_rgb_unit(text: str) -> Optional[tuple[float, float, float]]:
+    m_swift = _COLOR_SWIFT_RGB_RE.search(text)
+    if m_swift:
+        try:
+            return tuple(_parse_rgb_unit(m_swift.group(i)) for i in (1, 2, 3))  # type: ignore[return-value]
+        except (ValueError, ZeroDivisionError):
+            return None
+    m_css = _COLOR_CSS_RGB_RE.search(text)
+    if m_css:
+        return (float(m_css.group(1)) / 255.0, float(m_css.group(2)) / 255.0, float(m_css.group(3)) / 255.0)
+    m_0x = _COLOR_0X_RE.search(text)
+    if m_0x:
+        h = m_0x.group(1)
+        if len(h) == 8:
+            h = h[2:]
+        return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+    m_hex = _COLOR_HEX_RE.search(text)
+    if m_hex:
+        h = m_hex.group(1)
+        if len(h) in (3, 4):
+            r, g, b = h[0] * 2, h[1] * 2, h[2] * 2
+        elif len(h) in (6, 8):
+            r, g, b = h[0:2], h[2:4], h[4:6]
+        else:
+            return None
+        return (int(r, 16) / 255.0, int(g, 16) / 255.0, int(b, 16) / 255.0)
+    return None
+
+
+def _is_low_contrast_raw_color(snippet: str, message: str) -> bool:
+    combined = f"{snippet} {message}"
+    rgb = _extract_raw_rgb_unit(combined)
+    if rgb is None:
+        return False
+    lum = _srgb_lum(*rgb)
+    dark_lum = _srgb_lum(0x1C / 255.0, 0x1C / 255.0, 0x1E / 255.0)
+    c_light = 1.05 / (lum + 0.05)
+    c_dark = (max(lum, dark_lum) + 0.05) / (min(lum, dark_lum) + 0.05)
+    # Flag muddy mid-tones that cannot reach AAA (7:1) on either light or dark surfaces.
+    return max(c_light, c_dark) < 7.0
+
+
+def _has_generated_ds_tokens(root: Path, files: Sequence[Path]) -> bool:
+    for fpath in files:
+        if "Generated" in fpath.parts and re.search(r"(?:DS|Token|Color|Theme)", fpath.stem, re.IGNORECASE):
+            return True
+    gen_dir = root / "Generated"
+    if gen_dir.is_dir():
+        for cand in gen_dir.rglob("*"):
+            if cand.is_file() and re.search(r"(?:DS|Token|Color|Theme)", cand.stem, re.IGNORECASE):
+                return True
+    return False
+
+
+def _resolve_effective_token_mode(
+    token_mode: str,
+    faber_cfg: Dict[str, Any],
+    platform: str,
+    root: Path,
+    files: Sequence[Path],
+) -> str:
+    mode = (token_mode or "strict").strip().lower()
+    if mode not in ("auto", "strict", "universal"):
+        raise ValueError(f"Unknown token_mode: {token_mode}")
+    if mode in ("strict", "universal"):
+        return mode
+    has_cfg_tokens = bool(faber_cfg.get("token_files")) or bool(resolve_token_prefixes(faber_cfg, platform))
+    if has_cfg_tokens or _has_generated_ds_tokens(root, files):
+        return "strict"
+    return "universal"
+
+
+def _apply_universal_token_policy(enriched: Dict[str, Any]) -> None:
+    rid = str(enriched.get("ruleId") or "")
+    snippet = str(enriched.get("snippet") or "")
+    message = str(enriched.get("message") or "")
+    if rid in _UNIVERSAL_LAYOUT_TOKEN_RULES:
+        if _TYPOGRAPHY_TOKEN_RE.search(snippet) or _TYPOGRAPHY_TOKEN_RE.search(message):
+            if enriched.get("severity") == "error":
+                enriched["severity"] = "warning"
+        else:
+            enriched["severity"] = "info"
+    elif rid in _UNIVERSAL_COLOR_TOKEN_RULES:
+        low_msg = message.lower()
+        if "invalid alpha" in low_msg or "focus/border ring" in low_msg or "traffic light" in low_msg:
+            return
+        if _is_low_contrast_raw_color(snippet, message) and (
+            _FOREGROUND_COLOR_HINT_RE.search(snippet)
+            or _FOREGROUND_COLOR_HINT_RE.search(message)
+        ):
+            if enriched.get("severity") == "error":
+                enriched["severity"] = "warning"
+        else:
+            enriched["severity"] = "info"
+
+
 def run_unified_audit(
     *,
     target_path: Optional[Path] = None,
@@ -488,6 +640,7 @@ def run_unified_audit(
     live: bool = False,
     rubric: bool = False,
     strict: bool = True,
+    token_mode: str = "strict",
     include_inferred: bool = False,
     changed_only: bool = False,
     git_ref: str = "HEAD",
@@ -541,6 +694,7 @@ def run_unified_audit(
     critique_result: Optional[Dict[str, Any]] = None
     faber_cfg: Dict[str, Any] = {}
     cfg_max_suppressions: Optional[int] = None
+    effective_token_mode = token_mode if token_mode in ("strict", "universal") else "strict"
     if target_path is not None:
         cfg_root = target_path.resolve()
         cfg_root = cfg_root if cfg_root.is_dir() else cfg_root.parent
@@ -661,6 +815,7 @@ def run_unified_audit(
             cfg_max_suppressions = faber_cfg.get("max_suppressions")
         extra_token_files = faber_cfg["token_files"]
         extra_token_prefixes = resolve_token_prefixes(faber_cfg, platform)
+        effective_token_mode = _resolve_effective_token_mode(token_mode, faber_cfg, platform, root, files)
         inline = {}
         files_scanned = 0
         swift_module_views: Dict[str, str] = {}
@@ -697,7 +852,13 @@ def run_unified_audit(
                     module_views=swift_module_views,
                 )
             elif platform == "linux" and ext == ".css":
-                file_findings = analyze_gtk_css(fpath, src, extra_token_prefixes=extra_token_prefixes)
+                file_findings = analyze_gtk_css(
+                    fpath, src, extra_token_prefixes=extra_token_prefixes, token_mode=effective_token_mode
+                )
+            elif ext == ".rs":
+                file_findings = analyze_rust(
+                    fpath, src, extra_token_prefixes=extra_token_prefixes, token_mode=effective_token_mode
+                )
             else:
                 file_findings = EXTENSION_ANALYZERS[ext](
                     fpath, src, extra_token_prefixes=extra_token_prefixes
@@ -735,6 +896,8 @@ def run_unified_audit(
                 continue
             if sf.tier == "tier0":
                 provenance.add(enriched["ruleId"])
+            if effective_token_mode == "universal":
+                _apply_universal_token_policy(enriched)
             findings.append(enriched)
 
     # 2. Live pass
@@ -1082,6 +1245,7 @@ def run_unified_audit(
         "exitCode": exit_code,
         "platform": platform,
         "strict": strict,
+        "tokenMode": effective_token_mode,
         "modes": {"static": static, "live": live, "rubric": rubric},
         "coverageStatus": coverage_status,
         "unmeasuredTiers": unmeasured_tiers,
@@ -1145,6 +1309,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--live", action="store_true", help="Enable live geometry/contrast/tier2 checks")
     parser.add_argument("--rubric", action="store_true", help="Enable Tier 3 advisory rubric checks (exit 0)")
     parser.add_argument("--strict", action="store_true", help="Treat measured warnings as failures")
+    parser.add_argument(
+        "--token-mode",
+        choices=("auto", "strict", "universal"),
+        default="strict",
+        help="Token rule mode: strict (default, legacy), universal (downgrade spacing/frame literals to info), or auto (strict iff faber.yaml token config or Generated/ tokens exist)",
+    )
     parser.add_argument("--include-inferred", action="store_true", help="Include inferred findings (exit 0)")
     parser.add_argument("--changed-only", action="store_true", help="Scan only git-changed files")
     parser.add_argument("--git-ref", type=str, default="HEAD", help="Git ref for --changed-only")
@@ -1200,6 +1370,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             live=run_live,
             rubric=args.rubric,
             strict=args.strict,
+            token_mode=args.token_mode,
             include_inferred=args.include_inferred,
             changed_only=args.changed_only,
             git_ref=args.git_ref,

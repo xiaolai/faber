@@ -110,8 +110,138 @@ def _split_named_arg(arg: str) -> tuple[str | None, str]:
 
 _KT_NAMED_COLOR_RE = re.compile(
     r"\bColor\s*\(\s*0x[0-9a-fA-F]{6,8}[lLuU]?\s*\)"
-    r"|\bColor\.(?!Transparent\b|Unspecified\b|Companion\b)[A-Z][A-Za-z]+\b"
+    r"|\bColor\.(?!Transparent\b|TRANSPARENT\b|Unspecified\b|Companion\b)[A-Z][A-Za-z]+\b"
 )
+_KT_FONT_SIZE_SP_RE = re.compile(r"\bfontSize\s*=\s*(\d+(?:\.\d+)?)\s*\.sp\b")
+_KT_DIALOG_CALL_RE = re.compile(r"\b[A-Za-z0-9_]*Dialog\s*\(")
+_KT_PREVIEW_ANNOT_RE = re.compile(r"@Preview(?:\s*\([^)]*\))?")
+
+
+def _is_inside_kotlin_dialog(code: str, pos: int) -> bool:
+    """Return True if `pos` sits inside an enclosing Compose `*Dialog(...)` call or trailing/named lambda."""
+    stack: List[bool] = []
+    i = 0
+    n = pos
+    in_str: str | None = None
+    while i < n:
+        ch = code[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+            i += 1
+            continue
+        if ch == "(":
+            # Look backwards for callee identifier
+            j = i - 1
+            while j >= 0 and code[j].isspace():
+                j -= 1
+            k = j
+            while k >= 0 and (code[k].isalnum() or code[k] == "_"):
+                k -= 1
+            callee = code[k + 1 : j + 1]
+            stack.append(bool(callee.endswith("Dialog") and len(callee) >= len("Dialog")))
+        elif ch == ")":
+            if stack:
+                stack.pop()
+        elif ch == "{":
+            # Inherit dialog scope for trailing/named lambdas like `AlertDialog(text = { ... })`
+            j = i - 1
+            while j >= 0 and code[j].isspace():
+                j -= 1
+            if j >= 0 and code[j] == ")":
+                # Check if preceding `)` closed a `*Dialog(...)` call
+                depth = 1
+                m = j - 1
+                while m >= 0 and depth > 0:
+                    if code[m] == ")":
+                        depth += 1
+                    elif code[m] == "(":
+                        depth -= 1
+                    m -= 1
+                p_end = m
+                while p_end >= 0 and code[p_end].isspace():
+                    p_end -= 1
+                p_start = p_end
+                while p_start >= 0 and (code[p_start].isalnum() or code[p_start] == "_"):
+                    p_start -= 1
+                callee = code[p_start + 1 : p_end + 1]
+                stack.append(bool(callee.endswith("Dialog") and len(callee) >= len("Dialog")))
+            else:
+                stack.append(False)
+        elif ch == "}":
+            if stack:
+                stack.pop()
+        i += 1
+    return any(stack)
+
+
+def _mask_kotlin_preview_functions(code: str) -> str:
+    """Replace @Preview-annotated function bodies with spaces (preserving newlines) for placeholder scanning."""
+    out = list(code)
+    n = len(code)
+    for m in _KT_PREVIEW_ANNOT_RE.finditer(code):
+        fn_m = re.search(r"\bfun\s+[A-Za-z_][A-Za-z0-9_]*\s*\(", code[m.end() :])
+        if not fn_m:
+            continue
+        fn_abs = m.end() + fn_m.start()
+        between = code[m.end() : fn_abs]
+        # Only bridge annotations/modifiers between @Preview and fun
+        if re.search(r"[;{}]", between):
+            continue
+        open_p = m.end() + fn_m.end() - 1
+        close_p = _match_balanced_parens(code, open_p)
+        if close_p == -1:
+            continue
+        j = close_p + 1
+        while j < n and code[j].isspace():
+            j += 1
+        if j < n and code[j] == ":":
+            while j < n and code[j] not in "{=":
+                j += 1
+        if j < n and code[j] == "{":
+            _body, end_b = extract_brace_block(code, j)
+            for idx in range(j, min(n, end_b + 1)):
+                if out[idx] != "\n":
+                    out[idx] = " "
+        elif j < n and code[j] == "=":
+            k = j + 1
+            dp = db = dk = 0
+            while k < n:
+                ch = code[k]
+                if ch == "(":
+                    dp += 1
+                elif ch == ")":
+                    dp = max(0, dp - 1)
+                elif ch == "{":
+                    db += 1
+                elif ch == "}":
+                    if db > 0:
+                        db -= 1
+                        if db == 0 and dp == 0:
+                            k += 1
+                            break
+                    else:
+                        break
+                elif ch == "[":
+                    dk += 1
+                elif ch == "]":
+                    dk = max(0, dk - 1)
+                elif dp == 0 and db == 0 and dk == 0 and ch == "\n":
+                    rest = code[k + 1 :].lstrip()
+                    if not rest or rest.startswith(("@", "fun ", "private ", "internal ", "public ", "class ", "object ", "val ", "var ")):
+                        break
+                k += 1
+            for idx in range(j + 1, min(n, k)):
+                if out[idx] != "\n":
+                    out[idx] = " "
+    return "".join(out)
 
 
 def _extract_kt_constants(code: str) -> Dict[str, float]:
@@ -206,7 +336,23 @@ def analyze_kotlin(
                     )
                 )
 
-    # TOK-002: Raw hex Color(0xFF...) or named Color.* literals (excluding Transparent/Unspecified)
+    # TOK-001: Raw fontSize = <n>.sp outside MaterialTheme.typography / token definitions
+    if not is_token_definition_file(path, source):
+        for m in _KT_FONT_SIZE_SP_RE.finditer(code):
+            line_no = line_at_offset(code, m.start())
+            if has_allow_comment(raw_lines, line_no, "TOK-001", aliases=("android.layout.tokens", "raw-unit")):
+                continue
+            findings.append(
+                make_finding(
+                    "TOK-001",
+                    f"Raw fontSize literal '{m.group(0)}' bypasses MaterialTheme.typography / DSTokens.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # TOK-002: Raw hex Color(0xFF...) or named Color.* literals (excluding Transparent/TRANSPARENT/Unspecified)
     if not is_token_definition_file(path, source):
         for m in _KT_NAMED_COLOR_RE.finditer(code):
             findings.append(
@@ -219,9 +365,11 @@ def analyze_kotlin(
                 )
             )
 
-    # TOK-003: Stray HorizontalDivider / Divider
+    # TOK-003: Stray HorizontalDivider / Divider (exempt Material 3 dialog containers)
     for m in re.finditer(r"\b(?:HorizontalDivider|VerticalDivider|Divider)\s*\(", code):
         line_no = line_at_offset(code, m.start())
+        if _is_inside_kotlin_dialog(code, m.start()):
+            continue
         if evaluate("detector", True, has_allow_comment(raw_lines, line_no, "semantic-separator"), False, False):
             findings.append(
                 make_finding(
@@ -232,6 +380,33 @@ def analyze_kotlin(
                     snippet=m.group(0),
                 )
             )
+
+    # android.shell.native: AndroidView wrapping WebView without explicit waiver
+    for m in re.finditer(r"\bAndroidView\s*\(", code):
+        close_p = _match_balanced_parens(code, m.end() - 1)
+        if close_p == -1:
+            continue
+        call_span = code[m.start() : close_p + 1]
+        j = close_p + 1
+        while j < len(code) and code[j].isspace():
+            j += 1
+        if j < len(code) and code[j] == "{":
+            lam_body, _ = extract_brace_block(code, j)
+            call_span = f"{call_span} {{{lam_body}}}"
+        if not re.search(r"\bWebView\b", call_span):
+            continue
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "sidecar-webview", aliases=("android.shell.native",)):
+            continue
+        findings.append(
+            make_finding(
+                "android.shell.native",
+                "AndroidView embeds WebView inside a Compose screen without '// faber-allow: sidecar-webview'.",
+                path=file_str,
+                line=line_no,
+                snippet=call_span.splitlines()[0][:100],
+            )
+        )
 
     # TOK-004: IconButton with Icon(..., contentDescription = null) (balanced paren extraction)
     for m in re.finditer(r"\bIconButton\s*\(", code):
@@ -331,9 +506,9 @@ def analyze_kotlin(
                 )
             )
 
-    # OPT-003: Placeholders (skip unit test files)
+    # OPT-003: Placeholders (skip unit test files and @Preview functions)
     if not is_test_file(path):
-        for line_no, lit in find_placeholders(code):
+        for line_no, lit in find_placeholders(_mask_kotlin_preview_functions(code)):
             findings.append(
                 make_finding(
                     "OPT-003",

@@ -752,33 +752,120 @@ def _report(root: Path, infra: bool, checks: List[Dict[str, Any]]) -> Dict[str, 
     }
 
 
+def _load_appiconset_entries(appiconset_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
+    """Map lowercase PNG filenames in an .appiconset to their Contents.json image entries."""
+    contents = appiconset_dir / "Contents.json"
+    if not contents.is_file():
+        return {}
+    try:
+        payload = json.loads(contents.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    images = payload.get("images") if isinstance(payload, dict) else None
+    if not isinstance(images, list):
+        return {}
+    by_name: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in images:
+        if not isinstance(entry, dict):
+            continue
+        fname = entry.get("filename")
+        if isinstance(fname, str) and fname.strip():
+            by_name.setdefault(Path(fname).name.lower(), []).append(entry)
+    return by_name
+
+
+def _is_mac_only_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
+    if not entries:
+        return False
+    for entry in entries:
+        plat = str(entry.get("platform") or "").strip().lower()
+        idiom = str(entry.get("idiom") or "").strip().lower()
+        if plat == "macos" or (not plat and idiom == "mac"):
+            continue
+        return False
+    return True
+
+
+def _is_ios_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
+    for entry in entries:
+        plat = str(entry.get("platform") or "").strip().lower()
+        idiom = str(entry.get("idiom") or "").strip().lower()
+        if plat == "ios" or (not plat and idiom in {"iphone", "ipad", "ios-marketing", "universal"}):
+            return True
+    return False
+
+
+def _is_ios_only_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
+    if not entries:
+        return False
+    for entry in entries:
+        plat = str(entry.get("platform") or "").strip().lower()
+        idiom = str(entry.get("idiom") or "").strip().lower()
+        if plat == "ios" or (not plat and idiom in {"iphone", "ipad", "ios-marketing"}):
+            continue
+        return False
+    return True
+
+
+def _is_full_bleed_opaque(image: "Image.Image") -> bool:
+    a_min, _a_max = image.getchannel("A").getextrema()
+    return a_min == 255
+
+
 def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platform: str, check_id: str) -> None:
+    appiconset_cache: Dict[Path, Dict[str, List[Dict[str, Any]]]] = {}
     for path in paths:
         if path.name == "icon.json":
             _audit_icon_bundle(path, checks, platform, check_id)
             continue
         if path.suffix.lower() != ".png":
             continue
+        if "bezel" in path.name.lower() and "rim" in path.name.lower():
+            _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=path, ok=False, detail="Bezel rim artwork is baked into the icon.")
+        entries: List[Dict[str, Any]] = []
+        in_appiconset = path.parent.suffix.lower() == ".appiconset"
+        if in_appiconset:
+            if path.parent not in appiconset_cache:
+                appiconset_cache[path.parent] = _load_appiconset_entries(path.parent)
+            entries = appiconset_cache[path.parent].get(path.name.lower(), [])
+            if platform == "ios" and _is_mac_only_appiconset_entries(entries):
+                continue
+            if platform == "macos" and _is_ios_only_appiconset_entries(entries):
+                continue
         image = _open_rgba(path)
         ratio = optical_ink_ratio(image)
+        if in_appiconset and platform == "ios" and image.size == (1024, 1024) and _is_full_bleed_opaque(image):
+            if not entries or _is_ios_appiconset_entries(entries):
+                _check(
+                    checks, check_id=check_id, platform=platform, path=path,
+                    ok=True, metric=ratio,
+                    detail=f"iOS 1024x1024 full-bleed opaque icon ({ratio:.3f}); OS applies squircle mask",
+                )
+                continue
+        if in_appiconset and max(image.size) <= 64 and (not entries or _is_mac_only_appiconset_entries(entries)):
+            _check(
+                checks, check_id=check_id, platform=platform, path=path,
+                ok=True, metric=ratio,
+                detail=f"legacy macOS raster {image.size[0]}x{image.size[1]} skipped from 1024px optical ink band",
+            )
+            continue
         _check(
             checks, check_id=check_id, platform=platform, path=path,
             ok=_ink_ok(ratio), metric=ratio,
             detail=f"optical ink {ratio:.3f} {'is inside' if _ink_ok(ratio) else 'is outside'} 0.72...0.86",
         )
-        if "bezel" in path.name.lower() and "rim" in path.name.lower():
-            _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=path, ok=False, detail="Bezel rim artwork is baked into the icon.")
 
 
-def _resolve_icon_bundle_foreground(
+def _resolve_icon_bundle_foreground_layers(
     icon_json: Path,
     groups: List[Any],
     *,
     warnings: Optional[List[str]] = None,
-) -> Tuple[Optional[Path], float]:
-    """Resolve the frontmost visible non-background foreground asset and optional position.scale from icon.json."""
+) -> Tuple[List[Tuple[Path, float, float, Tuple[float, float]]], set[str]]:
+    """Collect visible non-background, non-bezel layers in front-to-back icon.json order."""
     bundle_dir = icon_json.parent
     excluded_bg_names: set[str] = set()
+    resolved_layers: List[Tuple[Path, float, float, Tuple[float, float]]] = []
     for group in groups:
         if not isinstance(group, dict):
             continue
@@ -808,22 +895,45 @@ def _resolve_icon_bundle_foreground(
             for candidate in (bundle_dir / "Assets" / image_name, bundle_dir / image_name):
                 if candidate.is_file():
                     scale = 1.0
+                    tx = 0.0
+                    ty = 0.0
                     pos = layer.get("position")
                     if isinstance(pos, dict):
                         if isinstance(pos.get("scale"), (int, float)):
                             scale = float(pos["scale"])
                         trans = pos.get("translation-in-points") or pos.get("translation")
                         if (
-                            warnings is not None
-                            and isinstance(trans, (list, tuple))
+                            isinstance(trans, (list, tuple))
                             and len(trans) >= 2
-                            and any(isinstance(v, (int, float)) and abs(float(v)) > 0.0 for v in trans[:2])
+                            and all(isinstance(v, (int, float)) for v in trans[:2])
                         ):
-                            warnings.append(
-                                f"foreground layer '{image_name}' has non-zero translation {list(trans[:2])}"
-                            )
-                    return candidate, scale
-    return _first_png(bundle_dir, excluded_names=excluded_bg_names), 1.0
+                            tx = float(trans[0])
+                            ty = float(trans[1])
+                            if warnings is not None and (abs(tx) > 0.0 or abs(ty) > 0.0):
+                                warnings.append(
+                                    f"foreground layer '{image_name}' has non-zero translation {[tx, ty]}"
+                                )
+                    raw_opacity = layer.get("opacity", 1.0)
+                    opacity = float(raw_opacity) if isinstance(raw_opacity, (int, float)) else 1.0
+                    opacity = max(0.0, min(1.0, opacity))
+                    if opacity > 0.0:
+                        resolved_layers.append((candidate, scale, opacity, (tx, ty)))
+                    break
+    return resolved_layers, excluded_bg_names
+
+
+def _resolve_icon_bundle_foreground(
+    icon_json: Path,
+    groups: List[Any],
+    *,
+    warnings: Optional[List[str]] = None,
+) -> Tuple[Optional[Path], float]:
+    """Resolve the frontmost visible non-background foreground asset and optional position.scale from icon.json."""
+    layers, excluded_bg_names = _resolve_icon_bundle_foreground_layers(icon_json, groups, warnings=warnings)
+    if layers:
+        first_path, first_scale, _opacity, _trans = layers[0]
+        return first_path, first_scale
+    return _first_png(icon_json.parent, excluded_names=excluded_bg_names), 1.0
 
 
 def _rasterize_svg_to_rgba(svg_path: Path, size: int = 1024):
@@ -872,6 +982,39 @@ def _rasterize_svg_to_rgba(svg_path: Path, size: int = 1024):
     raise OSError("No alpha-preserving SVG rasterizer available (install rsvg-convert or run on macOS with swift)")
 
 
+def _composite_icon_layer(
+    canvas: "Image.Image",
+    layer_img: "Image.Image",
+    *,
+    scale: float,
+    opacity: float,
+    translation: Tuple[float, float],
+) -> None:
+    cw, ch = canvas.size
+    img = layer_img.convert("RGBA")
+    if img.size != (cw, ch):
+        img = img.resize((cw, ch), _resample_box())
+    if opacity < 1.0:
+        alpha = img.getchannel("A").point(lambda a: int(round(a * opacity)))
+        img.putalpha(alpha)
+    if scale != 1.0 and scale > 0.0:
+        nw = max(1, int(round(cw * scale)))
+        nh = max(1, int(round(ch * scale)))
+        scaled = img.resize((nw, nh), _resample_box())
+        placed = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        ox = int(round((cw - nw) / 2.0 + translation[0] * (cw / 1024.0)))
+        oy = int(round((ch - nh) / 2.0 + translation[1] * (ch / 1024.0)))
+        placed.alpha_composite(scaled, dest=(ox, oy)) if (0 <= ox < cw and 0 <= oy < ch and ox + nw <= cw and oy + nh <= ch) else placed.paste(scaled, (ox, oy))
+        img = placed
+    elif translation != (0.0, 0.0):
+        ox = int(round(translation[0] * (cw / 1024.0)))
+        oy = int(round(translation[1] * (ch / 1024.0)))
+        shifted = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        shifted.paste(img, (ox, oy))
+        img = shifted
+    canvas.alpha_composite(img)
+
+
 def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: str, check_id: str) -> None:
     try:
         payload = json.loads(icon_json.read_text(encoding="utf-8"))
@@ -886,21 +1029,43 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     if "bezel" in names or "titanium bezel" in names:
         _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=icon_json, ok=False, detail="icon.json contains a bezel group.")
     layer_warnings: List[str] = []
-    foreground, scale = _resolve_icon_bundle_foreground(icon_json, groups, warnings=layer_warnings)
-    if foreground is None:
-        _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no visible foreground PNG.")
-        return
-    try:
-        img = _rasterize_svg_to_rgba(foreground) if foreground.suffix.lower() == ".svg" else _open_rgba(foreground)
-    except OSError as error:
-        _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
-        return
-    ratio = evaluate("asset-scale", optical_ink_ratio(img), scale)
+    layers, excluded_bg_names = _resolve_icon_bundle_foreground_layers(icon_json, groups, warnings=layer_warnings)
+    if not layers:
+        fallback = _first_png(icon_json.parent, excluded_names=excluded_bg_names)
+        if fallback is None:
+            _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no visible foreground PNG.")
+            return
+        layers = [(fallback, 1.0, 1.0, (0.0, 0.0))]
+    if len(layers) == 1:
+        foreground, scale, opacity, _trans = layers[0]
+        try:
+            img = _rasterize_svg_to_rgba(foreground) if foreground.suffix.lower() == ".svg" else _open_rgba(foreground)
+        except OSError as error:
+            _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
+            return
+        if opacity < 1.0:
+            img.putalpha(img.getchannel("A").point(lambda a: int(round(a * opacity))))
+        ratio = evaluate("asset-scale", optical_ink_ratio(img), scale)
+        report_path = foreground
+        layer_note = ""
+    else:
+        composite = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+        # icon.json orders groups/layers front-to-back; composite bottom-to-top.
+        for layer_path, scale, opacity, translation in reversed(layers):
+            try:
+                img = _rasterize_svg_to_rgba(layer_path) if layer_path.suffix.lower() == ".svg" else _open_rgba(layer_path)
+            except OSError as error:
+                _check(checks, check_id=check_id, platform=platform, path=layer_path, ok=False, detail=f"foreground asset is unreadable: {error}")
+                return
+            _composite_icon_layer(composite, img, scale=scale, opacity=opacity, translation=translation)
+        ratio = optical_ink_ratio(composite)
+        report_path = icon_json
+        layer_note = f" (composited {len(layers)} visible foreground layers)"
     warn_suffix = f"; note: {'; '.join(layer_warnings)}" if layer_warnings else ""
     _check(
-        checks, check_id=check_id, platform=platform, path=foreground,
+        checks, check_id=check_id, platform=platform, path=report_path,
         ok=_ink_ok(ratio), metric=ratio,
-        detail=f"optical ink {ratio:.3f} {'is inside' if _ink_ok(ratio) else 'is outside'} 0.72...0.86{warn_suffix}",
+        detail=f"optical ink {ratio:.3f} {'is inside' if _ink_ok(ratio) else 'is outside'} 0.72...0.86{layer_note}{warn_suffix}",
     )
 
 

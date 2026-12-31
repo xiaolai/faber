@@ -29,7 +29,7 @@ from .common import (
     is_token_definition_file,
     line_at_offset,
     merge_token_prefixes,
-    PLACEHOLDER_PATTERNS,
+    has_placeholder_copy,
     SANITIZER_AFTER_RE,
     SANITIZER_CALL_BEFORE_RE,
     split_top_level_args,
@@ -1877,11 +1877,117 @@ def _root_has_height_frame(body: str) -> bool:
     return bool(_SWIFT_HEIGHT_FRAME_RE.search(direct_frames) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(direct_frames))
 
 
+def _is_split_pane_divider(code: str, pos: int, brace_spans: Optional[List[Tuple[int, int]]] = None) -> bool:
+    """Return True for a full-height vertical Divider() inside an HStack split-pane layout."""
+    after = code[pos : min(len(code), pos + 80)]
+    has_ignores_safe_area = bool(re.match(r"Divider\s*\(\s*\)\s*\.ignoresSafeArea\b", after))
+    pairs = _enclosing_brace_span_pairs(code, pos, brace_spans=brace_spans)
+    if not pairs:
+        return False
+    open_idx, _ = pairs[0]
+    hdr_start = open_idx
+    while hdr_start > 0 and code[hdr_start - 1] not in "{};":
+        hdr_start -= 1
+    best_header = code[hdr_start:open_idx]
+    if not re.search(r"\bHStack\b(?:\s*\([^)]*\))?\s*$", best_header.strip()):
+        return False
+    return has_ignores_safe_area or bool(re.search(r"\bHStack\s*\([^)]*\bspacing\s*:\s*0(?:\.0)?\b", best_header))
+
+
+_SWIFT_RGB_COLOR_RE = re.compile(
+    r"\b(?:Color|NSColor|UIColor)\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?"
+    r"red\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
+    r"green\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
+    r"blue\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)"
+    r"(?:\s*,\s*(?:opacity|alpha)\s*:\s*[0-9.]+)?\s*\)"
+)
+
+
+def _srgb_channel_lum(c: float) -> float:
+    c = max(0.0, min(1.0, c))
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _rgb_unit(raw: str) -> float:
+    raw = raw.strip()
+    if "/" in raw:
+        num, den = raw.split("/", 1)
+        return float(num.strip()) / float(den.strip())
+    return float(raw)
+
+
+def _swift_rgb_contrast_note(r_raw: str, g_raw: str, b_raw: str) -> str:
+    try:
+        r, g, b = _rgb_unit(r_raw), _rgb_unit(g_raw), _rgb_unit(b_raw)
+    except (ValueError, ZeroDivisionError):
+        return ""
+    lum = 0.2126 * _srgb_channel_lum(r) + 0.7152 * _srgb_channel_lum(g) + 0.0722 * _srgb_channel_lum(b)
+    dark_bg = 0.2126 * _srgb_channel_lum(0x1C / 255.0) + 0.7152 * _srgb_channel_lum(0x1C / 255.0) + 0.0722 * _srgb_channel_lum(0x1E / 255.0)
+    c_light = (1.05) / (lum + 0.05)
+    c_dark = (max(lum, dark_bg) + 0.05) / (min(lum, dark_bg) + 0.05)
+    return f" (contrast vs light={c_light:.2f}:1, dark={c_dark:.2f}:1)"
+
+
+def _unwrap_single_navstack_child(scope: str) -> Optional[str]:
+    trimmed = _strip_closure_param_header(scope)
+    m_nav = re.match(r"NavigationStack\s*(?:\([^)]*\))?\s*\{", trimmed)
+    if not m_nav:
+        return None
+    open_b = m_nav.end() - 1
+    inner, close_b = extract_brace_block(trimmed, open_b)
+    if close_b <= open_b:
+        return None
+    # Reject if NavigationStack itself is followed by another sibling view expression.
+    nav_tail = _extract_modifier_tail(trimmed, close_b + 1, max_chars=800)
+    inner_trim = _strip_closure_param_header(inner)
+    if not inner_trim:
+        return None
+    # Verify inner has a single root view (no trailing unconsumed sibling statement after its modifier chain).
+    child_tail = _root_modifier_tail(inner_trim)
+    if not child_tail and not nav_tail:
+        return inner_trim
+    m_bare = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s*(?=\.)", inner_trim)
+    end_pos = 0
+    if m_bare and m_bare.group(1) not in _SWIFT_LEADING_KEYWORDS:
+        end_pos = m_bare.end()
+    else:
+        fb = inner_trim.find("{")
+        fp = inner_trim.find("(")
+        if fb != -1 and (fp == -1 or fb < fp):
+            _, end_pos = extract_brace_block(inner_trim, fb)
+            end_pos += 1
+        elif fp != -1:
+            _, p_end = _extract_paren_block(inner_trim, fp)
+            chk = _skip_ws_fwd(inner_trim, p_end + 1)
+            if chk < len(inner_trim) and inner_trim[chk] == "{":
+                _, b_end = extract_brace_block(inner_trim, chk)
+                end_pos = b_end + 1
+            else:
+                end_pos = p_end + 1
+    if end_pos > 0:
+        consumed = _extract_modifier_tail(inner_trim, end_pos, max_chars=1600)
+        rem = inner_trim[end_pos + len(consumed) :].strip()
+        if rem and not rem.startswith("#"):
+            return None
+    return inner_trim
+
+
 def _root_has_size_frame(body: str) -> Tuple[bool, bool]:
-    """Return `(has_width, has_height)` for direct `.frame(...)` modifiers on the root view only."""
+    """Return `(has_width, has_height)` for direct `.frame(...)` modifiers on the root view (unwrapping sole-child NavigationStack)."""
     direct_frames = " ".join(_top_level_frame_calls(_root_modifier_tail(body)))
     has_w = bool(_SWIFT_WIDTH_FRAME_RE.search(direct_frames))
     has_h = bool(_SWIFT_HEIGHT_FRAME_RE.search(direct_frames) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(direct_frames))
+    if not (has_w and has_h):
+        m_body = re.search(r"\bvar\s+body\s*:\s*some\s+View\s*\{", body)
+        scope = extract_brace_block(body, m_body.end() - 1)[0] if m_body else body
+        cur = _unwrap_single_navstack_child(scope)
+        depth = 0
+        while cur and depth < 2 and not (has_w and has_h):
+            child_frames = " ".join(_top_level_frame_calls(_root_modifier_tail(cur)))
+            has_w = has_w or bool(_SWIFT_WIDTH_FRAME_RE.search(child_frames))
+            has_h = has_h or bool(_SWIFT_HEIGHT_FRAME_RE.search(child_frames) or _SWIFT_FIXED_HEIGHT_FRAME_RE.search(child_frames))
+            cur = _unwrap_single_navstack_child(cur)
+            depth += 1
     return has_w, has_h
 
 
@@ -2697,6 +2803,24 @@ def analyze_swift_with_meta(
                     snippet=m.group(0),
                 )
             )
+        for m in _SWIFT_RGB_COLOR_RE.finditer(code_no_strings):
+            line_no = line_at_offset(code_no_strings, m.start())
+            if has_allow_comment(raw_lines, line_no, "TOK-002", aliases=("raw-color", "color.semantic", "macos.color.semantic")):
+                continue
+            key = (line_no, m.group(0))
+            if key in seen_hex_locs:
+                continue
+            seen_hex_locs.add(key)
+            contrast_note = _swift_rgb_contrast_note(m.group(1), m.group(2), m.group(3))
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw RGB color literal '{m.group(0)}'{contrast_note} forbidden; use semantic DS color tokens.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
     for m in re.finditer(r"\.overlay\s*\([^)]*Color\.blue|\.border\s*\(\s*Color\.blue", code_no_strings):
         line_no = line_at_offset(code_no_strings, m.start())
         findings.append(
@@ -2709,9 +2833,12 @@ def analyze_swift_with_meta(
             )
         )
 
-    # TOK-003: Stray hairline dividers (exempt native menu separators inside SwiftUI menu containers / Commands / case .divider:)
+    # TOK-003: Stray hairline dividers (exempt native menu separators and HStack split-pane dividers)
     for m in re.finditer(r"\bDivider\s*\(\s*\)|\bNSBox\s*\([^)]*\.separator", code_no_strings):
-        if m.group(0).startswith("Divider") and _is_in_swiftui_menu_scope(code_no_strings, m.start(), brace_spans=brace_spans):
+        if m.group(0).startswith("Divider") and (
+            _is_in_swiftui_menu_scope(code_no_strings, m.start(), brace_spans=brace_spans)
+            or _is_split_pane_divider(code_no_strings, m.start(), brace_spans=brace_spans)
+        ):
             continue
         line_no = line_at_offset(code_no_strings, m.start())
         if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
@@ -2735,7 +2862,7 @@ def analyze_swift_with_meta(
         )
         if str_lits:
             for line_no, lit, start_b, end_b in str_lits:
-                if not any(p.search(lit) for p in PLACEHOLDER_PATTERNS):
+                if not has_placeholder_copy(lit):
                     continue
                 line_start_b = source_bytes.rfind(b"\n", 0, start_b) + 1
                 line_end_b = source_bytes.find(b"\n", end_b)
@@ -2747,6 +2874,8 @@ def analyze_swift_with_meta(
                                 is_hotkey_unassigned_context(source_lines, line_no, lit, col_start=len(before)),
                                 has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)),
                                 bool(SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after))):
+                    continue
+                if re.search(r"\bcomment\s*:\s*$", before):
                     continue
                 findings.append(
                     make_finding(
@@ -2761,6 +2890,8 @@ def analyze_swift_with_meta(
             for line_no, lit in find_placeholders(code):
                 if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
                     continue
+                if 1 <= line_no <= len(source_lines) and re.search(r"\bcomment\s*:\s*" + re.escape(lit), source_lines[line_no - 1]):
+                    continue
                 findings.append(
                     make_finding(
                         "OPT-003",
@@ -2773,6 +2904,8 @@ def analyze_swift_with_meta(
     else:
         for line_no, lit in find_placeholders(code):
             if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
+                continue
+            if 1 <= line_no <= len(source_lines) and re.search(r"\bcomment\s*:\s*" + re.escape(lit), source_lines[line_no - 1]):
                 continue
             findings.append(
                 make_finding(

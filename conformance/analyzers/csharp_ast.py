@@ -56,6 +56,32 @@ IME_GUARD_RE = re.compile(
 IME_KEY_HANDLER_RE = re.compile(
     r"(?<![.\w])(?:OnKeyDown|OnPreviewKeyDown|Composer_KeyDown|Input_KeyDown)\b|\bKeyDown\s*\+="
 )
+_NON_TEXT_ITEM_RECEIVER_RE = re.compile(
+    r"(?:\bargs\.Element|\b(?:item|row|card|container|repeater|listView|gridView|treeView)\w*)\s*\.\s*$",
+    re.IGNORECASE,
+)
+_NON_TEXT_ITEM_HANDLER_RE = re.compile(
+    r"^\s*(?:Item|Row|Card|Element|Container)_KeyDown\b",
+    re.IGNORECASE,
+)
+_TEXT_CONTROL_HINT_RE = re.compile(
+    r"(?:text|edit|input|search|composer|prompt|box|autoSuggest|password|richEdit)",
+    re.IGNORECASE,
+)
+
+
+def _is_non_text_item_keydown_subscription(code: str, match: re.Match[str]) -> bool:
+    if not match.group(0).rstrip().endswith("+="):
+        return False
+    line_start = code.rfind("\n", 0, match.start()) + 1
+    line_end = code.find("\n", match.end())
+    if line_end == -1:
+        line_end = len(code)
+    before = code[line_start : match.start()]
+    after = code[match.end() : line_end]
+    if _TEXT_CONTROL_HINT_RE.search(before) or _TEXT_CONTROL_HINT_RE.search(after):
+        return False
+    return bool(_NON_TEXT_ITEM_RECEIVER_RE.search(before) or _NON_TEXT_ITEM_HANDLER_RE.search(after))
 
 CSHARP_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.")
 
@@ -177,6 +203,8 @@ def analyze_csharp_with_meta(
                "raw-color")
 
     for m in IME_KEY_HANDLER_RE.finditer(code):
+        if _is_non_text_item_keydown_subscription(code, m):
+            continue
         brace_idx = code.find("{", m.end())
         semi_idx = code.find(";", m.end())
         if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):

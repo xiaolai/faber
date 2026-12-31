@@ -26,8 +26,23 @@ IGNORED_DIRS = frozenset(evaluate("schema-table", "IGNORED_DIRS"))
 PLACEHOLDER_PATTERNS = (
     re.compile(r"\bUnassigned\b"),
     re.compile(r"\bLorem\s+ipsum\b", re.IGNORECASE),
-    re.compile(r"\bPlaceholder\b"),
+    re.compile(r"\bPlaceholder\b", re.IGNORECASE),
+    re.compile(r"\bTODO\s*:", re.IGNORECASE),
 )
+
+_PLACEHOLDER_ASSET_URI_RE = re.compile(
+    r"(?:ms-appx|pack|file|res|https?)://[^\s\"'`<>]+"
+    r"|(?<![A-Za-z0-9])[A-Za-z0-9_./\\-]+\.(?:png|jpe?g|svg|webp|ico|gif|bmp)\b",
+    re.IGNORECASE,
+)
+
+
+def has_placeholder_copy(text: str) -> bool:
+    """Return True when text contains placeholder UI copy outside asset URIs or image filenames."""
+    if not text:
+        return False
+    cleaned = _PLACEHOLDER_ASSET_URI_RE.sub("", text)
+    return any(pat.search(cleaned) for pat in PLACEHOLDER_PATTERNS)
 
 LAUNDERING_CONTAINER_RE = re.compile(
     r"\b(?:Studio|Local|App|View|Custom|My|Screen|Pane|Card|Toolbar)?(?:Metrics|Spacing|LayoutConstants|Dimensions|Sizes|Paddings|Radii|Colors|Palette|ThemeConstants)\b"
@@ -203,8 +218,13 @@ def is_token_definition_file(
     patterns = [p.strip().lstrip("./") for p in extra_token_files]
     extra = any(p and (fnmatch.fnmatch(path.name, p) or fnmatch.fnmatch(posix, p)
                        or fnmatch.fnmatch(posix, f"*/{p}")) for p in patterns)
+    is_theme_color_kt = (
+        path.suffix.lower() == ".kt"
+        and path.stem.lower() in {"color", "colors"}
+        and any(part.lower() == "theme" for part in path.parts[:-1])
+    )
     return evaluate("token", is_generated_token_file(path, source), bool(TOKEN_DEF_STEM_RE.search(path.stem)),
-                    path.suffix.lower() == ".css", bool(CODE_THEME_STEM_RE.search(path.stem)), extra)
+                    path.suffix.lower() == ".css", bool(CODE_THEME_STEM_RE.search(path.stem)), extra or is_theme_color_kt)
 
 
 def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -> bool:
@@ -1285,7 +1305,7 @@ def is_hotkey_unassigned_context(
 ) -> bool:
     """Return True when an 'Unassigned' literal is clearly a keyboard-shortcut / hotkey empty-state label."""
     if not evaluate("detector", bool(re.search(r"\bUnassigned\b", lit)), False, False,
-                    bool(re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b", lit, re.IGNORECASE))):
+                    bool(re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b|\bTODO\s*:", lit, re.IGNORECASE))):
         return False
     idx = line_no - 1
     if not (0 <= idx < len(lines)):
@@ -1336,7 +1356,7 @@ def find_placeholders(code: str) -> List[Tuple[int, str]]:
     lines = code.splitlines()
     for m in _STRING_LITERAL_FOR_PLACEHOLDER_RE.finditer(code):
         lit = m.group(0)
-        if not any(pat.search(lit) for pat in PLACEHOLDER_PATTERNS):
+        if not has_placeholder_copy(lit):
             continue
         # Extract same-line context around the literal to skip explicit equality/sanitization checks
         line_start = code.rfind("\n", 0, m.start()) + 1

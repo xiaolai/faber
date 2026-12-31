@@ -257,7 +257,44 @@ def _emit(
     )
 
 
-def _color(path: Path, raw: List[str], findings: List[Finding], line: int, text: str) -> None:
+_INVALID_RGBA_ALPHA_RE = re.compile(
+    r"\brgba\s*\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(\d+(?:\.\d+)?)\s*\)",
+    re.IGNORECASE,
+)
+_CSS_DARK_MEDIA_RE = re.compile(r"@media\s*\([^)]*prefers-color-scheme\s*:\s*dark[^)]*\)\s*\{", re.IGNORECASE)
+_CSS_FONT_SIZE_LITERAL_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(px|pt)\b", re.IGNORECASE)
+
+
+def _dark_paired_custom_props(css: str) -> Set[str]:
+    paired: Set[str] = set()
+    for m in _CSS_DARK_MEDIA_RE.finditer(css):
+        depth = 1
+        i = m.end()
+        n = len(css)
+        while i < n and depth > 0:
+            if css[i] == "{":
+                depth += 1
+            elif css[i] == "}":
+                depth -= 1
+            i += 1
+        block = css[m.end() : max(m.end(), i - 1)]
+        for prop_m in re.finditer(r"(--[\w-]+)\s*:", block):
+            paired.add(prop_m.group(1))
+    return paired
+
+
+def _has_invalid_rgba_alpha(text: str) -> Optional[str]:
+    for m in _INVALID_RGBA_ALPHA_RE.finditer(text):
+        try:
+            alpha = float(m.group(1))
+        except ValueError:
+            continue
+        if alpha > 1.0:
+            return m.group(0)
+    return None
+
+
+def _color(path: Path, raw: List[str], findings: List[Finding], line: int, text: str, *, message: Optional[str] = None) -> None:
     if text.upper() in _CHROME_COLORS:
         _emit(
             path,
@@ -275,7 +312,7 @@ def _color(path: Path, raw: List[str], findings: List[Finding], line: int, text:
             findings,
             line,
             "linux.tokens.named-colors",
-            "Use an Adwaita color variable or a generated theme token.",
+            message or "Use an Adwaita color variable or a generated theme token.",
             text,
         )
 
@@ -288,9 +325,11 @@ def _check_css(
     first_line: int,
     *,
     extra_token_prefixes: Sequence[str] = (),
+    token_mode: str = "strict",
 ) -> None:
     css_prefixes = tuple(p.strip() for p in extra_token_prefixes if isinstance(p, str) and p.strip().startswith("--"))
     css = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), css, flags=re.S)
+    dark_paired_props = _dark_paired_custom_props(css) if token_mode == "universal" else set()
     for definition in re.finditer(r"@define-color\s+([\w-]+)\s+([^;]+)", css):
         if any(
             re.match(r"(?<![A-Za-z0-9_])" + re.escape(p.lstrip("-")), definition[1])
@@ -322,6 +361,19 @@ def _check_css(
         for declaration in re.finditer(r"(?P<property>[\w-]+)\s*:\s*(?P<value>[^;{}]+)", body):
             prop, value = declaration.group("property", "value")
             decl_line = first_line + css.count("\n", 0, block.start("body") + declaration.start())
+            if prop == "font-size":
+                val_stripped = value.strip()
+                if "var(" not in val_stripped.lower() and _CSS_FONT_SIZE_LITERAL_RE.match(val_stripped):
+                    if not has_allow_comment(raw, decl_line, "linux.layout.tokens", aliases=("TOK-001", "raw-unit")):
+                        findings.append(
+                            make_finding(
+                                "linux.layout.tokens",
+                                f"Hardcoded CSS font-size '{declaration.group().strip()}' bypasses semantic typography scale.",
+                                path=str(path),
+                                line=decl_line,
+                                snippet=declaration.group().strip(),
+                            )
+                        )
             if prop == "min-height" and any(re.search(r"(?:^|[\s>+~])button\b", item) for item in selectors):
                 size = re.fullmatch(r"(\d+(?:\.\d+)?)px|0", value.strip())
                 if size and evaluate("desktop-metric", "gtk-height", size[1] or 0, False):
@@ -351,8 +403,20 @@ def _check_css(
             if css_prefixes and prop.startswith(css_prefixes):
                 continue
             if prop.startswith("--") or re.search(r"color|background|border|shadow|outline|fill|stroke", prop):
+                if prop in dark_paired_props and _has_invalid_rgba_alpha(value) is None:
+                    continue
                 for color in _FIXED_COLOR.finditer(re.sub(r"url\([^)]*\)", "", value)):
-                    _color(path, raw, findings, decl_line, color.group())
+                    ctext = color.group()
+                    if _has_invalid_rgba_alpha(ctext) is not None:
+                        _color(
+                            path, raw, findings, decl_line, ctext,
+                            message=f"Invalid alpha in CSS color '{ctext}' (CSS alpha must be 0..1).",
+                        )
+                    else:
+                        _color(
+                            path, raw, findings, decl_line, ctext,
+                            message=f"Use an Adwaita color variable or a generated theme token (in CSS '{prop}').",
+                        )
 
 
 def analyze_gtk_css(
@@ -360,11 +424,16 @@ def analyze_gtk_css(
     source: str,
     *,
     extra_token_prefixes: Sequence[str] = (),
+    token_mode: str = "strict",
 ) -> List[Finding]:
     """Check GTK styles separately from Web CSS, including generated-token exemptions."""
     findings: List[Finding] = []
     if not is_generated_token_file(path, source):
-        _check_css(path, source, source.splitlines(), findings, 1, extra_token_prefixes=extra_token_prefixes)
+        _check_css(
+            path, source, source.splitlines(), findings, 1,
+            extra_token_prefixes=extra_token_prefixes,
+            token_mode=token_mode,
+        )
     return findings
 
 
@@ -375,6 +444,7 @@ def _mask_literals(
     findings: List[Finding],
     *,
     extra_token_prefixes: Sequence[str] = (),
+    token_mode: str = "strict",
 ) -> str:
     raw = comment_only_lines(source, ext=path.suffix or ".rs") if "faber-allow:" in source else []
 
@@ -388,6 +458,7 @@ def _mask_literals(
                 findings,
                 line_at_offset(code, match.start()),
                 extra_token_prefixes=extra_token_prefixes,
+                token_mode=token_mode,
             )
         elif _FIXED_COLOR.fullmatch(value.strip()):
             _color(path, raw, findings, line_at_offset(code, match.start()), value.strip())
@@ -633,6 +704,7 @@ def analyze_rust_with_meta(
     source: str,
     *,
     extra_token_prefixes: Sequence[str] = (),
+    token_mode: str = "strict",
 ) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze Rust GTK4 / Libadwaita files for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
@@ -651,7 +723,11 @@ def analyze_rust_with_meta(
 
     unmasked = strip_rust_cfg_test_blocks(code)
     code = _resolve_imports(
-        _mask_literals(path, unmasked, source, findings, extra_token_prefixes=extra_token_prefixes)
+        _mask_literals(
+            path, unmasked, source, findings,
+            extra_token_prefixes=extra_token_prefixes,
+            token_mode=token_mode,
+        )
     )
     # The source for AST offsets must match the normalized text. This also
     # prevents constants in test modules from tainting production layout.
@@ -734,7 +810,10 @@ def analyze_rust(
     source: str,
     *,
     extra_token_prefixes: Sequence[str] = (),
+    token_mode: str = "strict",
 ) -> List[Finding]:
     """Analyze Rust GTK4 / Libadwaita files for Tier 1 scar rules."""
-    findings, _ = analyze_rust_with_meta(path, source, extra_token_prefixes=extra_token_prefixes)
+    findings, _ = analyze_rust_with_meta(
+        path, source, extra_token_prefixes=extra_token_prefixes, token_mode=token_mode
+    )
     return findings

@@ -366,26 +366,42 @@ def collect_app_files(
 def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     hig_total = 0
     token_total = 0
+    info_total = 0
+    blocking_total = 0
+    sev_rank = {"info": 0, "warning": 1, "error": 2}
     by_rule: Dict[str, Dict[str, Any]] = {}
     for item in findings:
         rid = str(item.get("ruleId") or "UNKNOWN")
+        sev = str(item.get("severity") or "error").lower()
         tok = is_token_rule(rid)
         if tok:
             token_total += 1
         else:
             hig_total += 1
+        if sev == "info":
+            info_total += 1
+        else:
+            blocking_total += 1
         bucket = "tokenRule" if tok else "higCorrectness"
         entry = by_rule.get(rid)
         if entry is None:
             entry = {
                 "ruleId": rid,
                 "bucket": bucket,
-                "severity": str(item.get("severity") or "error"),
+                "severity": sev,
                 "count": 0,
+                "infoCount": 0,
+                "blockingCount": 0,
                 "samples": [],
             }
             by_rule[rid] = entry
+        elif sev_rank.get(sev, 2) > sev_rank.get(entry["severity"], 0):
+            entry["severity"] = sev
         entry["count"] += 1
+        if sev == "info":
+            entry["infoCount"] += 1
+        else:
+            entry["blockingCount"] += 1
         if len(entry["samples"]) < SAMPLE_LIMIT:
             entry["samples"].append(
                 {
@@ -393,11 +409,14 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
                     "line": int(item.get("line") or 0),
                     "snippet": str(item.get("snippet") or "")[:180],
                     "message": str(item.get("message") or "")[:220],
+                    "severity": sev,
                 }
             )
     sorted_rules = sorted(by_rule.values(), key=lambda r: (-r["count"], r["ruleId"]))
     return {
         "totalFindings": len(findings),
+        "blockingFindings": blocking_total,
+        "infoFindings": info_total,
         "higCorrectnessFindings": hig_total,
         "tokenRuleFindings": token_total,
         "adjudicationStatus": "unadjudicated-candidate-fp",
@@ -497,6 +516,8 @@ def run_precision_for_app(
     app: Dict[str, Any],
     app_root: Path,
     platform: str,
+    *,
+    token_mode: str = "auto",
 ) -> Dict[str, Any]:
     """Run static precision audit + asset check for a single app/platform pair."""
     subpaths = list(app.get("subpathsByPlatform", {}).get(platform, app.get("subpaths", ["."])))
@@ -515,6 +536,7 @@ def run_precision_for_app(
         static=True,
         live=False,
         strict=True,
+        token_mode=token_mode,
         skip_surface_coverage=True,
     )
     findings = list(receipt.get("findings") or [])
@@ -570,6 +592,7 @@ def run_precision_for_app(
         "filesScanned": files_scanned,
         "scanSeconds": elapsed,
         "suppressedCount": int((receipt.get("summary") or {}).get("suppressedCount") or 0),
+        "tokenMode": str(receipt.get("tokenMode") or token_mode),
         **grouped,
         "assets": assets,
     }
@@ -697,6 +720,8 @@ def evaluate_sabotage_result(
 def run_single_sabotage(
     sabotage: Dict[str, Any],
     app_root: Path,
+    *,
+    token_mode: str = "auto",
 ) -> Dict[str, Any]:
     """Execute one anchor-verified sabotage inside an isolated TemporaryDirectory."""
     rel_target = str(sabotage["targetFile"]).replace("\\", "/").lstrip("./")
@@ -727,6 +752,7 @@ def run_single_sabotage(
             static=True,
             live=False,
             strict=True,
+            token_mode=token_mode,
             skip_surface_coverage=True,
         )
         base_scanned = int((base_receipt.get("summary") or {}).get("filesScanned") or 0)
@@ -743,6 +769,7 @@ def run_single_sabotage(
             static=True,
             live=False,
             strict=True,
+            token_mode=token_mode,
             skip_surface_coverage=True,
         )
         sab_scanned = int((sab_receipt.get("summary") or {}).get("filesScanned") or 0)
@@ -799,7 +826,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"- **Generated (UTC):** `{report['generatedAt']}`")
     lines.append(f"- **Faber commit:** `{report['faberCommit']}`")
-    lines.append(f"- **Mode:** `{report['mode']}` | **Platform filter:** `{report['platformFilter']}`")
+    lines.append(f"- **Mode:** `{report['mode']}` | **Token mode:** `{report.get('tokenMode', 'auto')}` | **Platform filter:** `{report['platformFilter']}`")
     lines.append("- **Isolation:** Upstream apps fetched read-only into `~/.cache/faber-bench/` (zero upstream code vendored, zero hooks/build scripts run). Sabotages run on single-file copies inside `tempfile.TemporaryDirectory()`.")
     lines.append("")
 
@@ -898,8 +925,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
                         snip = s["snippet"].replace("|", "\\|").replace("\n", " ")[:70]
                         loc = f"`{s['path']}:{s['line']}`"
                         sample_bits.append(f"{loc} (`{snip}`)" if snip else loc)
+                    sev_cell = (
+                        f"{rule['severity']} ({rule['blockingCount']} blk / {rule['infoCount']} info)"
+                        if rule.get("infoCount") and rule.get("blockingCount")
+                        else str(rule["severity"])
+                    )
                     lines.append(
-                        f"| `{rule['ruleId']}` | `{rule['bucket']}` | `{rule['severity']}` | "
+                        f"| `{rule['ruleId']}` | `{rule['bucket']}` | `{sev_cell}` | "
                         f"{rule['count']} | {'<br>'.join(sample_bits)} |"
                     )
             else:
@@ -991,6 +1023,7 @@ def run_benchmark(
     cache_dir: Path,
     platform: str = "all",
     mode: str = "all",
+    token_mode: str = "auto",
     offline: bool = False,
 ) -> Dict[str, Any]:
     manifest = _load_json(manifest_path)
@@ -1013,7 +1046,9 @@ def run_benchmark(
                 if plat not in wanted_platforms:
                     continue
                 root = get_root(str(app["id"]))
-                precision_results.append(run_precision_for_app(app, root, str(plat)))
+                precision_results.append(
+                    run_precision_for_app(app, root, str(plat), token_mode=token_mode)
+                )
 
     sabotage_results: List[Dict[str, Any]] = []
     if mode in ("all", "sabotage"):
@@ -1024,13 +1059,14 @@ def run_benchmark(
             if app_id not in apps_by_id:
                 raise KeyError(f"Sabotage {sab['id']} references unknown app {app_id!r}")
             root = get_root(app_id)
-            sabotage_results.append(run_single_sabotage(sab, root))
+            sabotage_results.append(run_single_sabotage(sab, root, token_mode=token_mode))
 
     report = {
         "schemaVersion": "1.0",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "faberCommit": _git_head_short(REPO_ROOT),
         "mode": mode,
+        "tokenMode": token_mode,
         "platformFilter": platform,
         "precision": precision_results,
         "sabotages": sabotage_results,
@@ -1046,6 +1082,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     parser.add_argument("--platform", choices=("all", *SUPPORTED_PLATFORMS), default="all")
     parser.add_argument("--mode", choices=("all", "precision", "sabotage"), default="all")
+    parser.add_argument("--token-mode", choices=("auto", "strict", "universal"), default="auto")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
     parser.add_argument("--json-out", type=Path, default=None)
@@ -1058,6 +1095,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache_dir=args.cache_dir,
         platform=args.platform,
         mode=args.mode,
+        token_mode=args.token_mode,
         offline=args.offline,
     )
 
