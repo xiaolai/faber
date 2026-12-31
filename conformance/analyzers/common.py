@@ -1356,13 +1356,23 @@ _STRING_LITERAL_FOR_PLACEHOLDER_RE = re.compile(
 )
 
 
+_ATTR_LOOKUP_BEFORE_RE = re.compile(
+    r"\b(?:get|set|has|remove)Attribute\s*\(\s*$",
+    re.IGNORECASE,
+)
+
+
 def find_placeholders(code: str) -> List[Tuple[int, str]]:
-    """Find forbidden placeholder strings inside string literals (incl. `\"\"\"...\"\"\"` and JS template literals), excluding sanitizer checks & hotkey labels."""
+    """Find forbidden placeholder strings inside string literals (incl. `\"\"\"...\"\"\"` and JS template literals), excluding sanitizer checks, DOM attribute lookups & hotkey labels."""
     hits: List[Tuple[int, str]] = []
     lines = code.splitlines()
     for m in _STRING_LITERAL_FOR_PLACEHOLDER_RE.finditer(code):
         lit = m.group(0)
         if not has_placeholder_copy(lit):
+            continue
+        if re.fullmatch(r"['\"]placeholder['\"]", lit, re.IGNORECASE) and _ATTR_LOOKUP_BEFORE_RE.search(
+            code[max(0, m.start() - 40) : m.start()]
+        ):
             continue
         # Extract same-line context around the literal to skip explicit equality/sanitization checks
         line_start = code.rfind("\n", 0, m.start()) + 1

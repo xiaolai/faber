@@ -2779,6 +2779,40 @@ def analyze_swift_with_meta(
                 )
 
     # TOK-002: Raw hex colors (Color/NSColor/UIColor) & hardcoded blue focus rings
+    _color_mod_before_re = re.compile(r"\.\s*(foregroundStyle|foregroundColor|tint|stroke)\s*$")
+    _color_wrapper_before_re = re.compile(r"(?:^|[^A-Za-z0-9_.])(?:Color|NSColor|UIColor)\s*$")
+
+    def _color_modifier_hint(src: str, pos: int) -> str:
+        depth = 0
+        i = pos - 1
+        while i >= 0:
+            ch = src[i]
+            if ch in "{};":
+                return ""
+            if ch == '"':
+                i -= 1
+                while i >= 0:
+                    if src[i] == '"' and (i == 0 or src[i - 1] != "\\"):
+                        break
+                    i -= 1
+                i -= 1
+                continue
+            if ch == ")":
+                depth += 1
+            elif ch == "(":
+                if depth == 0:
+                    prefix = src[max(0, i - 64) : i]
+                    mod_m = _color_mod_before_re.search(prefix)
+                    if mod_m:
+                        return f" (in modifier '{mod_m.group(1)}')"
+                    if _color_wrapper_before_re.search(prefix):
+                        i -= 1
+                        continue
+                    return ""
+                depth -= 1
+            i -= 1
+        return ""
+
     if not is_token_definition_file(path, source):
         seen_hex_locs: Set[Tuple[int, str]] = set()
         for m in re.finditer(r"(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|0x[0-9a-fA-F]{6,8}\b", code_no_strings):
@@ -2789,10 +2823,11 @@ def analyze_swift_with_meta(
             if key in seen_hex_locs:
                 continue
             seen_hex_locs.add(key)
+            mod_note = _color_modifier_hint(code_no_strings, m.start())
             findings.append(
                 make_finding(
                     "TOK-002",
-                    f"Raw hex color literal '{m.group(0)}' forbidden; use semantic DS color tokens.",
+                    f"Raw hex color literal '{m.group(0)}'{mod_note} forbidden; use semantic DS color tokens.",
                     path=file_str,
                     line=line_no,
                     snippet=m.group(0),
@@ -2806,10 +2841,11 @@ def analyze_swift_with_meta(
             if key in seen_hex_locs:
                 continue
             seen_hex_locs.add(key)
+            mod_note = _color_modifier_hint(code, m.start())
             findings.append(
                 make_finding(
                     "TOK-002",
-                    f"Raw hex color literal '{m.group(0)}' forbidden; use semantic DS color tokens.",
+                    f"Raw hex color literal '{m.group(0)}'{mod_note} forbidden; use semantic DS color tokens.",
                     path=file_str,
                     line=line_no,
                     snippet=m.group(0),

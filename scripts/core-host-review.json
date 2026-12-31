@@ -2262,7 +2262,7 @@
   "conformance/analyzers/common.py": {
     "reason": "Makes Placeholder case-insensitive with asset URI/filename exclusion via has_placeholder_copy, adds TODO: string literal detection, and recognizes theme/Color(s).kt in is_token_definition_file (#4060).",
     "role": "adapter",
-    "sha256": "d0ab0fc39c50281a4206d2c767f4464d52f5a93d07cb102c0f7a2bd7d482ace1"
+    "sha256": "7f6b96b9b2a1abe093d8737aded2c234f43eb2749b4bcef66dc59c9ab06a3b1b"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Restricts windows.input.ime-composition away from non-text item-activation KeyDown subscriptions (#4060).",
@@ -2282,7 +2282,7 @@
   "conformance/analyzers/swift_ast.py": {
     "reason": "Unwraps sole-child NavigationStack modifier tail in SWIFT-SHEET-FRAME, detects Color/NSColor/UIColor(red:...) with contrast notes in TOK-002, exempts HStack split-pane Divider(), and skips String(localized:, comment:) placeholders (#4060).",
     "role": "adapter",
-    "sha256": "93a625c0f96721df86963ce48301807d0e575d8a48f1958762e0b306fa8b5aba"
+    "sha256": "f3069612cea83c839b04246ac5be37d32af477cd82f912ddf7bfda1b8808876d"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2307,7 +2307,7 @@
   "conformance/audit.py": {
     "reason": "Adds --token-mode auto|strict|universal (default strict for legacy compatibility) with universal-mode severity downgrades for spacing/frame literals and registers new Wave 2 inline waiver tags (#4060).",
     "role": "adapter",
-    "sha256": "61da462453660872d136ffa31c9fbcab70498dfc5bcf159af56155a7424660df"
+    "sha256": "fef08d6841216ea6d5e7c9baa05891c7bfa19ca6f9c636932c96c06a20197a2a"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

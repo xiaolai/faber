@@ -513,7 +513,7 @@ _COLOR_CSS_RGB_RE = re.compile(
     r"\brgba?\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)"
 )
 _FOREGROUND_COLOR_HINT_RE = re.compile(
-    r"(?:\bForeground\b|\bcolor\s*[:=]|\bin property '(?:color|contentColor|textColor|tint|iconTint|borderColor|strokeColor|foreground\w*)'|\bin CSS '(?:color|fill|stroke|outline-color|border-color)'|\bforegroundStyle\b|\btint\b|\bstroke\b|\bColor\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?red\s*:)",
+    r"(?:\bForeground\b|\bcolor\s*[:=]|\bin property '(?:color|contentColor|textColor|tint|iconTint|borderColor|strokeColor|foreground\w*)'|\bin CSS '(?:color|fill|stroke|outline-color|border-color)'|\bforeground(?:Style|Color)\b|\btint\b|\bstroke\b|\bColor\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?red\s*:)",
     re.IGNORECASE,
 )
 

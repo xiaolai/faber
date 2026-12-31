@@ -432,3 +432,23 @@ def test_precision_bucket_marks_unadjudicated_status() -> None:
     assert grouped["adjudicationStatus"] == "unadjudicated-candidate-fp"
     assert grouped["higCorrectnessFindings"] == 1
 
+
+def test_precision_bucket_splits_linux_named_colors_info_vs_error() -> None:
+    grouped = bench._group_precision_findings(
+        [
+            {"ruleId": "linux.tokens.named-colors", "severity": "error", "path": "style.css", "line": 61, "snippet": "rgba(0, 0, 0, 200)", "message": "invalid alpha"},
+            {"ruleId": "linux.tokens.named-colors", "severity": "info", "path": "edit.css", "line": 2, "snippet": "rgba(25, 25, 25, 0.8)", "message": "overlay"},
+            {"ruleId": "linux.tokens.named-colors", "severity": "info", "path": "style.css", "line": 86, "snippet": "#858585", "message": "bg"},
+        ]
+    )
+    assert grouped["totalFindings"] == 3
+    assert grouped["blockingFindings"] == 1
+    assert grouped["infoFindings"] == 2
+    assert grouped["higCorrectnessFindings"] == 1
+    assert grouped["tokenRuleFindings"] == 2
+    by_key = {(r["ruleId"], r["bucket"]): r for r in grouped["byRule"]}
+    assert by_key[("linux.tokens.named-colors", "higCorrectness")]["count"] == 1
+    assert by_key[("linux.tokens.named-colors", "higCorrectness")]["severity"] == "error"
+    assert by_key[("linux.tokens.named-colors", "tokenRule")]["count"] == 2
+    assert by_key[("linux.tokens.named-colors", "tokenRule")]["severity"] == "info"
+

@@ -14,6 +14,7 @@ from conformance.analyzers import (
     kotlin_ast,
     rust_ast,
     swift_ast,
+    web_ast,
     xaml_ast,
 )
 from conformance.guidelines import validate_rule_registry
@@ -149,6 +150,20 @@ def test_common_placeholder_and_theme_color_kt() -> None:
     assert common.is_token_definition_file(Path("core/theme/Colors.kt"), "val Red = Color(0xFFFF0000)") is True
     assert common.is_token_definition_file(Path("core/theme/Type.kt"), "val Typo = Typography()") is True
     assert common.is_token_definition_file(Path("core/ui/Color.kt"), "val Red = Color(0xFFFF0000)") is False
+
+    # Production-path web_ast check matching WebLiveAdapter.swift:358-360 nameFor JS
+    name_for_js = (
+        "function nameFor(el) {\n"
+        "  return (el.getAttribute('aria-label') || el.getAttribute('alt') || "
+        "el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 120);\n"
+        "}\n"
+    )
+    assert not any(f.rule_id == "OPT-003" for f in web_ast.analyze_ts_html(Path("probe.js"), name_for_js))
+    # Negative controls: setAttribute('placeholder', <value>) second arg MUST still be flagged!
+    set_lorem = "el.setAttribute('placeholder', 'Lorem ipsum');\n"
+    assert len([f for f in web_ast.analyze_ts_html(Path("bad1.js"), set_lorem) if f.rule_id == "OPT-003"]) == 1
+    set_ph = "el.setAttribute('placeholder', 'Placeholder');\n"
+    assert len([f for f in web_ast.analyze_ts_html(Path("bad2.js"), set_ph) if f.rule_id == "OPT-003"]) == 1
 
 
 def test_xaml_separator_scopes_nested_scroll_and_placeholder_uri() -> None:
@@ -411,3 +426,21 @@ def test_audit_token_mode_auto_strict_universal(tmp_path: Path) -> None:
     assert kt_res["tokenMode"] == "universal"
     assert kt_res["exitCode"] == 1
     assert any(f["ruleId"] == "android.color.semantic" and f["severity"] == "warning" for f in kt_res["findings"])
+
+    # EV-12 low-contrast Swift foregroundStyle hex stays warning (exitCode 1), while sibling background stays info.
+    ev12 = Path(__file__).resolve().parents[1] / "testdata/evasion/EV-12"
+    ev12_res = audit.run_unified_audit(target_path=ev12, platform="macos", static=True, strict=True, token_mode="auto")
+    assert ev12_res["tokenMode"] == "universal"
+    assert ev12_res["exitCode"] == 1
+    assert any(f["ruleId"] == "macos.color.semantic" and f["severity"] == "warning" for f in ev12_res["findings"])
+
+    bg_dir = tmp_path / "swift_bg"
+    bg_dir.mkdir()
+    (bg_dir / "Card.swift").write_text(
+        'import SwiftUI\nstruct Card: View { var body: some View { Text("Hi").foregroundStyle(.primary).background(Color(hex: "#007AFF")) } }\n',
+        encoding="utf-8",
+    )
+    bg_res = audit.run_unified_audit(target_path=bg_dir, platform="macos", static=True, strict=True, token_mode="auto")
+    assert bg_res["tokenMode"] == "universal"
+    assert bg_res["exitCode"] == 0
+    assert all(f["severity"] == "info" for f in bg_res["findings"])

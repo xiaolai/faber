@@ -313,8 +313,10 @@ def matches_any_glob(rel_posix: str, globs: Sequence[str]) -> bool:
     return any(_glob_to_regex_match(rel_posix, g) for g in globs)
 
 
-def is_token_rule(rule_id: str) -> bool:
+def is_token_rule(rule_id: str, severity: str = "error") -> bool:
     """Split precision hits into token-rule hits vs HIG/correctness findings."""
+    if rule_id == "linux.tokens.named-colors":
+        return severity.lower() == "info"
     return (
         rule_id in ("TOK-001", "TOK-002")
         or rule_id.endswith(".layout.tokens")
@@ -369,11 +371,11 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
     info_total = 0
     blocking_total = 0
     sev_rank = {"info": 0, "warning": 1, "error": 2}
-    by_rule: Dict[str, Dict[str, Any]] = {}
+    by_rule: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for item in findings:
         rid = str(item.get("ruleId") or "UNKNOWN")
         sev = str(item.get("severity") or "error").lower()
-        tok = is_token_rule(rid)
+        tok = is_token_rule(rid, sev)
         if tok:
             token_total += 1
         else:
@@ -383,7 +385,8 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
         else:
             blocking_total += 1
         bucket = "tokenRule" if tok else "higCorrectness"
-        entry = by_rule.get(rid)
+        rkey = (rid, bucket)
+        entry = by_rule.get(rkey)
         if entry is None:
             entry = {
                 "ruleId": rid,
@@ -394,7 +397,7 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
                 "blockingCount": 0,
                 "samples": [],
             }
-            by_rule[rid] = entry
+            by_rule[rkey] = entry
         elif sev_rank.get(sev, 2) > sev_rank.get(entry["severity"], 0):
             entry["severity"] = sev
         entry["count"] += 1
@@ -417,7 +420,7 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
                 if existing.get("severity") == "info":
                     samples[idx] = sample
                     break
-    sorted_rules = sorted(by_rule.values(), key=lambda r: (-r["count"], r["ruleId"]))
+    sorted_rules = sorted(by_rule.values(), key=lambda r: (-r["count"], r["ruleId"], r["bucket"]))
     return {
         "totalFindings": len(findings),
         "blockingFindings": blocking_total,
@@ -891,13 +894,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
         lines.append("")
         lines.append("**Sabotage Rollup:** `n/a` (no sabotage cases matched the selected platform filter).")
     lines.append("")
-    lines.append("> **Adjudication note:** `Non-Token Hits (Candidate FPs)` counts all unmodified-source hits outside token rules (`TOK-001`/`TOK-002`/`*.layout.tokens`/`*.color.semantic`). These are **unadjudicated candidate FPs**, not confirmed false positives — some hits reflect real patterns in upstream sample code (for example, chained `.sheet` modifiers in Food Truck's `SocialFeedView.swift` or literal `rgba(...)` colors in Loupe's CSS).")
+    lines.append("> **Adjudication note:** `Non-Token Hits (Candidate FPs)` counts all unmodified-source hits outside token rules (`TOK-001`/`TOK-002`/`*.layout.tokens`/`*.color.semantic`, plus non-blocking `info` `linux.tokens.named-colors` entries). These are **unadjudicated candidate FPs**, not confirmed false positives — some hits reflect real patterns in upstream sample code (for example, chained `.sheet` modifiers in Food Truck's `SocialFeedView.swift` or invalid alpha `rgba(0, 0, 0, 200)` in Loupe's CSS).")
     lines.append("")
 
     if prec_rows:
         lines.append("## Precision Baseline (Unmodified First-Party Source)")
         lines.append("")
-        lines.append("Bucket definition: `tokenRule` = `TOK-001`, `TOK-002`, `*.layout.tokens`, `*.color.semantic`. Everything else is `higCorrectness` (unadjudicated candidate FPs until triaged).")
+        lines.append("Bucket definition: `tokenRule` = `TOK-001`, `TOK-002`, `*.layout.tokens`, `*.color.semantic`, and non-blocking `info` `linux.tokens.named-colors`. Everything else (including `error`/`warning` `linux.tokens.named-colors`) is `higCorrectness` (unadjudicated candidate FPs until triaged).")
         lines.append("")
         for row in prec_rows:
             lines.append(f"### `{row['appId']}` (`{row['platform']}`)")
