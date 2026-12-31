@@ -37,8 +37,8 @@ struct HealthDoctorOnboardingTests {
             daemonIpcShm: DoctorDaemonLayer(
                 running: true,
                 mode: "daemon",
-                cliVersion: "0.5.17",
-                daemonVersion: "0.5.17",
+                cliVersion: "0.5.18",
+                daemonVersion: "0.5.18",
                 versionDrift: false,
                 socketHealthy: true,
                 mediaSocketHealthy: true,

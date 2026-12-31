@@ -2160,9 +2160,9 @@
     "sha256": "5a7cebb90433a0cdc9b05e2efd3ee052de48685707c2f16c3d3532240bcb6e7c"
   },
   "Sources/FaberSpecRegistry/FaberVersion.swift": {
-    "reason": "Single authoritative FaberVersion.current constant bumped to 0.5.17 for release build 31 (#3668).",
+    "reason": "Single authoritative FaberVersion.current constant bumped to 0.5.18 for release build 32 (#4067).",
     "role": "contract",
-    "sha256": "cbe7dba50d06d4ea504f8bf6fb32a9ce72d18de42262a10940a3735ae3412184"
+    "sha256": "a64e2f6e61c4561cdb6e667dd0222b17ccf39f6fb18dc7f3729c63d6fac99d43"
   },
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",
