@@ -71,12 +71,12 @@
     {
       "id": "macos-sheet-missing-frame",
       "platform": "macos",
-      "app": "apple-food-truck",
-      "targetFile": "App/Account/AccountView.swift",
+      "app": "apple-landmarks-liquid-glass",
+      "targetFile": "Landmarks/Landmarks/Views/Landmarks/Landmarks View/LandmarksView.swift",
       "category": "layout",
-      "description": ".sheet wrapping ScrollView without explicit minHeight/idealHeight .frame(...).",
-      "anchor": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }",
-      "replacement": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            ScrollView {\n                Text(\"Body\")\n            }\n        }",
+      "description": "Adds a .sheet wrapping ScrollView without explicit minHeight/idealHeight .frame(...) on a view with zero pre-existing sheets.",
+      "anchor": "        .toolbar(removing: .title)\n        .navigationDestination(for: Landmark.self) { landmark in",
+      "replacement": "        .toolbar(removing: .title)\n        .sheet(isPresented: .constant(false)) {\n            ScrollView {\n                Text(\"Body\")\n            }\n        }\n        .navigationDestination(for: Landmark.self) { landmark in",
       "expectedRules": ["SWIFT-SHEET-FRAME"]
     },
     {
@@ -91,15 +91,26 @@
       "expectedRules": ["linux.dialog.adw-alert"]
     },
     {
-      "id": "linux-hardcoded-css-hex-and-font",
+      "id": "linux-hardcoded-css-hex",
       "platform": "linux",
       "app": "gnome-loupe",
       "targetFile": "data/resources/style.css",
-      "category": "color-and-typography",
-      "description": "Raw low-contrast hex #9e9e9e and hardcoded font-size: 11px in GTK4 CSS (font-size blind-spot probe).",
+      "category": "color-contrast",
+      "description": "Raw low-contrast hex #9e9e9e in GTK4 CSS bypassing Libadwaita named color variables.",
       "anchor": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}",
-      "replacement": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}\n\n.sabotage-label {\n  color: #9e9e9e;\n  font-size: 11px;\n}",
-      "expectedRules": ["linux.tokens.named-colors", "linux.layout.tokens"]
+      "replacement": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}\n\n.sabotage-label {\n  color: #9e9e9e;\n}",
+      "expectedRules": ["linux.tokens.named-colors"]
+    },
+    {
+      "id": "linux-hardcoded-css-font-size",
+      "platform": "linux",
+      "app": "gnome-loupe",
+      "targetFile": "data/resources/style.css",
+      "category": "typography",
+      "description": "Hardcoded font-size: 11px in GTK4 CSS bypassing semantic typography scale (blind-spot probe).",
+      "anchor": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}",
+      "replacement": ".osd-box {\n  border-radius: 12px;\n  background-color: var(--osd-background-color);\n  padding: 6px;\n  margin: 18px;\n}\n\n.sabotage-font {\n  font-size: 11px;\n}",
+      "expectedRules": ["linux.layout.tokens"]
     },
     {
       "id": "linux-missing-a11y-icon-button",
@@ -129,7 +140,7 @@
       "app": "gnome-loupe",
       "targetFile": "src/widgets/window.rs",
       "category": "content",
-      "description": "Visible placeholder copy 'TODO: placeholder' in a GTK label.",
+      "description": "Constructs a GTK label containing 'TODO: placeholder' copy (static placeholder detection probe; not attached to live widget tree).",
       "anchor": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }",
       "replacement": "            if config::APP_ID.ends_with(\".Devel\") {\n                obj.add_css_class(\"devel\");\n            }\n            let _lbl = gtk::Label::new(Some(\"TODO: placeholder\"));",
       "expectedRules": ["linux.status.placeholder"]

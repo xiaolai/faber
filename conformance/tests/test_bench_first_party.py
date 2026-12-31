@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import zipfile
 
@@ -214,3 +215,109 @@ def test_offline_missing_cache_fails_loudly(tmp_path: Path) -> None:
     }
     with pytest.raises(RuntimeError, match="Offline mode"):
         bench.fetch_app(app, tmp_path, offline=True)
+
+
+def test_delta_ignores_message_rewording_on_preexisting_rule() -> None:
+    sab = {
+        "id": "macos-sheet-missing-frame",
+        "platform": "macos",
+        "app": "apple-food-truck",
+        "targetFile": "App/Account/AccountView.swift",
+        "description": "Unsized sheet regression",
+        "expectedRules": ["SWIFT-SHEET-FRAME"],
+    }
+    base = [
+        {"ruleId": "SWIFT-SHEET-FRAME", "line": 90, "snippet": ".sheet(SignUpView)", "message": "Sheet missing height", "severity": "error"},
+    ]
+    mutated = [
+        {"ruleId": "SWIFT-SHEET-FRAME", "line": 90, "snippet": ".sheet(ScrollView)", "message": "Sheet missing width and height", "severity": "error"},
+    ]
+    res = bench.evaluate_sabotage_result(sab, base, mutated)
+    assert res["killed"] is False
+    assert res["killedAnyNewFinding"] is False
+    assert res["newFindingCount"] == 0
+    assert res["blindSpot"] is True
+
+
+def test_missing_pillow_is_infra_not_asset_failure(tmp_path: Path) -> None:
+    infra_report = {
+        "status": "INFRA",
+        "exitCode": 3,
+        "failureCount": 1,
+        "checks": [
+            {"id": "ASSETS-PILLOW", "platform": "all", "status": "FAIL", "path": str(tmp_path), "detail": "Pillow is not installed."}
+        ],
+    }
+    summary = bench._summarize_asset_report(infra_report, tmp_path)
+    assert summary["status"] == "INFRA"
+    assert summary["assetsFound"] is False
+    assert summary["failCount"] == 0
+    assert summary["failChecks"] == []
+    assert "Pillow" in summary["error"]
+
+
+def test_empty_sabotage_summary_has_null_kill_rate() -> None:
+    summary = bench._summarize_sabotages([])
+    assert summary["total"] == 0
+    assert summary["killRate"] is None
+
+
+def test_fresh_git_clone_checks_out_when_head_matches_pin_and_rejects_dirty(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    subprocess.run(["git", "init", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.email", "bench@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.name", "Bench"], check=True)
+    (origin / "Main.swift").write_text("struct Main {}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(origin), "add", "Main.swift"], check=True)
+    subprocess.run(["git", "-C", str(origin), "commit", "-m", "init"], check=True, capture_output=True)
+    commit = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    app = {
+        "id": "local-git",
+        "sourceType": "git",
+        "url": origin.as_uri(),
+        "commit": commit,
+    }
+    cache = tmp_path / "cache"
+    repo_dir = bench.fetch_app(app, cache, offline=False)
+    assert (repo_dir / "Main.swift").is_file()
+
+    # Dirty tracked modification must fail loudly even if HEAD still matches commit.
+    (repo_dir / "Main.swift").write_text("struct Tampered {}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="dirty"):
+        bench.fetch_app(app, cache, offline=True)
+
+
+def test_tampered_archive_cache_fails_offline_and_heals_online(tmp_path: Path) -> None:
+    zip_path = tmp_path / "cache" / "archives" / "local-zip.zip"
+    zip_path.parent.mkdir(parents=True)
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("App/Main.swift", "struct Clean {}\n")
+    digest = bench.sha256_file(zip_path)
+    app = {
+        "id": "local-zip",
+        "sourceType": "archive",
+        "url": "https://example.invalid/unused.zip",
+        "sha256": digest,
+    }
+    extracted = bench.fetch_app(app, tmp_path / "cache", offline=True)
+    assert (extracted / "App" / "Main.swift").read_text(encoding="utf-8") == "struct Clean {}\n"
+
+    # Tampering with extracted file fails offline.
+    (extracted / "App" / "Main.swift").write_text("struct Dirty {}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="integrity check"):
+        bench.fetch_app(app, tmp_path / "cache", offline=True)
+
+    # Re-running online (from SHA-verified cached zip) restores clean content.
+    healed = bench.fetch_app(app, tmp_path / "cache", offline=False)
+    assert (healed / "App" / "Main.swift").read_text(encoding="utf-8") == "struct Clean {}\n"
+
+
+def test_precision_bucket_marks_unadjudicated_status() -> None:
+    grouped = bench._group_precision_findings(
+        [{"ruleId": "linux.tokens.named-colors", "severity": "error", "path": "a.css", "line": 1, "snippet": "rgb()", "message": "raw"}]
+    )
+    assert grouped["adjudicationStatus"] == "unadjudicated-candidate-fp"
+    assert grouped["higCorrectnessFindings"] == 1
+

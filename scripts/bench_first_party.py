@@ -156,6 +156,40 @@ def _download_archive(url: str, dest: Path) -> None:
         raise
 
 
+def _tree_sha256(root: Path) -> str:
+    """Compute a deterministic digest of all extracted regular files (excluding bench stamps)."""
+    stamp_names = {".faber-bench-sha256", ".faber-bench-tree-sha256"}
+    h = hashlib.sha256()
+    root_resolved = root.resolve()
+    files = sorted(
+        p for p in root_resolved.rglob("*")
+        if p.is_file() and not (p.parent == root_resolved and p.name in stamp_names)
+    )
+    for fpath in files:
+        rel = fpath.relative_to(root_resolved).as_posix()
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(sha256_file(fpath).encode("ascii"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def _verify_git_clean(repo_dir: Path, app_id: str, commit: str) -> None:
+    """Verify HEAD matches the pinned commit and working tree has zero modifications/untracked files."""
+    verified_head = _run_git_safe(["rev-parse", "HEAD"], cwd=repo_dir).stdout.strip()
+    if verified_head != commit:
+        raise RuntimeError(f"Repo {app_id} HEAD {verified_head} != pinned {commit}")
+    status = _run_git_safe(["status", "--porcelain", "--untracked-files=all"], cwd=repo_dir).stdout
+    if status.strip():
+        raise RuntimeError(
+            f"Cached repo {app_id} is dirty (refusing to run unmodified baseline):\n{status.strip()[:400]}"
+        )
+
+
+def _git_worktree_empty(repo_dir: Path) -> bool:
+    return not any(p.name != ".git" for p in repo_dir.iterdir())
+
+
 def fetch_app(app: Dict[str, Any], cache_dir: Path, *, offline: bool = False) -> Path:
     """Return local read-only checkout/extracted root for a pinned manifest app."""
     app_id = str(app["id"])
@@ -177,12 +211,27 @@ def fetch_app(app: Dict[str, Any], cache_dir: Path, *, offline: bool = False) ->
             )
         extract_root = cache_dir / "extracted" / app_id
         stamp = extract_root / ".faber-bench-sha256"
-        if not extract_root.is_dir() or not stamp.is_file() or stamp.read_text(encoding="utf-8").strip() != actual_sha:
+        tree_stamp = extract_root / ".faber-bench-tree-sha256"
+        needs_extract = (
+            not extract_root.is_dir()
+            or not stamp.is_file()
+            or stamp.read_text(encoding="utf-8").strip() != actual_sha
+        )
+        if not needs_extract:
+            actual_tree = _tree_sha256(extract_root)
+            if not tree_stamp.is_file() or tree_stamp.read_text(encoding="utf-8").strip() != actual_tree:
+                if offline:
+                    raise RuntimeError(
+                        f"Offline mode: extracted cache for {app_id} failed integrity check (modified or missing tree stamp)"
+                    )
+                needs_extract = True
+        if needs_extract:
             tmp_dir = cache_dir / "extracted" / f".{app_id}.tmp.{os.getpid()}"
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir)
             safe_extract_zip(archive_path, tmp_dir)
             (tmp_dir / ".faber-bench-sha256").write_text(actual_sha + "\n", encoding="utf-8")
+            (tmp_dir / ".faber-bench-tree-sha256").write_text(_tree_sha256(tmp_dir) + "\n", encoding="utf-8")
             if extract_root.exists():
                 shutil.rmtree(extract_root)
             tmp_dir.replace(extract_root)
@@ -191,11 +240,13 @@ def fetch_app(app: Dict[str, Any], cache_dir: Path, *, offline: bool = False) ->
     if source_type == "git":
         repo_dir = cache_dir / "repos" / app_id
         commit = str(app["commit"]).strip()
+        just_cloned = False
         if not (repo_dir / ".git").exists():
             if offline:
                 raise RuntimeError(f"Offline mode: missing cached repo {repo_dir}")
             repo_dir.parent.mkdir(parents=True, exist_ok=True)
             _run_git_safe(["clone", "--filter=blob:none", "--no-checkout", str(app["url"]), str(repo_dir)])
+            just_cloned = True
         head_proc = subprocess.run(
             ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo_dir), "rev-parse", "--verify", "HEAD"],
             capture_output=True,
@@ -203,23 +254,22 @@ def fetch_app(app: Dict[str, Any], cache_dir: Path, *, offline: bool = False) ->
             check=False,
         )
         cur_head = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
-        if cur_head != commit:
-            if offline:
+        needs_checkout = just_cloned or _git_worktree_empty(repo_dir) or cur_head != commit
+        if needs_checkout:
+            if offline and (just_cloned or _git_worktree_empty(repo_dir) or cur_head != commit):
                 raise RuntimeError(
-                    f"Offline mode: cached repo {app_id} at {cur_head or 'none'}, expected {commit}"
+                    f"Offline mode: cached repo {app_id} not checked out at pinned {commit} (head={cur_head or 'none'})"
                 )
             proc = subprocess.run(
-                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo_dir), "checkout", "--detach", commit],
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo_dir), "checkout", "--detach", "--force", commit],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             if proc.returncode != 0:
                 _run_git_safe(["fetch", "origin", commit], cwd=repo_dir)
-                _run_git_safe(["checkout", "--detach", commit], cwd=repo_dir)
-        verified_head = _run_git_safe(["rev-parse", "HEAD"], cwd=repo_dir).stdout.strip()
-        if verified_head != commit:
-            raise RuntimeError(f"Repo {app_id} HEAD {verified_head} != pinned {commit}")
+                _run_git_safe(["checkout", "--detach", "--force", commit], cwd=repo_dir)
+        _verify_git_clean(repo_dir, app_id, commit)
         return repo_dir
 
     raise ValueError(f"Unsupported sourceType {source_type!r} for app {app_id}")
@@ -343,24 +393,50 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
         "totalFindings": len(findings),
         "higCorrectnessFindings": hig_total,
         "tokenRuleFindings": token_total,
+        "adjudicationStatus": "unadjudicated-candidate-fp",
         "byRule": sorted_rules,
     }
 
 
 def _collect_asset_summary(app_root: Path, platform: str) -> Dict[str, Any]:
-    """Run Faber's asset gate for `platform`, distinguishing missing families from real failures."""
+    """Run Faber's asset gate for `platform`, distinguishing INFRA and missing families from real failures."""
     try:
         report = audit_assets(app_root, platform=platform)
     except Exception as exc:  # pragma: no cover - defensive runtime guard
         return {
-            "status": "ERROR",
+            "status": "INFRA",
             "assetsFound": False,
+            "iconBundles": [],
             "totalChecks": 0,
             "failCount": 0,
             "checks": [],
+            "failChecks": [],
             "error": str(exc),
         }
+    return _summarize_asset_report(report, app_root)
+
+
+def _summarize_asset_report(report: Dict[str, Any], app_root: Path) -> Dict[str, Any]:
     checks = report.get("checks") or []
+    infra_ids = {"ASSETS-PILLOW", "ASSETS-UNREADABLE"}
+    if str(report.get("status") or "").upper() == "INFRA" or any(
+        str(c.get("id") or "") in infra_ids for c in checks
+    ):
+        details = "; ".join(
+            str(c.get("detail") or c.get("id") or "infra error")
+            for c in checks
+            if str(c.get("id") or "") in infra_ids or c.get("status") == "FAIL"
+        )
+        return {
+            "status": "INFRA",
+            "assetsFound": False,
+            "iconBundles": [],
+            "totalChecks": 0,
+            "failCount": 0,
+            "checks": [],
+            "failChecks": [],
+            "error": details or "Asset gate returned INFRA",
+        }
     missing_only = bool(checks) and all(
         str(c.get("id") or "").endswith("-ASSETS-MISSING") or c.get("id") == "ASSETS-NONE"
         for c in checks
@@ -508,27 +584,27 @@ def apply_sabotage(content: str, sabotage: Dict[str, Any]) -> str:
     return content.replace(anchor, replacement, 1)
 
 
-def _finding_delta_key(item: Dict[str, Any]) -> Tuple[str, str, str]:
-    return (
-        str(item.get("ruleId") or ""),
-        str(item.get("snippet") or "").strip(),
-        str(item.get("message") or "").strip(),
-    )
-
-
 def compute_finding_delta(
     baseline_findings: Sequence[Dict[str, Any]],
     sabotaged_findings: Sequence[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Return only newly introduced findings (multiset difference ignoring line shifts)."""
-    base_counts = Counter(_finding_delta_key(f) for f in baseline_findings)
+    """Return only newly excess findings by ruleId so wording/line shifts never inflate recall."""
+    base_counts = Counter(str(f.get("ruleId") or "") for f in baseline_findings)
     delta: List[Dict[str, Any]] = []
-    for item in sabotaged_findings:
-        key = _finding_delta_key(item)
-        if base_counts[key] > 0:
-            base_counts[key] -= 1
-            continue
-        delta.append(item)
+    # Prefer findings whose (snippet, message) did not appear in baseline when choosing representatives.
+    base_exact = {(str(f.get("ruleId") or ""), str(f.get("snippet") or "").strip(), str(f.get("message") or "").strip()) for f in baseline_findings}
+    ordered = sorted(
+        sabotaged_findings,
+        key=lambda f: (
+            (str(f.get("ruleId") or ""), str(f.get("snippet") or "").strip(), str(f.get("message") or "").strip()) in base_exact,
+        ),
+    )
+    excess = Counter(str(f.get("ruleId") or "") for f in sabotaged_findings) - base_counts
+    for item in ordered:
+        rid = str(item.get("ruleId") or "")
+        if excess[rid] > 0:
+            excess[rid] -= 1
+            delta.append(item)
     return delta
 
 
@@ -653,7 +729,7 @@ def _summarize_sabotages(results: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "total": total,
         "killed": killed,
         "killedAnyNew": killed_any,
-        "killRate": round(killed / total, 4) if total else 0.0,
+        "killRate": round(killed / total, 4) if total else None,
         "byPlatform": [by_plat[k] for k in sorted(by_plat)],
         "blindSpots": [r for r in results if not r["killed"]],
     }
@@ -689,7 +765,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
 
     lines.append("## Executive Scorecard")
     lines.append("")
-    lines.append("| Platform | App | Pinned Ref | Files | Time (s) | Total Hits | HIG/Correctness FPs | Token-Rule Hits | Asset Fails | Sabotage Killed | Kill % |")
+    lines.append("| Platform | App | Pinned Ref | Files | Time (s) | Total Hits | Non-Token Hits (Candidate FPs) | Token-Rule Hits | Asset Fails | Sabotage Killed | Kill % |")
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     if prec_rows:
         for row in prec_rows:
@@ -731,12 +807,17 @@ def render_markdown(report: Dict[str, Any]) -> str:
             f"(`{sab_summary['killRate'] * 100:.1f}%` exact expected-rule delta kill; "
             f"`{sab_summary['killedAnyNew']}/{sab_summary['total']}` triggered any new finding)."
         )
+    elif report.get("mode") in ("all", "sabotage"):
+        lines.append("")
+        lines.append("**Sabotage Rollup:** `n/a` (no sabotage cases matched the selected platform filter).")
+    lines.append("")
+    lines.append("> **Adjudication note:** `Non-Token Hits (Candidate FPs)` counts all unmodified-source hits outside token rules (`TOK-001`/`TOK-002`/`*.layout.tokens`/`*.color.semantic`). These are **unadjudicated candidate FPs**, not confirmed false positives — some hits reflect real patterns in upstream sample code (for example, chained `.sheet` modifiers in Food Truck's `SocialFeedView.swift` or literal `rgba(...)` colors in Loupe's CSS).")
     lines.append("")
 
     if prec_rows:
         lines.append("## Precision Baseline (Unmodified First-Party Source)")
         lines.append("")
-        lines.append("Bucket definition: `tokenRule` = `TOK-001`, `TOK-002`, `*.layout.tokens`, `*.color.semantic`. Everything else is `higCorrectness`.")
+        lines.append("Bucket definition: `tokenRule` = `TOK-001`, `TOK-002`, `*.layout.tokens`, `*.color.semantic`. Everything else is `higCorrectness` (unadjudicated candidate FPs until triaged).")
         lines.append("")
         for row in prec_rows:
             lines.append(f"### `{row['appId']}` (`{row['platform']}`)")
@@ -748,7 +829,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
             lines.append(
                 f"- **Scanned:** `{row['filesScanned']}` files in `{row['scanSeconds']:.2f}s` | "
                 f"**Total:** `{row['totalFindings']}` "
-                f"(`{row['higCorrectnessFindings']}` HIG/correctness, `{row['tokenRuleFindings']}` token rules)"
+                f"(`{row['higCorrectnessFindings']}` non-token candidate FPs, `{row['tokenRuleFindings']}` token rules)"
             )
             assets = row["assets"]
             if assets.get("iconBundles"):
