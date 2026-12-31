@@ -289,6 +289,43 @@ def test_fresh_git_clone_checks_out_when_head_matches_pin_and_rejects_dirty(tmp_
         bench.fetch_app(app, cache, offline=True)
 
 
+def test_git_checkout_refuses_dirty_repo_at_other_rev_and_rejects_ignored_files(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    subprocess.run(["git", "init", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.email", "bench@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.name", "Bench"], check=True)
+    (origin / ".gitignore").write_text("generated/\n", encoding="utf-8")
+    (origin / "Main.swift").write_text("struct V1 {}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(origin), "add", ".gitignore", "Main.swift"], check=True)
+    subprocess.run(["git", "-C", str(origin), "commit", "-m", "v1"], check=True, capture_output=True)
+    c1 = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    (origin / "Main.swift").write_text("struct V2 {}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(origin), "add", "Main.swift"], check=True)
+    subprocess.run(["git", "-C", str(origin), "commit", "-m", "v2"], check=True, capture_output=True)
+    c2 = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    cache = tmp_path / "cache"
+    app_v1 = {"id": "local-git", "sourceType": "git", "url": origin.as_uri(), "commit": c1}
+    app_v2 = {"id": "local-git", "sourceType": "git", "url": origin.as_uri(), "commit": c2}
+    repo_dir = bench.fetch_app(app_v1, cache, offline=False)
+
+    # Ignored file dropped under generated/ must fail cache validation.
+    gen_dir = repo_dir / "generated"
+    gen_dir.mkdir()
+    (gen_dir / "Injected.swift").write_text("struct Injected {}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="dirty"):
+        bench.fetch_app(app_v1, cache, offline=True)
+    (gen_dir / "Injected.swift").unlink()
+    gen_dir.rmdir()
+
+    # Uncommitted edit at c1 must NEVER be overwritten when fetching c2 online.
+    (repo_dir / "Main.swift").write_text("struct LocalEdit {}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="dirty"):
+        bench.fetch_app(app_v2, cache, offline=False)
+    assert (repo_dir / "Main.swift").read_text(encoding="utf-8") == "struct LocalEdit {}\n"
+
+
 def test_tampered_archive_cache_fails_offline_and_heals_online(tmp_path: Path) -> None:
     zip_path = tmp_path / "cache" / "archives" / "local-zip.zip"
     zip_path.parent.mkdir(parents=True)

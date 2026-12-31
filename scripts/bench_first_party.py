@@ -174,12 +174,16 @@ def _tree_sha256(root: Path) -> str:
     return h.hexdigest()
 
 
-def _verify_git_clean(repo_dir: Path, app_id: str, commit: str) -> None:
-    """Verify HEAD matches the pinned commit and working tree has zero modifications/untracked files."""
-    verified_head = _run_git_safe(["rev-parse", "HEAD"], cwd=repo_dir).stdout.strip()
-    if verified_head != commit:
-        raise RuntimeError(f"Repo {app_id} HEAD {verified_head} != pinned {commit}")
-    status = _run_git_safe(["status", "--porcelain", "--untracked-files=all"], cwd=repo_dir).stdout
+def _verify_git_clean(repo_dir: Path, app_id: str, commit: Optional[str]) -> None:
+    """Verify working tree has zero tracked, untracked, or ignored files (and optionally matches commit)."""
+    if commit is not None:
+        verified_head = _run_git_safe(["rev-parse", "HEAD"], cwd=repo_dir).stdout.strip()
+        if verified_head != commit:
+            raise RuntimeError(f"Repo {app_id} HEAD {verified_head} != pinned {commit}")
+    status = _run_git_safe(
+        ["status", "--porcelain", "--untracked-files=all", "--ignored=matching"],
+        cwd=repo_dir,
+    ).stdout
     if status.strip():
         raise RuntimeError(
             f"Cached repo {app_id} is dirty (refusing to run unmodified baseline):\n{status.strip()[:400]}"
@@ -256,19 +260,21 @@ def fetch_app(app: Dict[str, Any], cache_dir: Path, *, offline: bool = False) ->
         cur_head = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
         needs_checkout = just_cloned or _git_worktree_empty(repo_dir) or cur_head != commit
         if needs_checkout:
-            if offline and (just_cloned or _git_worktree_empty(repo_dir) or cur_head != commit):
+            if offline:
                 raise RuntimeError(
                     f"Offline mode: cached repo {app_id} not checked out at pinned {commit} (head={cur_head or 'none'})"
                 )
+            if not just_cloned and not _git_worktree_empty(repo_dir):
+                _verify_git_clean(repo_dir, app_id, commit=None)
             proc = subprocess.run(
-                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo_dir), "checkout", "--detach", "--force", commit],
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo_dir), "checkout", "--detach", commit],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             if proc.returncode != 0:
                 _run_git_safe(["fetch", "origin", commit], cwd=repo_dir)
-                _run_git_safe(["checkout", "--detach", "--force", commit], cwd=repo_dir)
+                _run_git_safe(["checkout", "--detach", commit], cwd=repo_dir)
         _verify_git_clean(repo_dir, app_id, commit)
         return repo_dir
 
