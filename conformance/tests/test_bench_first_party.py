@@ -227,16 +227,90 @@ def test_delta_ignores_message_rewording_on_preexisting_rule() -> None:
         "expectedRules": ["SWIFT-SHEET-FRAME"],
     }
     base = [
-        {"ruleId": "SWIFT-SHEET-FRAME", "line": 90, "snippet": ".sheet(SignUpView)", "message": "Sheet missing height", "severity": "error"},
+        {"ruleId": "SWIFT-SHEET-FRAME", "path": "App/Account/AccountView.swift", "line": 90, "snippet": ".sheet(SignUpView)", "message": "Sheet missing height", "severity": "error"},
     ]
     mutated = [
-        {"ruleId": "SWIFT-SHEET-FRAME", "line": 90, "snippet": ".sheet(ScrollView)", "message": "Sheet missing width and height", "severity": "error"},
+        {"ruleId": "SWIFT-SHEET-FRAME", "path": "App/Account/AccountView.swift", "line": 90, "snippet": ".sheet(SignUpView)", "message": "Sheet missing width and height", "severity": "error"},
     ]
     res = bench.evaluate_sabotage_result(sab, base, mutated)
     assert res["killed"] is False
     assert res["killedAnyNewFinding"] is False
     assert res["newFindingCount"] == 0
     assert res["blindSpot"] is True
+
+
+def test_delta_reports_newly_added_duplicate_line_not_preexisting_line() -> None:
+    sab = {
+        "id": "macos-stacked-presentation",
+        "platform": "macos",
+        "app": "apple-food-truck",
+        "targetFile": "App/Account/AccountView.swift",
+        "description": "Duplicate unsized sheet added at L95",
+        "expectedRules": ["SWIFT-SHEET-FRAME"],
+    }
+    base = [
+        {"ruleId": "SWIFT-SHEET-FRAME", "path": "App/Account/AccountView.swift", "line": 90, "snippet": ".sheet(", "message": "Missing explicit frame", "severity": "error"},
+    ]
+    mutated = [
+        {"ruleId": "SWIFT-SHEET-FRAME", "path": "App/Account/AccountView.swift", "line": 90, "snippet": ".sheet(", "message": "Missing explicit frame", "severity": "error"},
+        {"ruleId": "SWIFT-SHEET-FRAME", "path": "App/Account/AccountView.swift", "line": 95, "snippet": ".sheet(", "message": "Missing explicit frame", "severity": "error"},
+    ]
+    res = bench.evaluate_sabotage_result(sab, base, mutated)
+    assert res["killed"] is True
+    assert res["newFindingCount"] == 1
+    assert res["newFindings"][0]["line"] == 95
+
+
+def test_markdown_escapes_html_tags_and_shows_gap_kind() -> None:
+    report = {
+        "generatedAt": "2026-12-31T00:00:00Z",
+        "faberCommit": "0" * 12,
+        "mode": "sabotage",
+        "platformFilter": "windows",
+        "precision": [],
+        "sabotages": [
+            {
+                "id": "windows-listview-inside-scrollviewer",
+                "platform": "windows",
+                "app": "microsoft-winui-gallery",
+                "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+                "category": "layout",
+                "gapKind": "ruleGap",
+                "description": "Nests <ListView /> inside <ScrollViewer>.",
+                "expectedRules": ["windows.layout.nested-scroll"],
+                "baselineCount": 0,
+                "sabotagedCount": 0,
+                "newFindingCount": 0,
+                "newFindings": [],
+                "killed": False,
+                "killedAnyNewFinding": False,
+                "blindSpot": True,
+            }
+        ],
+        "sabotageSummary": {
+            "total": 1,
+            "killed": 0,
+            "killedAnyNew": 0,
+            "killRate": 0.0,
+            "byPlatform": [{"platform": "windows", "killed": 0, "killedAnyNew": 0, "total": 1, "killRate": 0.0}],
+            "blindSpots": [
+                {
+                    "id": "windows-listview-inside-scrollviewer",
+                    "platform": "windows",
+                    "category": "layout",
+                    "gapKind": "ruleGap",
+                    "description": "Nests <ListView /> inside <ScrollViewer>.",
+                    "expectedRules": ["windows.layout.nested-scroll"],
+                    "targetFile": "WinUIGallery/Pages/HomePage.xaml",
+                }
+            ],
+        },
+    }
+    md = bench.render_markdown(report)
+    assert "`ruleGap`" in md
+    assert "&lt;ListView /&gt;" in md
+    assert "&lt;ScrollViewer&gt;" in md
+    assert "<ListView />" not in md
 
 
 def test_missing_pillow_is_infra_not_asset_failure(tmp_path: Path) -> None:

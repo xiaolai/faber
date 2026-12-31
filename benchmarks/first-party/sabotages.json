@@ -41,7 +41,8 @@
       "app": "apple-food-truck",
       "targetFile": "App/Account/AccountView.swift",
       "category": "presentation",
-      "description": "Stacks a second sibling .sheet(isPresented:) modifier onto the same SwiftUI view.",
+      "gapKind": "detectorGap",
+      "description": "Stacks a second sibling .sheet(isPresented:) modifier onto the same SwiftUI view (secondary finding: the injected Text(\"Second sheet\") body also lacks an explicit frame and triggers SWIFT-SHEET-FRAME).",
       "anchor": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }",
       "replacement": "        .sheet(isPresented: $isSignUpSheetPresented) {\n            NavigationStack {\n                SignUpView(model: model)\n            }\n        }\n        .sheet(isPresented: $isSignOutAlertPresented) {\n            Text(\"Second sheet\")\n        }",
       "expectedRules": ["SWIFT-STACKED-PRESENTATION"]
@@ -217,7 +218,8 @@
       "app": "microsoft-winui-gallery",
       "targetFile": "WinUIGallery/Pages/HomePage.xaml",
       "category": "layout",
-      "description": "Nests <ListView /> inside <ScrollViewer> breaking UI virtualization (blind-spot probe).",
+      "gapKind": "ruleGap",
+      "description": "Nests <ListView /> inside <ScrollViewer> breaking UI virtualization (rule-gap probe; no nested-scroll rule implemented yet).",
       "anchor": "                <controls:HomePageHeader />",
       "replacement": "                <controls:HomePageHeader />\n                <ScrollViewer><ListView /></ScrollViewer>",
       "expectedRules": ["windows.layout.nested-scroll"]
@@ -261,7 +263,8 @@
       "app": "android-nowinandroid",
       "targetFile": "feature/settings/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/settings/impl/SettingsDialog.kt",
       "category": "shell",
-      "description": "Injects legacy AndroidView WebView interop inside a Compose screen (blind-spot probe).",
+      "gapKind": "ruleGap",
+      "description": "Injects legacy AndroidView WebView interop inside a Compose screen (rule-gap probe; no Android interop shell rule implemented yet).",
       "anchor": "        title = {\n            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )\n        },",
       "replacement": "        title = {\n            AndroidView(factory = { android.webkit.WebView(it) })\n            Text(\n                text = stringResource(string.feature_settings_impl_title),\n                style = MaterialTheme.typography.titleLarge,\n            )\n        },",
       "expectedRules": ["android.shell.native"]

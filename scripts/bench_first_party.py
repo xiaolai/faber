@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import fnmatch
 import hashlib
+import html
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -590,28 +591,68 @@ def apply_sabotage(content: str, sabotage: Dict[str, Any]) -> str:
     return content.replace(anchor, replacement, 1)
 
 
+def _md_escape_cell(text: str) -> str:
+    """Escape raw HTML/pipes/newlines for safe Markdown table cells."""
+    return html.escape(text, quote=False).replace("|", "\\|").replace("\n", " ")
+
+
 def compute_finding_delta(
     baseline_findings: Sequence[Dict[str, Any]],
     sabotaged_findings: Sequence[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Return only newly excess findings by ruleId so wording/line shifts never inflate recall."""
-    base_counts = Counter(str(f.get("ruleId") or "") for f in baseline_findings)
-    delta: List[Dict[str, Any]] = []
-    # Prefer findings whose (snippet, message) did not appear in baseline when choosing representatives.
-    base_exact = {(str(f.get("ruleId") or ""), str(f.get("snippet") or "").strip(), str(f.get("message") or "").strip()) for f in baseline_findings}
-    ordered = sorted(
-        sabotaged_findings,
-        key=lambda f: (
-            (str(f.get("ruleId") or ""), str(f.get("snippet") or "").strip(), str(f.get("message") or "").strip()) in base_exact,
+    """Return only newly excess findings per ruleId using 4-pass 1-for-1 matching.
+
+    Matches exact (ruleId, path, line, snippet, message) first so unchanged findings
+    (e.g. pre-existing L90) are consumed before newly introduced duplicates (e.g. L95),
+    then falls back through line-shifted, reworded, and ruleId-only consumption so
+    neither line shifts nor diagnostic rewording can inflate sabotage recall.
+    """
+    key_extractors = (
+        lambda f: (
+            str(f.get("ruleId") or ""),
+            str(f.get("path") or ""),
+            int(f.get("line") or 0),
+            str(f.get("snippet") or "").strip(),
+            str(f.get("message") or "").strip(),
         ),
+        lambda f: (
+            str(f.get("ruleId") or ""),
+            str(f.get("path") or ""),
+            str(f.get("snippet") or "").strip(),
+            str(f.get("message") or "").strip(),
+        ),
+        lambda f: (
+            str(f.get("ruleId") or ""),
+            str(f.get("path") or ""),
+            str(f.get("snippet") or "").strip(),
+        ),
+        lambda f: (str(f.get("ruleId") or ""),),
     )
-    excess = Counter(str(f.get("ruleId") or "") for f in sabotaged_findings) - base_counts
-    for item in ordered:
-        rid = str(item.get("ruleId") or "")
-        if excess[rid] > 0:
-            excess[rid] -= 1
-            delta.append(item)
-    return delta
+
+    unmatched_base = list(baseline_findings)
+    unmatched_sab = list(sabotaged_findings)
+    for key_fn in key_extractors:
+        base_counts = Counter(key_fn(f) for f in unmatched_base)
+        next_sab: List[Dict[str, Any]] = []
+        consumed_base = Counter()
+        for item in unmatched_sab:
+            k = key_fn(item)
+            if base_counts[k] > 0:
+                base_counts[k] -= 1
+                consumed_base[k] += 1
+            else:
+                next_sab.append(item)
+        next_base: List[Dict[str, Any]] = []
+        for item in unmatched_base:
+            k = key_fn(item)
+            if consumed_base[k] > 0:
+                consumed_base[k] -= 1
+            else:
+                next_base.append(item)
+        unmatched_base = next_base
+        unmatched_sab = next_sab
+
+    return unmatched_sab
 
 
 def evaluate_sabotage_result(
@@ -631,6 +672,7 @@ def evaluate_sabotage_result(
         "app": str(sabotage["app"]),
         "targetFile": str(sabotage["targetFile"]),
         "category": str(sabotage.get("category") or "defect"),
+        "gapKind": str(sabotage.get("gapKind") or "detectorGap"),
         "description": str(sabotage.get("description") or ""),
         "expectedRules": expected_rules,
         "baselineCount": len(baseline_findings),
@@ -890,13 +932,14 @@ def render_markdown(report: Dict[str, Any]) -> str:
         lines.append("## Blind Spots (Survived Sabotages)")
         lines.append("")
         if blind_spots:
-            lines.append("| ID | Platform | Category | Expected Rules | Target File | Why It Matters |")
-            lines.append("| --- | --- | --- | --- | --- | --- |")
+            lines.append("| ID | Platform | Gap Kind | Category | Expected Rules | Target File | Why It Matters |")
+            lines.append("| --- | --- | --- | --- | --- | --- | --- |")
             for bs in blind_spots:
                 exp_rules = ", ".join(f"`{er}`" for er in bs["expectedRules"])
-                desc = bs["description"].replace("|", "\\|")
+                gap_kind = bs.get("gapKind") or "detectorGap"
+                desc = _md_escape_cell(bs["description"])
                 lines.append(
-                    f"| `{bs['id']}` | `{bs['platform']}` | `{bs['category']}` | {exp_rules} | "
+                    f"| `{bs['id']}` | `{bs['platform']}` | `{gap_kind}` | `{bs['category']}` | {exp_rules} | "
                     f"`{bs['targetFile']}` | {desc} |"
                 )
         else:
@@ -919,7 +962,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
             for r, fired, missing in partials:
                 fired_str = ", ".join(f"`{x}`" for x in fired)
                 miss_str = ", ".join(f"`{x}`" for x in missing)
-                desc = r["description"].replace("|", "\\|")
+                desc = _md_escape_cell(r["description"])
                 lines.append(
                     f"| `{r['id']}` | `{r['platform']}` | {fired_str} | {miss_str} | {desc} |"
                 )
