@@ -2262,7 +2262,7 @@
   "conformance/analyzers/common.py": {
     "reason": "Makes Placeholder case-insensitive with asset URI/filename exclusion via has_placeholder_copy, adds TODO: string literal detection, and recognizes theme/Color(s).kt in is_token_definition_file (#4060).",
     "role": "adapter",
-    "sha256": "c09a629a8e477c06cb07a194eb63464b475d576ba043b0e7f13aa56b046343c0"
+    "sha256": "d0ab0fc39c50281a4206d2c767f4464d52f5a93d07cb102c0f7a2bd7d482ace1"
   },
   "conformance/analyzers/csharp_ast.py": {
     "reason": "Restricts windows.input.ime-composition away from non-text item-activation KeyDown subscriptions (#4060).",
@@ -2272,17 +2272,17 @@
   "conformance/analyzers/kotlin_ast.py": {
     "reason": "Detects raw fontSize = <n>.sp, exempts Color.TRANSPARENT, masks @Preview bodies from placeholder checks, exempts dialog HorizontalDivider, and implements android.shell.native (#4060).",
     "role": "adapter",
-    "sha256": "b190da2331ad95260cd93c96d44d41f84292d3ff96aebfe1602fa99646c27242"
+    "sha256": "01b006b5a600a54a4764ba0dafdf07713da17ff1c6b862f2daea336c5d6f9e5c"
   },
   "conformance/analyzers/rust_ast.py": {
     "reason": "Detects literal CSS font-size px/pt, exempts dark-media paired CSS custom properties in universal token mode, reports invalid CSS rgba alpha > 1.0, and includes CSS property name context (#4060).",
     "role": "adapter",
-    "sha256": "cda45f79f82b48d42acaebf77b37f88f057762d8d1b7e6e82f130358a0cd776b"
+    "sha256": "df6546a2c47c883289ac2b9f2fc3f386209414dbbf816cbb7e48def6b3b95315"
   },
   "conformance/analyzers/swift_ast.py": {
     "reason": "Unwraps sole-child NavigationStack modifier tail in SWIFT-SHEET-FRAME, detects Color/NSColor/UIColor(red:...) with contrast notes in TOK-002, exempts HStack split-pane Divider(), and skips String(localized:, comment:) placeholders (#4060).",
     "role": "adapter",
-    "sha256": "b7ccc2d3399d9a2043e8b2daef7f16fcab7d9eb6a8fabb2813d413bcbdd58897"
+    "sha256": "93a625c0f96721df86963ce48301807d0e575d8a48f1958762e0b306fa8b5aba"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Extracts callees from AST function/field/target/navigation/member_access nodes with language-aware quote delimiters (Wave C, #3620).",
@@ -2302,12 +2302,12 @@
   "conformance/asset_gate.py": {
     "reason": "Composites all visible non-background .icon layers before optical_ink_ratio and respects Contents.json idiom/platform plus <=64px legacy macOS raster skip (#4060).",
     "role": "adapter",
-    "sha256": "72f8d103b4708c2d29c64528de6fe5931b56898f31e48084b3073fe135085f4d"
+    "sha256": "0e025e0179b07e653f652e3510b4b054ae40725e94828682c651472eee4f7571"
   },
   "conformance/audit.py": {
     "reason": "Adds --token-mode auto|strict|universal (default strict for legacy compatibility) with universal-mode severity downgrades for spacing/frame literals and registers new Wave 2 inline waiver tags (#4060).",
     "role": "adapter",
-    "sha256": "52aba5e61b9662ab0d4c9dd6777cd09d074457a7bbfb4ab7e5ec0f20f5aea918"
+    "sha256": "61da462453660872d136ffa31c9fbcab70498dfc5bcf159af56155a7424660df"
   },
   "conformance/blades/__init__.py": {
     "reason": "Exports shared blade protocol constants and validation helpers.",

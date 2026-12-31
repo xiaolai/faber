@@ -486,6 +486,7 @@ _UNIVERSAL_LAYOUT_TOKEN_RULES: frozenset[str] = frozenset({
     "android.layout.tokens",
     "harmony.layout.tokens",
     "linux.layout.tokens",
+    "web.layout.tokens",
 })
 _UNIVERSAL_COLOR_TOKEN_RULES: frozenset[str] = frozenset({
     "TOK-002",
@@ -512,7 +513,7 @@ _COLOR_CSS_RGB_RE = re.compile(
     r"\brgba?\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)"
 )
 _FOREGROUND_COLOR_HINT_RE = re.compile(
-    r"(?:\bForeground\b|\bcolor\s*[:=]|\bin CSS '(?:color|fill|stroke|outline-color|border-color)'|\bforegroundStyle\b|\btint\b|\bstroke\b|\bColor\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?red\s*:)",
+    r"(?:\bForeground\b|\bcolor\s*[:=]|\bin property '(?:color|contentColor|textColor|tint|iconTint|borderColor|strokeColor|foreground\w*)'|\bin CSS '(?:color|fill|stroke|outline-color|border-color)'|\bforegroundStyle\b|\btint\b|\bstroke\b|\bColor\s*\(\s*(?:\.[A-Za-z]+\s*,\s*)?red\s*:)",
     re.IGNORECASE,
 )
 
@@ -617,7 +618,14 @@ def _apply_universal_token_policy(enriched: Dict[str, Any]) -> None:
             enriched["severity"] = "info"
     elif rid in _UNIVERSAL_COLOR_TOKEN_RULES:
         low_msg = message.lower()
-        if "invalid alpha" in low_msg or "focus/border ring" in low_msg or "traffic light" in low_msg:
+        if (
+            "invalid alpha" in low_msg
+            or "focus/border ring" in low_msg
+            or "focus ring" in low_msg
+            or "focus halo" in low_msg
+            or ":focus rule mutates" in low_msg
+            or "traffic light" in low_msg
+        ):
             return
         if _is_low_contrast_raw_color(snippet, message) and (
             _FOREGROUND_COLOR_HINT_RE.search(snippet)

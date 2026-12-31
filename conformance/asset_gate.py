@@ -653,6 +653,16 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             continue
         if family == "web":
             add_web(path)
+        elif family == "ios" and path.parent.suffix.lower() == ".appiconset" and path.suffix.lower() == ".png":
+            entries = _load_appiconset_entries(path.parent).get(path.name.lower(), [])
+            if _is_watch_only_appiconset_entries(entries):
+                continue
+            if _is_mac_only_appiconset_entries(entries):
+                found["macos"].append(path)
+            else:
+                found["ios"].append(path)
+                if _has_mac_appiconset_entry(entries):
+                    found["macos"].append(path)
         elif family:
             found[family].append(path)
 
@@ -795,13 +805,34 @@ def _is_ios_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
     return False
 
 
+def _has_mac_appiconset_entry(entries: Sequence[Dict[str, Any]]) -> bool:
+    for entry in entries:
+        plat = str(entry.get("platform") or "").strip().lower()
+        idiom = str(entry.get("idiom") or "").strip().lower()
+        if plat == "macos" or (not plat and idiom == "mac"):
+            return True
+    return False
+
+
+def _is_watch_only_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
+    if not entries:
+        return False
+    for entry in entries:
+        plat = str(entry.get("platform") or "").strip().lower()
+        idiom = str(entry.get("idiom") or "").strip().lower()
+        if plat == "watchos" or (not plat and idiom == "watch"):
+            continue
+        return False
+    return True
+
+
 def _is_ios_only_appiconset_entries(entries: Sequence[Dict[str, Any]]) -> bool:
     if not entries:
         return False
     for entry in entries:
         plat = str(entry.get("platform") or "").strip().lower()
         idiom = str(entry.get("idiom") or "").strip().lower()
-        if plat == "ios" or (not plat and idiom in {"iphone", "ipad", "ios-marketing"}):
+        if plat in {"ios", "watchos"} or (not plat and idiom in {"iphone", "ipad", "ios-marketing", "watch"}):
             continue
         return False
     return True
@@ -828,18 +859,20 @@ def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platf
             if path.parent not in appiconset_cache:
                 appiconset_cache[path.parent] = _load_appiconset_entries(path.parent)
             entries = appiconset_cache[path.parent].get(path.name.lower(), [])
+            if _is_watch_only_appiconset_entries(entries):
+                continue
             if platform == "ios" and _is_mac_only_appiconset_entries(entries):
                 continue
             if platform == "macos" and _is_ios_only_appiconset_entries(entries):
                 continue
         image = _open_rgba(path)
         ratio = optical_ink_ratio(image)
-        if in_appiconset and platform == "ios" and image.size == (1024, 1024) and _is_full_bleed_opaque(image):
+        if in_appiconset and platform == "ios" and image.size[0] == image.size[1] and _is_full_bleed_opaque(image):
             if not entries or _is_ios_appiconset_entries(entries):
                 _check(
                     checks, check_id=check_id, platform=platform, path=path,
                     ok=True, metric=ratio,
-                    detail=f"iOS 1024x1024 full-bleed opaque icon ({ratio:.3f}); OS applies squircle mask",
+                    detail=f"iOS {image.size[0]}x{image.size[1]} full-bleed opaque icon ({ratio:.3f}); OS applies squircle mask",
                 )
                 continue
         if in_appiconset and max(image.size) <= 64 and (not entries or _is_mac_only_appiconset_entries(entries)):
@@ -918,6 +951,8 @@ def _resolve_icon_bundle_foreground_layers(
                     opacity = max(0.0, min(1.0, opacity))
                     if opacity > 0.0:
                         resolved_layers.append((candidate, scale, opacity, (tx, ty)))
+                    else:
+                        excluded_bg_names.add(Path(image_name).name.lower())
                     break
     return resolved_layers, excluded_bg_names
 
@@ -1036,7 +1071,7 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
             _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no visible foreground PNG.")
             return
         layers = [(fallback, 1.0, 1.0, (0.0, 0.0))]
-    if len(layers) == 1:
+    if len(layers) == 1 and layers[0][3] == (0.0, 0.0):
         foreground, scale, opacity, _trans = layers[0]
         try:
             img = _rasterize_svg_to_rgba(foreground) if foreground.suffix.lower() == ".svg" else _open_rgba(foreground)
@@ -1059,8 +1094,8 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
                 return
             _composite_icon_layer(composite, img, scale=scale, opacity=opacity, translation=translation)
         ratio = optical_ink_ratio(composite)
-        report_path = icon_json
-        layer_note = f" (composited {len(layers)} visible foreground layers)"
+        report_path = icon_json if len(layers) > 1 else layers[0][0]
+        layer_note = f" (composited {len(layers)} visible foreground layers)" if len(layers) > 1 else ""
     warn_suffix = f"; note: {'; '.join(layer_warnings)}" if layer_warnings else ""
     _check(
         checks, check_id=check_id, platform=platform, path=report_path,

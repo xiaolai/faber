@@ -35,13 +35,19 @@ _PLACEHOLDER_ASSET_URI_RE = re.compile(
     r"|(?<![A-Za-z0-9])[A-Za-z0-9_./\\-]+\.(?:png|jpe?g|svg|webp|ico|gif|bmp)\b",
     re.IGNORECASE,
 )
+_PLACEHOLDER_DOM_LOOKUP_RE = re.compile(
+    r"(?:\b(?:getAttribute|setAttribute|hasAttribute|removeAttribute)\s*\(\s*['\"]placeholder['\"]"
+    r"|\.\s*placeholder\b)",
+    re.IGNORECASE,
+)
 
 
 def has_placeholder_copy(text: str) -> bool:
-    """Return True when text contains placeholder UI copy outside asset URIs or image filenames."""
+    """Return True when text contains placeholder UI copy outside asset URIs, image filenames, or DOM lookups."""
     if not text:
         return False
     cleaned = _PLACEHOLDER_ASSET_URI_RE.sub("", text)
+    cleaned = _PLACEHOLDER_DOM_LOOKUP_RE.sub("", cleaned)
     return any(pat.search(cleaned) for pat in PLACEHOLDER_PATTERNS)
 
 LAUNDERING_CONTAINER_RE = re.compile(
@@ -218,13 +224,13 @@ def is_token_definition_file(
     patterns = [p.strip().lstrip("./") for p in extra_token_files]
     extra = any(p and (fnmatch.fnmatch(path.name, p) or fnmatch.fnmatch(posix, p)
                        or fnmatch.fnmatch(posix, f"*/{p}")) for p in patterns)
-    is_theme_color_kt = (
+    is_theme_token_kt = (
         path.suffix.lower() == ".kt"
-        and path.stem.lower() in {"color", "colors"}
+        and path.stem.lower() in {"color", "colors", "type", "typography"}
         and any(part.lower() == "theme" for part in path.parts[:-1])
     )
     return evaluate("token", is_generated_token_file(path, source), bool(TOKEN_DEF_STEM_RE.search(path.stem)),
-                    path.suffix.lower() == ".css", bool(CODE_THEME_STEM_RE.search(path.stem)), extra or is_theme_color_kt)
+                    path.suffix.lower() == ".css", bool(CODE_THEME_STEM_RE.search(path.stem)), extra or is_theme_token_kt)
 
 
 def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -> bool:

@@ -355,10 +355,18 @@ def analyze_kotlin(
     # TOK-002: Raw hex Color(0xFF...) or named Color.* literals (excluding Transparent/TRANSPARENT/Unspecified)
     if not is_token_definition_file(path, source):
         for m in _KT_NAMED_COLOR_RE.finditer(code):
+            line_start = code.rfind("\n", 0, m.start()) + 1
+            before = code[line_start : m.start()]
+            prop_m = re.search(
+                r"\b(color|contentColor|textColor|tint|iconTint|borderColor|strokeColor|foreground\w*)\s*=\s*$",
+                before,
+                re.IGNORECASE,
+            )
+            prop_note = f" (in property '{prop_m.group(1)}')" if prop_m else ""
             findings.append(
                 make_finding(
                     "TOK-002",
-                    f"Raw color literal '{m.group(0)}' forbidden; use DSTokens color tokens.",
+                    f"Raw color literal '{m.group(0)}'{prop_note} forbidden; use DSTokens color tokens.",
                     path=file_str,
                     line=line_at_offset(code, m.start()),
                     snippet=m.group(0),

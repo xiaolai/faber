@@ -266,7 +266,8 @@ _CSS_FONT_SIZE_LITERAL_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(px|pt)\b", re.IGNOR
 
 
 def _dark_paired_custom_props(css: str) -> Set[str]:
-    paired: Set[str] = set()
+    dark_props: Set[str] = set()
+    dark_spans: List[Tuple[int, int]] = []
     for m in _CSS_DARK_MEDIA_RE.finditer(css):
         depth = 1
         i = m.end()
@@ -277,10 +278,22 @@ def _dark_paired_custom_props(css: str) -> Set[str]:
             elif css[i] == "}":
                 depth -= 1
             i += 1
+        dark_spans.append((m.start(), i))
         block = css[m.end() : max(m.end(), i - 1)]
         for prop_m in re.finditer(r"(--[\w-]+)\s*:", block):
-            paired.add(prop_m.group(1))
-    return paired
+            dark_props.add(prop_m.group(1))
+    if not dark_props:
+        return set()
+    light_parts: List[str] = []
+    pos = 0
+    for s, e in sorted(dark_spans):
+        if s > pos:
+            light_parts.append(css[pos:s])
+        pos = max(pos, e)
+    light_parts.append(css[pos:])
+    light_css = "".join(light_parts)
+    light_props = {prop_m.group(1) for prop_m in re.finditer(r"(--[\w-]+)\s*:", light_css)}
+    return dark_props & light_props
 
 
 def _has_invalid_rgba_alpha(text: str) -> Optional[str]:

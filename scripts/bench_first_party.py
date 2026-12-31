@@ -402,16 +402,21 @@ def _group_precision_findings(findings: Sequence[Dict[str, Any]]) -> Dict[str, A
             entry["infoCount"] += 1
         else:
             entry["blockingCount"] += 1
-        if len(entry["samples"]) < SAMPLE_LIMIT:
-            entry["samples"].append(
-                {
-                    "path": str(item.get("path") or ""),
-                    "line": int(item.get("line") or 0),
-                    "snippet": str(item.get("snippet") or "")[:180],
-                    "message": str(item.get("message") or "")[:220],
-                    "severity": sev,
-                }
-            )
+        sample = {
+            "path": str(item.get("path") or ""),
+            "line": int(item.get("line") or 0),
+            "snippet": str(item.get("snippet") or "")[:180],
+            "message": str(item.get("message") or "")[:220],
+            "severity": sev,
+        }
+        samples = entry["samples"]
+        if len(samples) < SAMPLE_LIMIT:
+            samples.append(sample)
+        elif sev != "info":
+            for idx, existing in enumerate(samples):
+                if existing.get("severity") == "info":
+                    samples[idx] = sample
+                    break
     sorted_rules = sorted(by_rule.values(), key=lambda r: (-r["count"], r["ruleId"]))
     return {
         "totalFindings": len(findings),

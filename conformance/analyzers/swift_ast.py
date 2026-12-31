@@ -1899,7 +1899,7 @@ _SWIFT_RGB_COLOR_RE = re.compile(
     r"red\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
     r"green\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)\s*,\s*"
     r"blue\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*255(?:\.0)?)?)"
-    r"(?:\s*,\s*(?:opacity|alpha)\s*:\s*[0-9.]+)?\s*\)"
+    r"(?:\s*,\s*(?:opacity|alpha)\s*:\s*([0-9.]+))?\s*\)"
 )
 
 
@@ -1916,16 +1916,25 @@ def _rgb_unit(raw: str) -> float:
     return float(raw)
 
 
-def _swift_rgb_contrast_note(r_raw: str, g_raw: str, b_raw: str) -> str:
+def _swift_rgb_contrast_note(r_raw: str, g_raw: str, b_raw: str, alpha_raw: Optional[str] = None) -> str:
     try:
         r, g, b = _rgb_unit(r_raw), _rgb_unit(g_raw), _rgb_unit(b_raw)
+        alpha = max(0.0, min(1.0, float(alpha_raw))) if alpha_raw is not None else 1.0
     except (ValueError, ZeroDivisionError):
         return ""
-    lum = 0.2126 * _srgb_channel_lum(r) + 0.7152 * _srgb_channel_lum(g) + 0.0722 * _srgb_channel_lum(b)
-    dark_bg = 0.2126 * _srgb_channel_lum(0x1C / 255.0) + 0.7152 * _srgb_channel_lum(0x1C / 255.0) + 0.0722 * _srgb_channel_lum(0x1E / 255.0)
-    c_light = (1.05) / (lum + 0.05)
-    c_dark = (max(lum, dark_bg) + 0.05) / (min(lum, dark_bg) + 0.05)
-    return f" (contrast vs light={c_light:.2f}:1, dark={c_dark:.2f}:1)"
+
+    def _contrast(bg: Tuple[float, float, float]) -> float:
+        cr = r * alpha + bg[0] * (1.0 - alpha)
+        cg = g * alpha + bg[1] * (1.0 - alpha)
+        cb = b * alpha + bg[2] * (1.0 - alpha)
+        fg_lum = 0.2126 * _srgb_channel_lum(cr) + 0.7152 * _srgb_channel_lum(cg) + 0.0722 * _srgb_channel_lum(cb)
+        bg_lum = 0.2126 * _srgb_channel_lum(bg[0]) + 0.7152 * _srgb_channel_lum(bg[1]) + 0.0722 * _srgb_channel_lum(bg[2])
+        return (max(fg_lum, bg_lum) + 0.05) / (min(fg_lum, bg_lum) + 0.05)
+
+    c_light = _contrast((1.0, 1.0, 1.0))
+    c_dark = _contrast((0x1C / 255.0, 0x1C / 255.0, 0x1E / 255.0))
+    alpha_note = f", alpha={alpha:.2f}" if alpha < 1.0 else ""
+    return f" (contrast vs light={c_light:.2f}:1, dark={c_dark:.2f}:1{alpha_note})"
 
 
 def _unwrap_single_navstack_child(scope: str) -> Optional[str]:
@@ -1939,6 +1948,9 @@ def _unwrap_single_navstack_child(scope: str) -> Optional[str]:
         return None
     # Reject if NavigationStack itself is followed by another sibling view expression.
     nav_tail = _extract_modifier_tail(trimmed, close_b + 1, max_chars=800)
+    rem_after_nav = trimmed[close_b + 1 + len(nav_tail) :].strip()
+    if rem_after_nav and not rem_after_nav.startswith("#"):
+        return None
     inner_trim = _strip_closure_param_header(inner)
     if not inner_trim:
         return None
@@ -2811,7 +2823,7 @@ def analyze_swift_with_meta(
             if key in seen_hex_locs:
                 continue
             seen_hex_locs.add(key)
-            contrast_note = _swift_rgb_contrast_note(m.group(1), m.group(2), m.group(3))
+            contrast_note = _swift_rgb_contrast_note(m.group(1), m.group(2), m.group(3), m.group(4))
             findings.append(
                 make_finding(
                     "TOK-002",

@@ -79,10 +79,17 @@ def test_asset_gate_appiconset_ios_full_bleed_and_legacy_mac_sizes(tmp_path: Pat
     _save_rect_png(appiconset / "icon_128x128.png", (11, 11, 117, 117), size=128)
     # Invalid 128x128 macOS raster (40/128 = 0.312) must still fail on macos
     _save_rect_png(appiconset / "icon_bad_128.png", (44, 44, 84, 84), size=128)
+    # Full-bleed opaque 180px iPhone & 167px iPad & watchOS 1024px slots emitted by AppleIconCompiler.exportAppIconSet
+    Image.new("RGBA", (180, 180), (20, 80, 180, 255)).save(appiconset / "iphone_180.png", "PNG")
+    Image.new("RGBA", (167, 167), (20, 80, 180, 255)).save(appiconset / "ipad_167.png", "PNG")
+    Image.new("RGBA", (1024, 1024), (20, 80, 180, 255)).save(appiconset / "watch_1024.png", "PNG")
     (appiconset / "Contents.json").write_text(
         json.dumps({
             "images": [
                 {"filename": "IosIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"},
+                {"filename": "iphone_180.png", "idiom": "iphone", "scale": "3x", "size": "60x60"},
+                {"filename": "ipad_167.png", "idiom": "ipad", "scale": "2x", "size": "83.5x83.5"},
+                {"filename": "watch_1024.png", "idiom": "universal", "platform": "watchos", "size": "1024x1024"},
                 {"filename": "icon_16x16.png", "idiom": "mac", "scale": "1x", "size": "16x16"},
                 {"filename": "icon_32x32.png", "idiom": "mac", "scale": "1x", "size": "32x32"},
                 {"filename": "icon_128x128.png", "idiom": "mac", "scale": "1x", "size": "128x128"},
@@ -94,18 +101,45 @@ def test_asset_gate_appiconset_ios_full_bleed_and_legacy_mac_sizes(tmp_path: Pat
 
     ios_report = asset_gate.audit_assets(tmp_path, platform="ios")
     assert ios_report["exitCode"] == 0, ios_report
-    assert len(ios_report["checks"]) == 1
-    assert ios_report["checks"][0]["path"].endswith("IosIcon.png")
+    assert sorted(Path(c["path"]).name for c in ios_report["checks"]) == [
+        "IosIcon.png", "ipad_167.png", "iphone_180.png",
+    ]
 
-    mac_checks: list[dict] = []
-    asset_gate._audit_apple_dock(sorted(appiconset.glob("*.png")), mac_checks, "macos", "APPLE-DOCK-INK")
-    failed_paths = [Path(c["path"]).name for c in mac_checks if c["status"] == "FAIL"]
+    mac_report = asset_gate.audit_assets(tmp_path, platform="macos")
+    assert mac_report["exitCode"] == 1
+    failed_paths = [Path(c["path"]).name for c in mac_report["checks"] if c["status"] == "FAIL"]
     assert failed_paths == ["icon_bad_128.png"]
+
+    all_report = asset_gate.audit_assets(tmp_path)
+    assert all_report["exitCode"] == 1
+    assert [Path(c["path"]).name for c in all_report["checks"] if c["status"] == "FAIL"] == ["icon_bad_128.png"]
+
+
+def test_asset_gate_zero_opacity_and_single_layer_translation(tmp_path: Path) -> None:
+    zero_bundle = tmp_path / "Zero.icon"
+    _save_rect_png(zero_bundle / "Assets" / "fg.png", (112, 112, 912, 912))
+    (zero_bundle / "icon.json").write_text(
+        json.dumps({"groups": [{"layers": [{"image-name": "fg.png", "opacity": 0.0}]}]}),
+        encoding="utf-8",
+    )
+    zero_report = asset_gate.audit_assets(zero_bundle, platform="macos")
+    assert zero_report["exitCode"] == 1, zero_report
+
+    shifted_bundle = tmp_path / "Shifted.icon"
+    _save_rect_png(shifted_bundle / "Assets" / "fg.png", (112, 112, 912, 912))
+    (shifted_bundle / "icon.json").write_text(
+        json.dumps({"groups": [{"layers": [{"image-name": "fg.png", "position": {"translation-in-points": [256, 256]}}]}]}),
+        encoding="utf-8",
+    )
+    shifted_report = asset_gate.audit_assets(shifted_bundle, platform="macos")
+    assert shifted_report["exitCode"] == 1, shifted_report
+    assert shifted_report["checks"][0]["metric"] < 0.72
 
 
 def test_common_placeholder_and_theme_color_kt() -> None:
     assert common.has_placeholder_copy("ms-appx:///Assets/ControlImages/Placeholder.png") is False
     assert common.has_placeholder_copy("images/placeholder.svg") is False
+    assert common.has_placeholder_copy("el.getAttribute('placeholder') || el.placeholder") is False
     assert common.has_placeholder_copy("placeholder text") is True
     assert common.has_placeholder_copy("TODO: placeholder") is True
     assert common.find_placeholders('let p = "TODO: placeholder"\n') == [(1, '"TODO: placeholder"')]
@@ -113,6 +147,7 @@ def test_common_placeholder_and_theme_color_kt() -> None:
 
     assert common.is_token_definition_file(Path("core/theme/Color.kt"), "val Red = Color(0xFFFF0000)") is True
     assert common.is_token_definition_file(Path("core/theme/Colors.kt"), "val Red = Color(0xFFFF0000)") is True
+    assert common.is_token_definition_file(Path("core/theme/Type.kt"), "val Typo = Typography()") is True
     assert common.is_token_definition_file(Path("core/ui/Color.kt"), "val Red = Color(0xFFFF0000)") is False
 
 
@@ -222,6 +257,21 @@ struct BadView: View {
     assert any(f.rule_id == "TOK-002" and "contrast vs light=" in f.message for f in f_bad)
     assert any(f.rule_id == "TOK-003" for f in f_bad)
 
+    # Sibling unsized ScrollView after a framed NavigationStack inside .sheet MUST still trigger SWIFT-SHEET-FRAME.
+    swift_sib = """
+import SwiftUI
+struct SibView: View {
+    @State var show = false
+    var body: some View {
+        Text("Host").sheet(isPresented: $show) {
+            NavigationStack { Text("Top").frame(minWidth: 300, minHeight: 300) }
+            ScrollView { Text("Sibling") }
+        }
+    }
+}
+"""
+    assert any(f.rule_id == "SWIFT-SHEET-FRAME" for f in swift_ast.analyze_swift(Path("Sib.swift"), swift_sib, platform="macos"))
+
 
 def test_kotlin_font_sp_transparent_preview_dialog_and_webview() -> None:
     kt_src = """
@@ -271,7 +321,7 @@ def test_rust_gtk_css_font_size_dark_pair_and_invalid_alpha() -> None:
     css = """
 :root { --osd-bg: rgba(240, 240, 240, 0.75); }
 @media (prefers-color-scheme: dark) {
-  :root { --osd-bg: rgba(0, 0, 0, 0.65); }
+  :root { --osd-bg: rgba(0, 0, 0, 0.65); --dark-only: rgba(12, 12, 12, 0.5); }
 }
 .bad-font { font-size: 11px; }
 .ok-font { font-size: var(--body-size); }
@@ -287,6 +337,7 @@ def test_rust_gtk_css_font_size_dark_pair_and_invalid_alpha() -> None:
     assert any("--osd-bg" not in f.snippet and "rgba(240, 240, 240, 0.75)" in f.snippet for f in strict_f)
     assert not any("rgba(240, 240, 240, 0.75)" in f.snippet for f in univ_f)
     assert not any("rgba(0, 0, 0, 0.65)" in f.snippet for f in univ_f)
+    assert any("rgba(12, 12, 12, 0.5)" in f.snippet for f in univ_f)
     assert any("invalid alpha" in f.message.lower() and f.severity == "error" for f in univ_f)
 
 
@@ -334,3 +385,29 @@ def test_audit_token_mode_auto_strict_universal(tmp_path: Path) -> None:
     sp_legacy = audit.run_unified_audit(target_path=app_dir, platform="windows", static=True, strict=True)
     assert sp_legacy["tokenMode"] == "strict"
     assert all(f["severity"] == "error" for f in sp_legacy["findings"])
+
+    # Web spacing downgrades to info, while Web :focus border-color mutation stays error in universal mode.
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "style.css").write_text(
+        ".card { padding: 12px; }\ninput:focus { border-color: var(--accent-primary); }\n",
+        encoding="utf-8",
+    )
+    web_res = audit.run_unified_audit(target_path=web_dir, platform="web", static=True, strict=True, token_mode="auto")
+    assert web_res["tokenMode"] == "universal"
+    assert web_res["exitCode"] == 1
+    web_sevs = {(f["ruleId"], f["severity"]) for f in web_res["findings"]}
+    assert ("web.layout.tokens", "info") in web_sevs
+    assert ("web.color.semantic", "error") in web_sevs
+
+    # Android low-contrast Color(0xFF9E9E9E) assigned to color= stays warning (fails --strict) in universal mode.
+    kt_dir = tmp_path / "kt"
+    kt_dir.mkdir()
+    (kt_dir / "Row.kt").write_text(
+        'Text(text = "Hi", color = Color(0xFF9E9E9E))\n',
+        encoding="utf-8",
+    )
+    kt_res = audit.run_unified_audit(target_path=kt_dir, platform="android", static=True, strict=True, token_mode="auto")
+    assert kt_res["tokenMode"] == "universal"
+    assert kt_res["exitCode"] == 1
+    assert any(f["ruleId"] == "android.color.semantic" and f["severity"] == "warning" for f in kt_res["findings"])
