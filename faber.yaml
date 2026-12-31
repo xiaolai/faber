@@ -15,6 +15,10 @@ token_prefixes:
   - "HealthDoctorMetrics."
   - "LiveSurfaceMetrics."
   - "FaberStageTokens."
+token_files:
+  - "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/DesktopContextMetrics.swift"
+  - "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/MobileWebContextMetrics.swift"
+  - "Sources/FaberPluginIconStudio/UI/StudioMetrics.swift"
 exclude:
   - "conformance/testdata"
   - "Tests"

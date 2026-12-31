@@ -163,4 +163,72 @@ enum DesktopContextMetrics {
     static let winBadgeMinSize: CGFloat = 14
     static let winBadgeOffsetX: CGFloat = 5
     static let winBadgeOffsetY: CGFloat = 4
+    static let macDockBadgeBackgroundColor = Color(red: 1.0, green: 0.23, blue: 0.19)
+    static let gnomeBadgeBackgroundColor = Color(red: 0.21, green: 0.52, blue: 0.89)
+
+    // MARK: - Simulated GNOME 47 Adwaita Vector Icon Palette
+    enum AdwaitaPalette {
+        static let filesTop = Color(red: 0.208, green: 0.518, blue: 0.894)
+        static let filesMid = Color(red: 0.110, green: 0.443, blue: 0.847)
+        static let filesBevel = Color(red: 0.071, green: 0.282, blue: 0.573)
+        static let filesDrawerInset = Color(red: 0.086, green: 0.357, blue: 0.718)
+        static let filesHandleSilver = Color(red: 0.894, green: 0.922, blue: 0.961)
+
+        static let firefoxGlobeTop = Color(red: 0.369, green: 0.314, blue: 0.855)
+        static let firefoxGlobeBottom = Color(red: 0.149, green: 0.173, blue: 0.569)
+        static let firefoxFlameBright = Color(red: 1.000, green: 0.808, blue: 0.220)
+        static let firefoxFlameOrange = Color(red: 0.988, green: 0.427, blue: 0.125)
+        static let firefoxFlameMagenta = Color(red: 0.875, green: 0.157, blue: 0.408)
+
+        static let terminalFaceTop = Color(red: 0.239, green: 0.220, blue: 0.275)
+        static let terminalFaceBottom = Color(red: 0.141, green: 0.122, blue: 0.192)
+        static let terminalBevel = Color(red: 0.078, green: 0.067, blue: 0.114)
+        static let terminalHeader = Color(red: 0.318, green: 0.302, blue: 0.357)
+        static let terminalGlyph = Color(red: 0.945, green: 0.953, blue: 0.969)
+
+        static let softwareBagTop = Color(red: 0.965, green: 0.961, blue: 0.957)
+        static let softwareBagBottom = Color(red: 0.871, green: 0.867, blue: 0.855)
+        static let softwareBagBevel = Color(red: 0.722, green: 0.714, blue: 0.702)
+        static let softwareHandle = Color(red: 0.467, green: 0.463, blue: 0.482)
+        static let softwareTileBlue = Color(red: 0.208, green: 0.518, blue: 0.894)
+        static let softwareTileGreen = Color(red: 0.180, green: 0.761, blue: 0.494)
+        static let softwareTileAmber = Color(red: 0.965, green: 0.714, blue: 0.180)
+
+        static let settingsTop = Color(red: 0.753, green: 0.749, blue: 0.737)
+        static let settingsMid = Color(red: 0.541, green: 0.537, blue: 0.529)
+        static let settingsBevel = Color(red: 0.337, green: 0.333, blue: 0.333)
+        static let settingsRingDark = Color(red: 0.216, green: 0.216, blue: 0.231)
+        static let settingsCenterAzure = Color(red: 0.208, green: 0.518, blue: 0.894)
+    }
+
+    // MARK: - Simulated Windows 11 Fluent 2 Vector Icon Palette
+    enum FluentPalette {
+        static let startTopLeft = Color(red: 0.345, green: 0.808, blue: 0.996)
+        static let startMid = Color(red: 0.090, green: 0.569, blue: 0.957)
+        static let startBottomRight = Color(red: 0.000, green: 0.412, blue: 0.831)
+
+        static let folderBackTop = Color(red: 0.878, green: 0.620, blue: 0.145)
+        static let folderBackBottom = Color(red: 0.741, green: 0.486, blue: 0.082)
+        static let folderPaper = Color(red: 0.969, green: 0.976, blue: 0.988)
+        static let folderFrontTop = Color(red: 1.000, green: 0.855, blue: 0.353)
+        static let folderFrontBottom = Color(red: 0.945, green: 0.706, blue: 0.169)
+        static let folderDockBlue = Color(red: 0.075, green: 0.451, blue: 0.812)
+
+        static let edgeDeepBlue = Color(red: 0.043, green: 0.314, blue: 0.686)
+        static let edgeCobalt = Color(red: 0.067, green: 0.525, blue: 0.882)
+        static let edgeTeal = Color(red: 0.078, green: 0.745, blue: 0.784)
+        static let edgeEmerald = Color(red: 0.290, green: 0.855, blue: 0.576)
+
+        static let terminalBodyTop = Color(red: 0.173, green: 0.184, blue: 0.212)
+        static let terminalBodyBottom = Color(red: 0.098, green: 0.106, blue: 0.125)
+        static let terminalHeader = Color(red: 0.275, green: 0.294, blue: 0.333)
+        static let terminalPromptAccent = Color(red: 0.965, green: 0.976, blue: 0.992)
+        static let terminalUnderscoreAccent = Color(red: 0.529, green: 0.784, blue: 0.988)
+
+        static let gearMetalTop = Color(red: 0.761, green: 0.796, blue: 0.847)
+        static let gearMetalMid = Color(red: 0.522, green: 0.569, blue: 0.635)
+        static let gearMetalBottom = Color(red: 0.349, green: 0.392, blue: 0.455)
+        static let gearHubBlue = Color(red: 0.118, green: 0.471, blue: 0.835)
+        static let gearInnerRecess = Color(red: 0.165, green: 0.192, blue: 0.235)
+    }
 }

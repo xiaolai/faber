@@ -2,6 +2,7 @@ import FaberIconCore
 import CoreGraphics
 import Foundation
 import FaberCore
+import SwiftUI
 
 /// Centralized layout, sizing, typography, and slider metrics for FaberApp.
 /// Keeping all numeric constants here enforces zero hand-rolled magic numbers across SwiftUI views.
@@ -227,4 +228,24 @@ enum StudioMetrics {
     static let notifyPreviewTrayGlyphSize: CGFloat = 16
     static let notifyPreviewSlotSize: CGFloat = 30
     static let hardwareBadgeCornerOffset: CGFloat = -1
+    static let compareLightBackdropColor = Color(red: 0.96, green: 0.96, blue: 0.97)
+
+    // MARK: - Simulated Hardware Device Bezel Palette
+    enum HardwareBezelPalette {
+        static let titaniumStop0 = Color(red: 0.557, green: 0.565, blue: 0.588)
+        static let titaniumStop1 = Color(red: 0.839, green: 0.847, blue: 0.871)
+        static let titaniumStop2 = Color(red: 0.463, green: 0.471, blue: 0.494)
+        static let titaniumStop3 = Color(red: 0.769, green: 0.776, blue: 0.800)
+        static let titaniumStop4 = Color(red: 0.580, green: 0.588, blue: 0.612)
+
+        static let pixelSatinStop0 = Color(red: 0.227, green: 0.235, blue: 0.251)
+        static let pixelSatinStop1 = Color(red: 0.345, green: 0.357, blue: 0.384)
+        static let pixelSatinStop2 = Color(red: 0.180, green: 0.188, blue: 0.204)
+        static let pixelSatinStop3 = Color(red: 0.290, green: 0.302, blue: 0.329)
+
+        static let obsidianBezel = Color(red: 0.039, green: 0.043, blue: 0.051)
+        static let trueMatteBlack = Color(red: 0.020, green: 0.022, blue: 0.026)
+        static let sapphireOuter = Color(red: 0.055, green: 0.082, blue: 0.165)
+        static let sapphireCore = Color(red: 0.165, green: 0.278, blue: 0.545)
+    }
 }

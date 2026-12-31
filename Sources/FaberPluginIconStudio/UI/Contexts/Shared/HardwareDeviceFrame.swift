@@ -202,21 +202,21 @@ enum HardwareDeviceMetrics {
     static let ambientShadowOpacity: Double = 0.24
 
     // MARK: - Metallic & Glass Palette
-    static let titaniumStop0 = Color(red: 0.557, green: 0.565, blue: 0.588)
-    static let titaniumStop1 = Color(red: 0.839, green: 0.847, blue: 0.871)
-    static let titaniumStop2 = Color(red: 0.463, green: 0.471, blue: 0.494)
-    static let titaniumStop3 = Color(red: 0.769, green: 0.776, blue: 0.800)
-    static let titaniumStop4 = Color(red: 0.580, green: 0.588, blue: 0.612)
+    static let titaniumStop0 = StudioMetrics.HardwareBezelPalette.titaniumStop0
+    static let titaniumStop1 = StudioMetrics.HardwareBezelPalette.titaniumStop1
+    static let titaniumStop2 = StudioMetrics.HardwareBezelPalette.titaniumStop2
+    static let titaniumStop3 = StudioMetrics.HardwareBezelPalette.titaniumStop3
+    static let titaniumStop4 = StudioMetrics.HardwareBezelPalette.titaniumStop4
 
-    static let pixelSatinStop0 = Color(red: 0.227, green: 0.235, blue: 0.251)
-    static let pixelSatinStop1 = Color(red: 0.345, green: 0.357, blue: 0.384)
-    static let pixelSatinStop2 = Color(red: 0.180, green: 0.188, blue: 0.204)
-    static let pixelSatinStop3 = Color(red: 0.290, green: 0.302, blue: 0.329)
+    static let pixelSatinStop0 = StudioMetrics.HardwareBezelPalette.pixelSatinStop0
+    static let pixelSatinStop1 = StudioMetrics.HardwareBezelPalette.pixelSatinStop1
+    static let pixelSatinStop2 = StudioMetrics.HardwareBezelPalette.pixelSatinStop2
+    static let pixelSatinStop3 = StudioMetrics.HardwareBezelPalette.pixelSatinStop3
 
-    static let obsidianBezel = Color(red: 0.039, green: 0.043, blue: 0.051)
-    static let trueMatteBlack = Color(red: 0.020, green: 0.022, blue: 0.026)
-    static let sapphireOuter = Color(red: 0.055, green: 0.082, blue: 0.165)
-    static let sapphireCore = Color(red: 0.165, green: 0.278, blue: 0.545)
+    static let obsidianBezel = StudioMetrics.HardwareBezelPalette.obsidianBezel
+    static let trueMatteBlack = StudioMetrics.HardwareBezelPalette.trueMatteBlack
+    static let sapphireOuter = StudioMetrics.HardwareBezelPalette.sapphireOuter
+    static let sapphireCore = StudioMetrics.HardwareBezelPalette.sapphireCore
     static let antennaSlotColor = Color.black.opacity(0.38)
     static let earpieceColor = Color.white.opacity(0.14)
     static let chamferHighlightTop = Color.white.opacity(0.52)

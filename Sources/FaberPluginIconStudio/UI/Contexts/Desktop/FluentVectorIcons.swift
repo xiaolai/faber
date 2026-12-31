@@ -35,39 +35,39 @@ enum FluentIconMetrics {
     static let terminalBodyCornerRatio: CGFloat = 0.14
 
     // Start 4-pane Fluent blue gradient
-    static let startTopLeft = Color(red: 0.345, green: 0.808, blue: 0.996)
-    static let startMid = Color(red: 0.090, green: 0.569, blue: 0.957)
-    static let startBottomRight = Color(red: 0.000, green: 0.412, blue: 0.831)
+    static let startTopLeft = DesktopContextMetrics.FluentPalette.startTopLeft
+    static let startMid = DesktopContextMetrics.FluentPalette.startMid
+    static let startBottomRight = DesktopContextMetrics.FluentPalette.startBottomRight
 
     // File Explorer Fluent amber/gold + dock band
-    static let folderBackTop = Color(red: 0.878, green: 0.620, blue: 0.145)
-    static let folderBackBottom = Color(red: 0.741, green: 0.486, blue: 0.082)
-    static let folderPaper = Color(red: 0.969, green: 0.976, blue: 0.988)
-    static let folderFrontTop = Color(red: 1.000, green: 0.855, blue: 0.353)
-    static let folderFrontBottom = Color(red: 0.945, green: 0.706, blue: 0.169)
-    static let folderDockBlue = Color(red: 0.075, green: 0.451, blue: 0.812)
+    static let folderBackTop = DesktopContextMetrics.FluentPalette.folderBackTop
+    static let folderBackBottom = DesktopContextMetrics.FluentPalette.folderBackBottom
+    static let folderPaper = DesktopContextMetrics.FluentPalette.folderPaper
+    static let folderFrontTop = DesktopContextMetrics.FluentPalette.folderFrontTop
+    static let folderFrontBottom = DesktopContextMetrics.FluentPalette.folderFrontBottom
+    static let folderDockBlue = DesktopContextMetrics.FluentPalette.folderDockBlue
     static let folderSpecular = Color.white.opacity(0.45)
 
     // Edge ocean swirl palette
-    static let edgeDeepBlue = Color(red: 0.043, green: 0.314, blue: 0.686)
-    static let edgeCobalt = Color(red: 0.067, green: 0.525, blue: 0.882)
-    static let edgeTeal = Color(red: 0.078, green: 0.745, blue: 0.784)
-    static let edgeEmerald = Color(red: 0.290, green: 0.855, blue: 0.576)
+    static let edgeDeepBlue = DesktopContextMetrics.FluentPalette.edgeDeepBlue
+    static let edgeCobalt = DesktopContextMetrics.FluentPalette.edgeCobalt
+    static let edgeTeal = DesktopContextMetrics.FluentPalette.edgeTeal
+    static let edgeEmerald = DesktopContextMetrics.FluentPalette.edgeEmerald
 
     // Windows Terminal obsidian + chrome header
-    static let terminalBodyTop = Color(red: 0.173, green: 0.184, blue: 0.212)
-    static let terminalBodyBottom = Color(red: 0.098, green: 0.106, blue: 0.125)
-    static let terminalHeader = Color(red: 0.275, green: 0.294, blue: 0.333)
-    static let terminalPromptAccent = Color(red: 0.965, green: 0.976, blue: 0.992)
-    static let terminalUnderscoreAccent = Color(red: 0.529, green: 0.784, blue: 0.988)
+    static let terminalBodyTop = DesktopContextMetrics.FluentPalette.terminalBodyTop
+    static let terminalBodyBottom = DesktopContextMetrics.FluentPalette.terminalBodyBottom
+    static let terminalHeader = DesktopContextMetrics.FluentPalette.terminalHeader
+    static let terminalPromptAccent = DesktopContextMetrics.FluentPalette.terminalPromptAccent
+    static let terminalUnderscoreAccent = DesktopContextMetrics.FluentPalette.terminalUnderscoreAccent
     static let terminalRim = Color.white.opacity(0.18)
 
     // Settings brushed metallic Fluent gear
-    static let gearMetalTop = Color(red: 0.761, green: 0.796, blue: 0.847)
-    static let gearMetalMid = Color(red: 0.522, green: 0.569, blue: 0.635)
-    static let gearMetalBottom = Color(red: 0.349, green: 0.392, blue: 0.455)
-    static let gearHubBlue = Color(red: 0.118, green: 0.471, blue: 0.835)
-    static let gearInnerRecess = Color(red: 0.165, green: 0.192, blue: 0.235)
+    static let gearMetalTop = DesktopContextMetrics.FluentPalette.gearMetalTop
+    static let gearMetalMid = DesktopContextMetrics.FluentPalette.gearMetalMid
+    static let gearMetalBottom = DesktopContextMetrics.FluentPalette.gearMetalBottom
+    static let gearHubBlue = DesktopContextMetrics.FluentPalette.gearHubBlue
+    static let gearInnerRecess = DesktopContextMetrics.FluentPalette.gearInnerRecess
     static let gearTeethCount: Int = 8
 }
 

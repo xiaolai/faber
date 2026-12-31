@@ -1037,27 +1037,27 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/AdwaitaVectorIcons.swift": {
     "reason": "Draws Linux neighbor icon paths.",
     "role": "presentation",
-    "sha256": "4dcd25ab64b88adfca29917137083eceec933469c1e1be66c074e685fc4ee421"
+    "sha256": "1fda84e16bca420ae8fb70251fbe78d70594213e47e862ac57a0650752c4d8ee"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/DesktopContextMetrics.swift": {
     "reason": "Desktop preview sizes and spacing.",
     "role": "presentation",
-    "sha256": "ae0d103eda07636de53a1aff2aa615749d6f2d4197479d297a40a67f9c57317e"
+    "sha256": "57260f386cb0fe3c8e19c0c23bb6e4dadbe9aec23197e5b0d4738baaff04248e"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/FluentVectorIcons.swift": {
     "reason": "Draws Windows neighbor icon paths.",
     "role": "presentation",
-    "sha256": "36a1b559945627e73cfa9155782ce2eddb1d58150d5ee4f0b9bf3a22d3f4238d"
+    "sha256": "f4d3dc125a915f94556cb40c916097384d442a40b19bb854922b785a282adcab"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/LinuxContextView.swift": {
     "reason": "Composes GNOME and KDE preview surfaces and tiles.",
     "role": "presentation",
-    "sha256": "d72708c7ab5aecedf5c38866f504c574705ff8fd183783ebd1b461a1b014d1ac"
+    "sha256": "667f747de0c40bee3f36a3f7cfd32a775fedd1bb0f7c8d4e07b2fae857f56c60"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/MacOSContextView.swift": {
     "reason": "Unifies menu bar SF Symbol weights to .medium and extracts menuBarAppLabels (#3546).",
     "role": "presentation",
-    "sha256": "b4b025b68b18e842ef365bf78e1b8a1b7cafb42746df5e06d32186b4f90bb48a"
+    "sha256": "6fae4b23ffb434fca5d154dd783fbbe062d14b29abef1666f92363a6f2871e10"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Desktop/SystemIconProvider.swift": {
     "reason": "Loads platform app icons from native bundles, caches and rasterizes them for previews.",
@@ -1072,12 +1072,12 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidHarmonyContextView.swift": {
     "reason": "Unifies status bar 5G badge weight to .semibold matching sibling SF Symbols (#3546).",
     "role": "presentation",
-    "sha256": "17997e155012934e2b4b17034eab657788621ec8baf98bda03ef44b49066bccf"
+    "sha256": "523dccb898296e83b9888f20dc50df702501505daba9c2e97501a0ad6206e377"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/AndroidVectorIcons.swift": {
     "reason": "Draws material neighbor glyphs.",
     "role": "presentation",
-    "sha256": "4ae0134934f0f1a70cee47b0b901eeaabe18c4adbc557e0fb03d45f94fe4f3f4"
+    "sha256": "0a5a5c4d4229dfcd9b68b1d27b352d54b0f062bee60e593f558dd02f2d793118"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/IOSContextView.swift": {
     "reason": "iOS home screen and settings previews, appearance rims and neighbor icons.",
@@ -1087,7 +1087,7 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/MobileWebContextMetrics.swift": {
     "reason": "Device and browser preview layout constants.",
     "role": "presentation",
-    "sha256": "46cb65771cbb04e860ed0062625ca5ef8d944dd1f4f17558088d48c191e8aadb"
+    "sha256": "64ccd758d96a463dea4094ec2b36017419ed9352a32e8f6638a08780b5e9c5c0"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/MobileWeb/WebContextView.swift": {
     "reason": "Composes PWA, web clips, favicon and browser chrome previews.",
@@ -1097,7 +1097,7 @@
   "Sources/FaberPluginIconStudio/UI/Contexts/Shared/HardwareDeviceFrame.swift": {
     "reason": "Draws frame hardware, camera cutouts and metallic buttons.",
     "role": "presentation",
-    "sha256": "441b856249b1f4253272265001afede097248dfb631a6d643bbcbe4313004aed"
+    "sha256": "3796ad008f7e41786c6e13dd81c132966c8776b155b9c1e99a16cb8039a6f545"
   },
   "Sources/FaberPluginIconStudio/UI/Contexts/Shared/WallpaperProvider.swift": {
     "reason": "Reads resource bundles and live wallpaper, decodes native thumbnails and creates fallback artwork.",
@@ -1127,7 +1127,7 @@
   "Sources/FaberPluginIconStudio/UI/IconCompareStageView.swift": {
     "reason": "Renders the ordered comparison grid and dispatches file drops, selection and toolbar actions.",
     "role": "presentation",
-    "sha256": "e5dc26d78d7b4d03918a40f2710a46486b17162733e05a4ba54f5dc12af0c5c5"
+    "sha256": "e19d3adf1920843ddb82d65d1c58220022deef3d7bd5f3660d1a787fdee98a11"
   },
   "Sources/FaberPluginIconStudio/UI/IconStudioFileWatcher.swift": {
     "reason": "Parent-directory and Assets DispatchSource watcher with debounce and stat fallback; delegates reload decisions to Rust.",
@@ -1157,7 +1157,7 @@
   "Sources/FaberPluginIconStudio/UI/StudioMetrics.swift": {
     "reason": "Icon editor and adaptive comparison grid layout constants.",
     "role": "presentation",
-    "sha256": "854a621bcad68e12693e3647d08fb672fbf3f423db246349b76605c5aeeef478"
+    "sha256": "01adf8f0f351c6cd30f0780981586cbf427c24c4321f6975a560440d875fbfb6"
   },
   "Sources/FaberPluginIconStudio/UI/StudioViewModel.swift": {
     "reason": "Unifies 5 importer booleans behind StudioImporterKind and activeImporter with backward-compatible computed Bool accessors (#3664).",
@@ -2160,9 +2160,9 @@
     "sha256": "5a7cebb90433a0cdc9b05e2efd3ee052de48685707c2f16c3d3532240bcb6e7c"
   },
   "Sources/FaberSpecRegistry/FaberVersion.swift": {
-    "reason": "Single authoritative FaberVersion.current constant bumped to 0.5.18 for release build 32 (#4067).",
+    "reason": "Single authoritative FaberVersion.current constant bumped to 0.5.19 for release build 33 (#4072).",
     "role": "contract",
-    "sha256": "a64e2f6e61c4561cdb6e667dd0222b17ccf39f6fb18dc7f3729c63d6fac99d43"
+    "sha256": "7f11829de5c3d0404936521ac19d7367ba734836f8284ccf2f27a0bdd4cbed12"
   },
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",

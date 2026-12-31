@@ -33,41 +33,41 @@ enum AdwaitaIconMetrics {
     static let softwareSquareCornerRatio: CGFloat = 0.03
 
     // Files (Nautilus royal-blue 2-drawer cabinet)
-    static let filesTop = Color(red: 0.208, green: 0.518, blue: 0.894)
-    static let filesMid = Color(red: 0.110, green: 0.443, blue: 0.847)
-    static let filesBevel = Color(red: 0.071, green: 0.282, blue: 0.573)
-    static let filesDrawerInset = Color(red: 0.086, green: 0.357, blue: 0.718)
-    static let filesHandleSilver = Color(red: 0.894, green: 0.922, blue: 0.961)
+    static let filesTop = DesktopContextMetrics.AdwaitaPalette.filesTop
+    static let filesMid = DesktopContextMetrics.AdwaitaPalette.filesMid
+    static let filesBevel = DesktopContextMetrics.AdwaitaPalette.filesBevel
+    static let filesDrawerInset = DesktopContextMetrics.AdwaitaPalette.filesDrawerInset
+    static let filesHandleSilver = DesktopContextMetrics.AdwaitaPalette.filesHandleSilver
 
     // Firefox (cobalt/violet globe + fiery sweeping flame crescent)
-    static let firefoxGlobeTop = Color(red: 0.369, green: 0.314, blue: 0.855)
-    static let firefoxGlobeBottom = Color(red: 0.149, green: 0.173, blue: 0.569)
-    static let firefoxFlameBright = Color(red: 1.000, green: 0.808, blue: 0.220)
-    static let firefoxFlameOrange = Color(red: 0.988, green: 0.427, blue: 0.125)
-    static let firefoxFlameMagenta = Color(red: 0.875, green: 0.157, blue: 0.408)
+    static let firefoxGlobeTop = DesktopContextMetrics.AdwaitaPalette.firefoxGlobeTop
+    static let firefoxGlobeBottom = DesktopContextMetrics.AdwaitaPalette.firefoxGlobeBottom
+    static let firefoxFlameBright = DesktopContextMetrics.AdwaitaPalette.firefoxFlameBright
+    static let firefoxFlameOrange = DesktopContextMetrics.AdwaitaPalette.firefoxFlameOrange
+    static let firefoxFlameMagenta = DesktopContextMetrics.AdwaitaPalette.firefoxFlameMagenta
 
     // Terminal (GNOME Console dark obsidian + 3D slate extrusion)
-    static let terminalFaceTop = Color(red: 0.239, green: 0.220, blue: 0.275)
-    static let terminalFaceBottom = Color(red: 0.141, green: 0.122, blue: 0.192)
-    static let terminalBevel = Color(red: 0.078, green: 0.067, blue: 0.114)
-    static let terminalHeader = Color(red: 0.318, green: 0.302, blue: 0.357)
-    static let terminalGlyph = Color(red: 0.945, green: 0.953, blue: 0.969)
+    static let terminalFaceTop = DesktopContextMetrics.AdwaitaPalette.terminalFaceTop
+    static let terminalFaceBottom = DesktopContextMetrics.AdwaitaPalette.terminalFaceBottom
+    static let terminalBevel = DesktopContextMetrics.AdwaitaPalette.terminalBevel
+    static let terminalHeader = DesktopContextMetrics.AdwaitaPalette.terminalHeader
+    static let terminalGlyph = DesktopContextMetrics.AdwaitaPalette.terminalGlyph
 
     // Software (Adwaita shopping bag + geometric app badges)
-    static let softwareBagTop = Color(red: 0.965, green: 0.961, blue: 0.957)
-    static let softwareBagBottom = Color(red: 0.871, green: 0.867, blue: 0.855)
-    static let softwareBagBevel = Color(red: 0.722, green: 0.714, blue: 0.702)
-    static let softwareHandle = Color(red: 0.467, green: 0.463, blue: 0.482)
-    static let softwareTileBlue = Color(red: 0.208, green: 0.518, blue: 0.894)
-    static let softwareTileGreen = Color(red: 0.180, green: 0.761, blue: 0.494)
-    static let softwareTileAmber = Color(red: 0.965, green: 0.714, blue: 0.180)
+    static let softwareBagTop = DesktopContextMetrics.AdwaitaPalette.softwareBagTop
+    static let softwareBagBottom = DesktopContextMetrics.AdwaitaPalette.softwareBagBottom
+    static let softwareBagBevel = DesktopContextMetrics.AdwaitaPalette.softwareBagBevel
+    static let softwareHandle = DesktopContextMetrics.AdwaitaPalette.softwareHandle
+    static let softwareTileBlue = DesktopContextMetrics.AdwaitaPalette.softwareTileBlue
+    static let softwareTileGreen = DesktopContextMetrics.AdwaitaPalette.softwareTileGreen
+    static let softwareTileAmber = DesktopContextMetrics.AdwaitaPalette.softwareTileAmber
 
     // Settings (Adwaita dimensional brushed-slate cog + azure core)
-    static let settingsTop = Color(red: 0.753, green: 0.749, blue: 0.737)
-    static let settingsMid = Color(red: 0.541, green: 0.537, blue: 0.529)
-    static let settingsBevel = Color(red: 0.337, green: 0.333, blue: 0.333)
-    static let settingsRingDark = Color(red: 0.216, green: 0.216, blue: 0.231)
-    static let settingsCenterAzure = Color(red: 0.208, green: 0.518, blue: 0.894)
+    static let settingsTop = DesktopContextMetrics.AdwaitaPalette.settingsTop
+    static let settingsMid = DesktopContextMetrics.AdwaitaPalette.settingsMid
+    static let settingsBevel = DesktopContextMetrics.AdwaitaPalette.settingsBevel
+    static let settingsRingDark = DesktopContextMetrics.AdwaitaPalette.settingsRingDark
+    static let settingsCenterAzure = DesktopContextMetrics.AdwaitaPalette.settingsCenterAzure
 }
 
 /// Renders dimensional GNOME 47 Adwaita vector icons via SwiftUI `Canvas`.

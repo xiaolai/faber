@@ -317,7 +317,7 @@ struct LinuxContextView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, hPad)
                     .frame(minWidth: DesktopContextMetrics.gnomeBadgeMinSize, minHeight: DesktopContextMetrics.gnomeBadgeMinSize)
-                    .background(Color(red: 0.21, green: 0.52, blue: 0.89), in: Capsule())
+                    .background(DesktopContextMetrics.gnomeBadgeBackgroundColor, in: Capsule())
                     .overlay(
                         Capsule()
                             .strokeBorder(DesktopContextMetrics.gnomeDashColor, lineWidth: 1.25)

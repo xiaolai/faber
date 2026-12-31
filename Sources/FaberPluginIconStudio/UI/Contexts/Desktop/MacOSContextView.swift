@@ -417,7 +417,7 @@ struct MacOSContextView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, hPad)
             .frame(minWidth: DesktopContextMetrics.macDockBadgeMinSize, minHeight: DesktopContextMetrics.macDockBadgeMinSize)
-            .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule())
+            .background(DesktopContextMetrics.macDockBadgeBackgroundColor, in: Capsule())
             .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
     }
 

@@ -35,42 +35,42 @@ enum AndroidIconMetrics {
     static let cameraHumpCornerRatio: CGFloat = 0.04
 
     // Default Material You Dynamic Monochrome palette
-    static let defaultMonochromeBackground = Color(red: 0.824, green: 0.894, blue: 0.835)
-    static let defaultMonochromeForeground = Color(red: 0.125, green: 0.302, blue: 0.212)
+    static let defaultMonochromeBackground = MobileWebMetrics.AndroidIconPalette.defaultMonochromeBackground
+    static let defaultMonochromeForeground = MobileWebMetrics.AndroidIconPalette.defaultMonochromeForeground
 
     // Phone (emerald gradient)
-    static let phoneBgTop = Color(red: 0.220, green: 0.784, blue: 0.431)
-    static let phoneBgBottom = Color(red: 0.086, green: 0.620, blue: 0.322)
+    static let phoneBgTop = MobileWebMetrics.AndroidIconPalette.phoneBgTop
+    static let phoneBgBottom = MobileWebMetrics.AndroidIconPalette.phoneBgBottom
 
     // Messages (Material cobalt gradient)
-    static let messagesBgTop = Color(red: 0.259, green: 0.522, blue: 0.957)
-    static let messagesBgBottom = Color(red: 0.118, green: 0.388, blue: 0.863)
-    static let messagesSecondaryBubble = Color(red: 0.776, green: 0.875, blue: 1.000)
+    static let messagesBgTop = MobileWebMetrics.AndroidIconPalette.messagesBgTop
+    static let messagesBgBottom = MobileWebMetrics.AndroidIconPalette.messagesBgBottom
+    static let messagesSecondaryBubble = MobileWebMetrics.AndroidIconPalette.messagesSecondaryBubble
 
     // Chrome (4-color Google ring + cobalt orb)
-    static let chromeRed = Color(red: 0.918, green: 0.263, blue: 0.208)
-    static let chromeYellow = Color(red: 0.984, green: 0.737, blue: 0.020)
-    static let chromeGreen = Color(red: 0.204, green: 0.659, blue: 0.325)
-    static let chromeBlue = Color(red: 0.259, green: 0.522, blue: 0.957)
+    static let chromeRed = MobileWebMetrics.AndroidIconPalette.chromeRed
+    static let chromeYellow = MobileWebMetrics.AndroidIconPalette.chromeYellow
+    static let chromeGreen = MobileWebMetrics.AndroidIconPalette.chromeGreen
+    static let chromeBlue = MobileWebMetrics.AndroidIconPalette.chromeBlue
 
     // Pixel Camera (graphite housing + sapphire optical glass)
-    static let cameraBgTop = Color(red: 0.251, green: 0.267, blue: 0.298)
-    static let cameraBgBottom = Color(red: 0.133, green: 0.145, blue: 0.169)
-    static let cameraBezelSilver = Color(red: 0.788, green: 0.812, blue: 0.847)
-    static let cameraGlassOuter = Color(red: 0.082, green: 0.122, blue: 0.227)
-    static let cameraGlassInner = Color(red: 0.196, green: 0.420, blue: 0.788)
-    static let cameraFlashWarm = Color(red: 0.992, green: 0.816, blue: 0.412)
+    static let cameraBgTop = MobileWebMetrics.AndroidIconPalette.cameraBgTop
+    static let cameraBgBottom = MobileWebMetrics.AndroidIconPalette.cameraBgBottom
+    static let cameraBezelSilver = MobileWebMetrics.AndroidIconPalette.cameraBezelSilver
+    static let cameraGlassOuter = MobileWebMetrics.AndroidIconPalette.cameraGlassOuter
+    static let cameraGlassInner = MobileWebMetrics.AndroidIconPalette.cameraGlassInner
+    static let cameraFlashWarm = MobileWebMetrics.AndroidIconPalette.cameraFlashWarm
 
     // Settings (cool slate-blue plate + crisp Material cog)
-    static let settingsBgTop = Color(red: 0.380, green: 0.471, blue: 0.588)
-    static let settingsBgBottom = Color(red: 0.259, green: 0.337, blue: 0.443)
+    static let settingsBgTop = MobileWebMetrics.AndroidIconPalette.settingsBgTop
+    static let settingsBgBottom = MobileWebMetrics.AndroidIconPalette.settingsBgBottom
 
     // Gallery / Google Photos (clean ivory plate + 4-petal pinwheel)
-    static let galleryPlate = Color(red: 0.980, green: 0.984, blue: 0.988)
-    static let galleryCoral = Color(red: 0.918, green: 0.263, blue: 0.208)
-    static let galleryMarigold = Color(red: 0.984, green: 0.737, blue: 0.020)
-    static let galleryEmerald = Color(red: 0.204, green: 0.659, blue: 0.325)
-    static let galleryAzure = Color(red: 0.259, green: 0.522, blue: 0.957)
+    static let galleryPlate = MobileWebMetrics.AndroidIconPalette.galleryPlate
+    static let galleryCoral = MobileWebMetrics.AndroidIconPalette.galleryCoral
+    static let galleryMarigold = MobileWebMetrics.AndroidIconPalette.galleryMarigold
+    static let galleryEmerald = MobileWebMetrics.AndroidIconPalette.galleryEmerald
+    static let galleryAzure = MobileWebMetrics.AndroidIconPalette.galleryAzure
 }
 
 /// Renders crisp, full-bleed Material You / HarmonyOS vector neighbor icons via SwiftUI `Canvas`.

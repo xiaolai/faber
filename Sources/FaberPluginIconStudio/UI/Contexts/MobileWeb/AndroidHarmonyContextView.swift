@@ -430,7 +430,7 @@ struct AndroidHarmonyContextView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, hPad)
                             .frame(minWidth: MobileWebMetrics.harmonyBadgeMinSize, minHeight: MobileWebMetrics.harmonyBadgeMinSize)
-                            .background(Color(red: 0.96, green: 0.24, blue: 0.24), in: Capsule())
+                            .background(MobileWebMetrics.harmonyBadgeBackgroundColor, in: Capsule())
                             .offset(x: MobileWebMetrics.harmonyBadgeOffsetX, y: MobileWebMetrics.harmonyBadgeOffsetY)
                     } else {
                         Circle()
